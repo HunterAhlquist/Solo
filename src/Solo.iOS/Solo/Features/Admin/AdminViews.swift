@@ -61,7 +61,7 @@ struct AdminSettingsView: View {
                     Text("Background")
                 } footer: {
                     Text("A picture behind the app for everyone on this instance, in place of the theme's: one for dark mode "
-                        + "and one for light. A mode without one shows the theme's own background.")
+                        + "and one for light. Choose one, or drop it on its row. A mode without one shows the theme's own background.")
                 }
                 .themedRow()
 
@@ -159,12 +159,19 @@ private struct BackgroundRow: View {
 
     @State private var photo: PhotosPickerItem?
     @State private var busy = false
+    /// A picture is being dragged over the row.
+    @State private var targeted = false
 
     var body: some View {
         HStack(spacing: 14) {
             preview
                 .frame(width: 96, height: 60)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(theme.primary, lineWidth: 2)
+                        .opacity(targeted ? 1 : 0)
+                }
             VStack(alignment: .leading, spacing: 6) {
                 Text(scheme.title).font(.subheadline.weight(.semibold))
                 HStack(spacing: 12) {
@@ -184,9 +191,25 @@ private struct BackgroundRow: View {
             if busy { ProgressView() }
         }
         .padding(.vertical, 4)
+        .contentShape(.rect)
+        // A picture dragged in — a file from the Finder, or one out of Photos or a browser —
+        // goes up as one chosen would. The first of several, which is all a mode holds.
+        .dropDestination(for: Data.self) { pictures, _ in
+            guard !busy, let data = pictures.first else { return false }
+            Task { await upload(data) }
+            return true
+        } isTargeted: { targeted = $0 && !busy }
+        .animation(.snappy(duration: 0.15), value: targeted)
         .onChange(of: photo) { _, item in
             guard let item else { return }
-            Task { await upload(item) }
+            Task {
+                defer { photo = nil }
+                guard let data = try? await item.loadTransferable(type: Data.self) else {
+                    session.toasts.show("That picture couldn't be read.", .error)
+                    return
+                }
+                await upload(data)
+            }
         }
     }
 
@@ -205,18 +228,17 @@ private struct BackgroundRow: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(theme.textSecondary.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                 .overlay { Text("Theme's").font(.caption2).foregroundStyle(theme.textSecondary) }
+                .help("Drop a picture here, or choose one")
                 .accessibilityLabel("\(scheme.title): the theme's background")
         }
     }
 
     /// Sent as a JPEG no wider than a large screen needs: a photo straight from a camera is
     /// several times the instance's limit, and nobody's window is that size.
-    private func upload(_ item: PhotosPickerItem) async {
+    private func upload(_ data: Data) async {
         busy = true
-        defer { busy = false; photo = nil }
-        guard let data = try? await item.loadTransferable(type: Data.self),
-              let jpeg = DocImageEncoder.jpeg(from: data, longest: 3840)
-        else {
+        defer { busy = false }
+        guard let jpeg = DocImageEncoder.jpeg(from: data, longest: 3840) else {
             session.toasts.show("That picture couldn't be read.", .error)
             return
         }

@@ -388,6 +388,8 @@ else
     private bool _savingBranding;
     /// <summary>The scheme whose picture is going up or coming down, or null.</summary>
     private string? _changingBackground;
+    /// <summary>The scheme a file is being dragged over, or null.</summary>
+    private string? _dropTarget;
     private bool _rescanning;
     private string? _error;
     private UpdateStatusDto? _updates;
@@ -560,12 +562,21 @@ else
     {
         var busy = _changingBackground is not null;
         <div class="branding-background">
-            <div class="branding-background-preview @(url is null ? "is-empty" : null)"
+            @* A file dropped on the preview goes up as if chosen: the preview has a file
+               input laid over it, which a browser hands a dropped file to. Over it, the
+               pointer says so and the frame lights up. *@
+            <div class="branding-background-preview @(url is null ? "is-empty" : null) @(_dropTarget == scheme ? "is-target" : null)"
                  style="@(url is null ? null : $"background-image:url('{Navigation.ToAbsoluteUri(url)}')")"
-                 role="img" aria-label="@(url is null ? $"{label}: the theme's background" : $"{label} background")">
-                @if (url is null)
+                 role="img" aria-label="@(url is null ? $"{label}: the theme's background" : $"{label} background")"
+                 @ondragenter="@(() => _dropTarget = scheme)" @ondragleave="@(() => _dropTarget = null)"
+                 @ondrop="@(() => _dropTarget = null)">
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="branding-background-hint">
+                    @(_changingBackground == scheme ? "Saving…" : url is null ? "Theme's background · drop a picture here" : "Drop a picture to replace")
+                </MudText>
+                @if (!busy)
                 {
-                    <MudText Typo="Typo.caption" Color="Color.Secondary">Theme's background</MudText>
+                    <InputFile OnChange="@(e => SetBackgroundAsync(scheme, e))" accept=".jpg,.jpeg,.png,.webp"
+                               class="branding-background-drop" tabindex="-1" aria-hidden="true" />
                 }
             </div>
             <MudText Typo="Typo.subtitle2" Class="mt-2">@label</MudText>

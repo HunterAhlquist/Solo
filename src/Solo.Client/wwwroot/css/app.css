@@ -2301,3 +2301,12 @@ html.solo-hosted .mud-main-content {
     display: flex; align-items: center; justify-content: center;
 }
 .branding-background-preview.is-empty { border-style: dashed; }
+.branding-background-preview { position: relative; overflow: hidden; }
+.branding-background-preview.is-target { outline: 2px solid var(--mud-palette-primary); outline-offset: 2px; }
+/* Over a picture the line is a label on a band of the page colour, so it can be read. */
+.branding-background-hint { padding: 0 .5rem; text-align: center; border-radius: 4px; }
+.branding-background-preview:not(.is-empty) .branding-background-hint { background: color-mix(in srgb, var(--mud-palette-background) 70%, transparent); opacity: 0; transition: opacity .15s; }
+.branding-background-preview:not(.is-empty):hover .branding-background-hint,
+.branding-background-preview.is-target .branding-background-hint { opacity: 1; }
+/* The file input itself, laid over the preview to take a dropped file, and a click. */
+.branding-background-drop { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
