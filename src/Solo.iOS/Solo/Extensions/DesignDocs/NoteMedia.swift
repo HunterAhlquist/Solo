@@ -242,6 +242,27 @@ struct NoteMediaViewer: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        // A Mac edits a sketch in the window that was showing it, the editor's bar in place of
+        // the viewer's, and Done brings the picture back: a second window for it, over the
+        // first, was one more than a sketch needs.
+        if let editing {
+            SketchEditor(model: editing) {
+                self.editing = nil
+                context.store.sketchChanged()
+            }
+            .withoutBackdropPicture()
+            // Closed while being drawn in: the note's prints are of the sketch as it was.
+            .onDisappear { if self.editing != nil { context.store.sketchChanged() } }
+        } else {
+            viewer
+        }
+        #else
+        viewer
+        #endif
+    }
+
+    private var viewer: some View {
         NavigationStack {
             GeometryReader { proxy in
                 #if os(macOS)
@@ -321,7 +342,9 @@ struct NoteMediaViewer: View {
             photo = nil
             Task { await replace(with: item) }
         }
+        #if os(iOS)
         .fullScreenCover(item: $editing, onDismiss: { context.store.sketchChanged() }) { SketchEditor(model: $0).withoutBackdropPicture() }
+        #endif
     }
 
     #if os(macOS)

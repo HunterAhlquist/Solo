@@ -791,6 +791,9 @@ struct SketchEditor: View {
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
     var model: SketchModel
+    /// What Done does where the editor is not a cover of its own to dismiss: in a Mac's window
+    /// that was showing the sketch, it goes back to showing it.
+    var onDone: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tool = "pen"
@@ -845,7 +848,7 @@ struct SketchEditor: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { dismiss() }
+                        Button("Done") { if let onDone { onDone() } else { dismiss() } }
                     }
                     ToolbarItem(placement: .principal) {
                         HStack(spacing: 10) {
