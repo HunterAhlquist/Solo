@@ -161,12 +161,17 @@ public sealed record ThemeLayoutDto
 /// </remarks>
 public sealed record ThemeBackgroundDto
 {
-    /// <summary>Used for both schemes unless <see cref="ImageLight"/> overrides it.</summary>
+    /// <summary>
+    /// Used for both schemes unless <see cref="ImageLight"/> overrides it. As
+    /// served, empty means no picture in the dark scheme: an instance whose
+    /// admin put up a light picture only, over a theme with none.
+    /// </summary>
     public string? Image { get; init; }
 
     /// <summary>
     /// Optional light-scheme variant. A photo chosen to sit behind a dark card
-    /// usually fights a light one, so themes can ship both.
+    /// usually fights a light one, so themes can ship both. As served, empty
+    /// means no picture in the light scheme, where null would mean the dark one.
     /// </summary>
     public string? ImageLight { get; init; }
 

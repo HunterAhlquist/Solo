@@ -149,15 +149,15 @@ final class APIClient {
     }
 
     /// A multipart form with one file part, which is how images are uploaded.
-    func uploadFile<T: Decodable & Sendable>(_ path: String, field: String = "file", fileName: String, contentType: String,
-                                             data file: Data, as type: T.Type = T.self) async throws -> T {
+    func uploadFile<T: Decodable & Sendable>(_ path: String, method: String = "POST", field: String = "file", fileName: String,
+                                             contentType: String, data file: Data, as type: T.Type = T.self) async throws -> T {
         let boundary = "solo-\(UUID().uuidString)"
         var body = Data()
         body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(field)\"; filename=\"\(fileName)\"\r\n".data(using: .utf8)!)
         body.append("Content-Type: \(contentType)\r\n\r\n".data(using: .utf8)!)
         body.append(file)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
-        return try await upload("POST", path, data: body, contentType: "multipart/form-data; boundary=\(boundary)")
+        return try await upload(method, path, data: body, contentType: "multipart/form-data; boundary=\(boundary)")
     }
 
     func clearCache() async {

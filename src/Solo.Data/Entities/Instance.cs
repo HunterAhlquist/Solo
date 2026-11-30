@@ -60,5 +60,13 @@ public class InstanceSettings : IVersioned
     /// has none of its own and shows the product's.
     /// </summary>
     public string? Tagline { get; set; }
+    /// <summary>
+    /// The picture the admin put behind the app for the dark scheme, in place
+    /// of the theme's: an <see cref="ImageAsset"/>, owned by this row and
+    /// deleted when it is replaced or removed. Null shows the theme's own.
+    /// </summary>
+    public Guid? BackgroundImageId { get; set; }
+    /// <summary>The light scheme's, on the same terms as <see cref="BackgroundImageId"/>.</summary>
+    public Guid? BackgroundLightImageId { get; set; }
     public uint Version { get; set; }
 }

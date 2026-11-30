@@ -451,10 +451,12 @@ private struct NoteMediaPage: View {
 
 /// Makes a photo something the instance takes: PNG, JPEG or WebP, no larger than 2,560 pixels a side.
 enum DocImageEncoder {
-    static func jpeg(from data: Data) -> Data? {
+    /// `longest` is the most pixels a side may have: the instance's limit for a note's
+    /// pictures unless said otherwise.
+    static func jpeg(from data: Data, longest: CGFloat = 2560) -> Data? {
         guard let picture = PlatformImage.photo(data) else { return nil }
         let pixels = picture.pixelSize
-        let scale = min(1, 2560 / max(pixels.width, pixels.height, 1))
+        let scale = min(1, longest / max(pixels.width, pixels.height, 1))
         let size = CGSize(width: max(1, (pixels.width * scale).rounded(.down)),
                           height: max(1, (pixels.height * scale).rounded(.down)))
         // Redrawn rather than re-encoded, which also settles a photo's orientation.

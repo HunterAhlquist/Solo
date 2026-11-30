@@ -60,6 +60,21 @@ nonisolated struct InstanceSettings: Codable, Hashable, Sendable {
     var version: UInt32
     var displayName: String?
     var tagline: String?
+    /// The pictures the admin put behind the app, as paths relative to the instance; nil
+    /// where that mode shows the theme's own.
+    var background: String?
+    var backgroundLight: String?
+}
+
+/// The picture behind the app for each mode, as the admin endpoints name them.
+nonisolated enum BackgroundScheme: String, CaseIterable, Identifiable, Sendable {
+    case dark, light
+
+    var id: String { rawValue }
+    var title: String { self == .dark ? "Dark Mode" : "Light Mode" }
+
+    /// As the instance limits it (`InstanceBranding.MaxBackgroundBytes`).
+    static let maxBytes = 10 * 1024 * 1024
 }
 
 nonisolated struct UpdateInstanceSettingsRequest: Encodable, Sendable {

@@ -143,6 +143,8 @@ Use `scrim` with a detailed image. Without it, the text on the sign-in card can 
 
 Solo puts the image on the background colour of the palette. If the image has transparent parts, the background colour shows through them.
 
+The super admin can replace the image of the theme with a picture of the instance, in **Admin settings** → **Branding** → **Background**: one picture for dark mode and one for light mode. A mode without a picture of the instance shows the image of the theme, or the background colour if the theme has no image. Solo shows a picture of the instance with `fit` set to `cover` and `position` set to `center`, and with the `scrim` of the theme.
+
 Solo does not show the image at full strength, because text can be directly on the page. The web app shows it at half strength. `scrim` decreases the strength more. To change the half, set `--solo-backdrop-strength` in the stylesheet of the theme:
 
 ```css

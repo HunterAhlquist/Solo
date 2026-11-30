@@ -57,6 +57,22 @@ public static class InstanceBranding
 
     /// <summary>A sentence, which is what fits under the name on the sign-in card.</summary>
     public const int MaxTaglineLength = 120;
+
+    /// <summary>
+    /// The largest picture an admin may put behind the app. A photo for a wide
+    /// screen, compressed: past this it is slow to arrive on every page load.
+    /// </summary>
+    public const long MaxBackgroundBytes = 10 * 1024 * 1024;
+
+    /// <summary>The kinds of picture that may be put behind the app: photos, not drawings.</summary>
+    public static readonly IReadOnlyList<string> BackgroundContentTypes = ["image/jpeg", "image/png", "image/webp"];
+}
+
+/// <summary>Which scheme's picture behind the app is meant: the path segment of its endpoint.</summary>
+public static class BackgroundScheme
+{
+    public const string Dark = "dark";
+    public const string Light = "light";
 }
 
 /// <summary>

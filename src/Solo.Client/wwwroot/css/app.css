@@ -2291,3 +2291,13 @@ html.solo-hosted .mud-main-content {
     font-size: .75rem;
     color: var(--mud-palette-text-secondary);
 }
+
+/* Admin settings: the pictures behind the app, one for each mode. */
+.branding-backgrounds { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 1rem; }
+.branding-background-preview {
+    aspect-ratio: 16 / 10; border-radius: var(--mud-default-borderradius);
+    border: 1px solid var(--mud-palette-lines-default);
+    background: var(--mud-palette-background) center / cover no-repeat;
+    display: flex; align-items: center; justify-content: center;
+}
+.branding-background-preview.is-empty { border-style: dashed; }

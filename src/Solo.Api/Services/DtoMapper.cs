@@ -63,5 +63,10 @@ public static class DtoMapper
         new(s.AuditRetentionDays, s.SetupCompleted, s.ThemeId, s.Version) {
             DisplayName = s.DisplayName,
             Tagline = s.Tagline,
+            Background = s.BackgroundImageId is { } dark ? ImageUrl(dark) : null,
+            BackgroundLight = s.BackgroundLightImageId is { } light ? ImageUrl(light) : null,
         };
+
+    /// <summary>Where an <see cref="ImageAsset"/> is read from, relative to the app.</summary>
+    public static string ImageUrl(Guid id) => $"api/images/{id}";
 }

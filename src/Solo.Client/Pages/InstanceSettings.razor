@@ -60,6 +60,20 @@ else
                 Save changes
             </MudButton>
         </div>
+
+        @* Each picture goes up as it is chosen, not with the button above: it is
+           a file, not a half-typed word, and the button saves what is typed. *@
+        <MudText Typo="Typo.h6" Class="mt-6 mb-1">Background</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">
+            A picture behind the app for everyone on this instance, in place of the
+            theme's: one for dark mode and one for light. A mode without one shows
+            the theme's own background. JPEG, PNG or WebP, up to
+            @(InstanceBranding.MaxBackgroundBytes / (1024 * 1024)) MB.
+        </MudText>
+        <div class="branding-backgrounds">
+            @BackgroundSlot(BackgroundScheme.Dark, "Dark mode", _settings.Background)
+            @BackgroundSlot(BackgroundScheme.Light, "Light mode", _settings.BackgroundLight)
+        </div>
     </MudPaper>
 
     <EmailSettingsPanel />
@@ -372,6 +386,8 @@ else
     private string? _displayName;
     private string? _tagline;
     private bool _savingBranding;
+    /// <summary>The scheme whose picture is going up or coming down, or null.</summary>
+    private string? _changingBackground;
     private bool _rescanning;
     private string? _error;
     private UpdateStatusDto? _updates;
@@ -536,6 +552,90 @@ else
             // to look again. The tagline is only on the sign-in page, which
             // fetches it fresh, so a change to it alone needs no reload.
             Navigation.NavigateTo(Navigation.Uri, forceLoad: true);
+        }
+    }
+
+    /// <summary>One scheme's picture: what is up now, and the ways to change it.</summary>
+    private RenderFragment BackgroundSlot(string scheme, string label, string? url) => __builder =>
+    {
+        var busy = _changingBackground is not null;
+        <div class="branding-background">
+            <div class="branding-background-preview @(url is null ? "is-empty" : null)"
+                 style="@(url is null ? null : $"background-image:url('{Navigation.ToAbsoluteUri(url)}')")"
+                 role="img" aria-label="@(url is null ? $"{label}: the theme's background" : $"{label} background")">
+                @if (url is null)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Theme's background</MudText>
+                }
+            </div>
+            <MudText Typo="Typo.subtitle2" Class="mt-2">@label</MudText>
+            <div class="d-flex align-center mt-1" style="gap:.5rem">
+                <MudButton StartIcon="@Icons.Material.Filled.Upload" Variant="Variant.Outlined" Size="Size.Small"
+                           Disabled="@busy" Class="position-relative">
+                    @(_changingBackground == scheme ? "Saving…" : url is null ? "Upload" : "Replace")
+                    @if (!busy)
+                    {
+                        <InputFile OnChange="@(e => SetBackgroundAsync(scheme, e))" accept=".jpg,.jpeg,.png,.webp"
+                                   aria-label="@($"Upload a {label.ToLowerInvariant()} background")"
+                                   style="position:absolute;inset:0;opacity:0;cursor:pointer" />
+                    }
+                </MudButton>
+                @if (url is not null)
+                {
+                    <MudButton StartIcon="@Icons.Material.Filled.Delete" Variant="Variant.Text" Size="Size.Small"
+                               Disabled="@busy" OnClick="@(() => RemoveBackgroundAsync(scheme))">
+                        Remove
+                    </MudButton>
+                }
+            </div>
+        </div>
+    };
+
+    private async Task SetBackgroundAsync(string scheme, InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+        if (file.Size > InstanceBranding.MaxBackgroundBytes)
+        {
+            Snackbar.Add($"A background must be {InstanceBranding.MaxBackgroundBytes / (1024 * 1024)} MB or smaller.", Severity.Error);
+            return;
+        }
+
+        await ChangeBackgroundAsync(scheme, async () =>
+        {
+            await using var stream = file.OpenReadStream(InstanceBranding.MaxBackgroundBytes);
+            return await Api.SetBackgroundAsync(scheme, stream, file.Name, file.ContentType);
+        });
+    }
+
+    private Task RemoveBackgroundAsync(string scheme) =>
+        ChangeBackgroundAsync(scheme, () => Api.RemoveBackgroundAsync(scheme));
+
+    private async Task ChangeBackgroundAsync(string scheme, Func<Task<InstanceSettingsDto>> change)
+    {
+        _changingBackground = scheme;
+        try
+        {
+            // The branding fields keep what is typed in them: they are compared
+            // against what was saved, which this answer carries unchanged.
+            _settings = await change();
+            // The app behind this page takes the new picture now, as everyone
+            // else's does on their next load: the theme is otherwise read once.
+            try
+            {
+                Theme.SetTheme(await Api.GetActiveThemeAsync());
+            }
+            catch (ApiException)
+            {
+                // Saved; this page just keeps the old picture until it is loaded again.
+            }
+        }
+        catch (ApiException ex)
+        {
+            Snackbar.Add(ex.Detail ?? "That background didn't save.", Severity.Error);
+        }
+        finally
+        {
+            _changingBackground = null;
         }
     }
 

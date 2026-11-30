@@ -280,6 +280,15 @@ extension APIClient {
         try await send("PUT", "api/settings", body: request)
     }
 
+    func setBackground(_ scheme: BackgroundScheme, jpeg: Data) async throws -> InstanceSettings {
+        try await uploadFile("api/settings/background/\(scheme.rawValue)", method: "PUT", fileName: "background.jpg",
+                             contentType: "image/jpeg", data: jpeg)
+    }
+
+    func removeBackground(_ scheme: BackgroundScheme) async throws -> InstanceSettings {
+        try await send("DELETE", "api/settings/background/\(scheme.rawValue)")
+    }
+
     func themes() async throws -> ThemeScanResult { try await get("api/themes") }
     func rescanThemes() async throws -> ThemeScanResult { try await send("POST", "api/themes/rescan") }
 

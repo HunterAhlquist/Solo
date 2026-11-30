@@ -27,8 +27,9 @@ internal static class ThemeBackgroundCss
         // that *consumes* the variable — app.css, under /css/ — rather than
         // the document base, so the relative form 404s.
         //
-        // The URL comes from the instance's own theme catalog, which only
-        // ever yields api/themes/... paths, so there is nothing here for a
+        // The URL comes from the instance itself — its theme catalog, which
+        // only ever yields api/themes/... paths, or a picture its admin put
+        // up, which is api/images/{guid} — so there is nothing here for a
         // quote to break out of.
         var style = $"--{prefix}-image:url('{absolute(image)}');--{prefix}-size:{Size(background.Fit)};";
 

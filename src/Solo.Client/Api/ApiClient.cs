@@ -167,6 +167,25 @@ public sealed partial class ApiClient(HttpClient http, InstanceConnection instan
         UpdateInstanceSettingsRequest request, CancellationToken ct = default) =>
         SendAsync<InstanceSettingsDto>(HttpMethod.Put, "api/settings", request, ct);
 
+    /// <summary>Puts a picture behind the app for one scheme (<see cref="BackgroundScheme"/>).</summary>
+    public async Task<InstanceSettingsDto> SetBackgroundAsync(
+        string scheme, Stream content, string fileName, string contentType, CancellationToken ct = default)
+    {
+        using var form = new MultipartFormDataContent();
+        var file = new StreamContent(content);
+        file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+        form.Add(file, "file", fileName);
+        using var response = await http.PutAsync($"api/settings/background/{scheme}", form, ct);
+        return await ReadAsync<InstanceSettingsDto>(response, ct);
+    }
+
+    /// <summary>Takes one scheme's picture down, so the theme's own shows there again.</summary>
+    public async Task<InstanceSettingsDto> RemoveBackgroundAsync(string scheme, CancellationToken ct = default)
+    {
+        using var response = await http.DeleteAsync($"api/settings/background/{scheme}", ct);
+        return await ReadAsync<InstanceSettingsDto>(response, ct);
+    }
+
     // -- Plumbing -----------------------------------------------------------
     private async Task<T> GetAsync<T>(string url, CancellationToken ct)
     {

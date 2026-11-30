@@ -1,3 +1,5 @@
+import NukeUI
+import PhotosUI
 import SwiftUI
 
 /// Instance settings, for the super admin: what the instance is called, how
@@ -5,6 +7,7 @@ import SwiftUI
 /// extensions and updates.
 struct AdminSettingsView: View {
     @Environment(Session.self) private var session
+    @Environment(ThemeStore.self) private var themes
     @Environment(\.theme) private var theme
 
     @State private var settings: InstanceSettings?
@@ -42,6 +45,23 @@ struct AdminSettingsView: View {
                 } footer: {
                     Text("What this instance is called: in the app, on the sign-in page and in the desktop app's list of "
                         + "instances. The tagline is the line under the name on the sign-in page. Leave either empty for the default.")
+                }
+                .themedRow()
+
+                Section {
+                    ForEach(BackgroundScheme.allCases) { scheme in
+                        BackgroundRow(scheme: scheme, path: scheme == .dark ? settings.background : settings.backgroundLight) {
+                            apply($0)
+                            // The app here takes the new picture now, as everyone else's does
+                            // when it next asks for the theme.
+                            await themes.load(from: session.api)
+                        }
+                    }
+                } header: {
+                    Text("Background")
+                } footer: {
+                    Text("A picture behind the app for everyone on this instance, in place of the theme's: one for dark mode "
+                        + "and one for light. A mode without one shows the theme's own background.")
                 }
                 .themedRow()
 
@@ -125,6 +145,95 @@ struct AdminSettingsView: View {
         } catch {
             session.toasts.error(error, fallback: "That didn't save.")
             await load()
+        }
+    }
+}
+
+/// One mode's picture behind the app: what is up now, and the ways to change it.
+private struct BackgroundRow: View {
+    @Environment(Session.self) private var session
+    @Environment(\.theme) private var theme
+    var scheme: BackgroundScheme
+    var path: String?
+    var onChange: (InstanceSettings) async -> Void
+
+    @State private var photo: PhotosPickerItem?
+    @State private var busy = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            preview
+                .frame(width: 96, height: 60)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 6) {
+                Text(scheme.title).font(.subheadline.weight(.semibold))
+                HStack(spacing: 12) {
+                    PhotosPicker(selection: $photo, matching: .images) {
+                        Text(path == nil ? "Choose…" : "Replace…")
+                    }
+                    if path != nil {
+                        Button("Remove", role: .destructive) { Task { await remove() } }
+                            .foregroundStyle(theme.error)
+                    }
+                }
+                .font(.subheadline)
+                .buttonStyle(.borderless)
+                .disabled(busy)
+            }
+            Spacer(minLength: 0)
+            if busy { ProgressView() }
+        }
+        .padding(.vertical, 4)
+        .onChange(of: photo) { _, item in
+            guard let item else { return }
+            Task { await upload(item) }
+        }
+    }
+
+    @ViewBuilder
+    private var preview: some View {
+        if let path {
+            LazyImage(url: session.api.url(path)) { state in
+                if let image = state.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    theme.backgroundGray
+                }
+            }
+            .accessibilityLabel("\(scheme.title) background")
+        } else {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(theme.textSecondary.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                .overlay { Text("Theme's").font(.caption2).foregroundStyle(theme.textSecondary) }
+                .accessibilityLabel("\(scheme.title): the theme's background")
+        }
+    }
+
+    /// Sent as a JPEG no wider than a large screen needs: a photo straight from a camera is
+    /// several times the instance's limit, and nobody's window is that size.
+    private func upload(_ item: PhotosPickerItem) async {
+        busy = true
+        defer { busy = false; photo = nil }
+        guard let data = try? await item.loadTransferable(type: Data.self),
+              let jpeg = DocImageEncoder.jpeg(from: data, longest: 3840)
+        else {
+            session.toasts.show("That picture couldn't be read.", .error)
+            return
+        }
+        guard jpeg.count <= BackgroundScheme.maxBytes else {
+            session.toasts.show("That picture is too large to use as a background.", .error)
+            return
+        }
+        if let saved = await session.save({ try await session.api.setBackground(scheme, jpeg: jpeg) }) {
+            await onChange(saved)
+        }
+    }
+
+    private func remove() async {
+        busy = true
+        defer { busy = false }
+        if let saved = await session.save({ try await session.api.removeBackground(scheme) }) {
+            await onChange(saved)
         }
     }
 }
