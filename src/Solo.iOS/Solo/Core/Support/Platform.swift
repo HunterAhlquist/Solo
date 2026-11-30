@@ -460,6 +460,17 @@ extension View {
         #endif
     }
 
+    /// On a pane laid over something with a pointer of its own — a note's text, whose I-beam
+    /// would otherwise show through it: the plain arrow, over all of the pane, its buttons
+    /// and rows included, as a Mac keeps the hand for links.
+    func plainPointer<S: Shape>(over shape: S) -> some View {
+        #if os(macOS)
+        contentShape(shape).pointerStyle(.default)
+        #else
+        self
+        #endif
+    }
+
     /// On a picker that is the whole of a menu. An iPad lists its choices in the menu; a Mac
     /// makes of it a menu within the menu, under the picker's name, for the one thing there
     /// is to choose.

@@ -745,6 +745,10 @@ final class NoteTextView: NSTextView {
     // attribute of its text; a box is drawn where its text has been folded to nothing, so
     // there is no text under most of it to carry one, and the pointer is set here.
     override func mouseMoved(with event: NSEvent) {
+        // Under something laid over the note — a design doc's tree — the pointer is that
+        // one's to say. AppKit tells the text view of the pointer wherever it is over the
+        // text view, covered or not, and it would put up its I-beam every time it moved.
+        if covered(event) { return }
         if boxAt?(convert(event.locationInWindow, from: nil)) == true {
             NSCursor.pointingHand.set()
             return
@@ -753,11 +757,20 @@ final class NoteTextView: NSTextView {
     }
 
     override func cursorUpdate(with event: NSEvent) {
+        if covered(event) { return }
         if boxAt?(convert(event.locationInWindow, from: nil)) == true {
             NSCursor.pointingHand.set()
             return
         }
         super.cursorUpdate(with: event)
+    }
+
+    /// Whether the pointer is over something other than the note: what a click there would
+    /// go to is not this view or anything in it.
+    private func covered(_ event: NSEvent) -> Bool {
+        guard let content = window?.contentView,
+              let hit = content.hitTest(content.convert(event.locationInWindow, from: nil)) else { return false }
+        return !hit.isDescendant(of: enclosingScrollView ?? self)
     }
     let placeholder = NSTextField(labelWithString: "")
     private var lastWidth: CGFloat = 0

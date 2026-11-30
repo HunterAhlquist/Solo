@@ -195,6 +195,9 @@ struct DesignDocsView: View {
             // highlight shows past the rounded corners as it scrolls out.
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            // The note runs on under the panel, and its text's I-beam with it: the panel says
+            // its own pointer, and all of it is the panel's to say (`NoteTextView`).
+            .plainPointer(over: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .padding(.trailing, Self.treeMargin)
             .padding(.vertical, 10)
             .transition(.move(edge: .trailing).combined(with: .opacity))
