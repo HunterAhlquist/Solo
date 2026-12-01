@@ -12,7 +12,7 @@ import { pagePoint,anchoredView,wheelView,touchView } from './viewport.js';
 import { contains,selectPolygon,selectionBounds,shiftRegion } from './selection.js';
 import { SketchScene } from './scene.js';
 import { SketchInput,TouchTap } from './input.js';
-import { applyTrackpadPressure,notePencil} from './pressure.js';
+import { applyTrackpadPressure,trackpadPressure,notePressure} from './pressure.js';
 import { strokePresence,StrokeFeed } from './stroke-presence.js';
 const local=Symbol('local sketch');
 export async function mountSketch(root,bridge,options){
@@ -183,7 +183,7 @@ export async function mountSketch(root,bridge,options){
     function localPoint(e){if(!Number.isFinite(e.clientX)||!Number.isFinite(e.clientY))return center();const r=viewport.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];}
     function point(e){return [...pagePoint(currentView(),localPoint(e)),e.pointerType==='mouse'?mousePressure:e.pressure];}
     function updateAwareness(p,type=lastPointerType){lastPointer=p;lastPointerType=type;if(!provider.canWrite)return;provider.awareness.setLocalStateField('pointer',{x:p[0],y:p[1],tool,width:pressureWidth(level,p[2]??0,type,peak)});provider.awareness.setLocalStateField('stroke',heldPresence());}
-    function sawPencil(){if(notePencil(globalThis.localStorage))bridge.invokeMethodAsync('PencilSeen');}
+    function sawPressure(){if(notePressure(globalThis.localStorage))bridge.invokeMethodAsync('PressureSeen');}
     const heldPresence=()=>strokePresence(active,delivered.id===active?.id?delivered.count:0);
     function editText(box,id){
         viewport.querySelector('textarea')?.blur();editing=box;editingId=id;const text=box.get('text'),input=document.createElement('textarea');input.className='design-docs-sketch-text';input.setAttribute('aria-label','Sketch text');input.value=text.toString();input.spellcheck=false;
@@ -287,7 +287,7 @@ export async function mountSketch(root,bridge,options){
         if(e.pointerType==='mouse')mousePressure=0;
         const mode=inputMode.start(e);if(mode==='ignore'){e.preventDefault();return;}
         if(tap.down(e))tapView={...currentView(),fitPending};
-        if(e.pointerType==='pen'){sawPencil();touches.clear();gesture=null;dragPan=null;if(active?.pointerType==='touch'){active=null;provider.awareness.setLocalStateField('stroke',null);}}
+        if(e.pointerType==='pen'){sawPressure();touches.clear();gesture=null;dragPan=null;if(active?.pointerType==='touch'){active=null;provider.awareness.setLocalStateField('stroke',null);}}
         e.preventDefault();viewport.focus();viewport.setPointerCapture(e.pointerId);
         if(mode==='pan'||e.button===1||space||e.target!==canvas||!provider.canWrite)dragPan={pointer:e.pointerId,point:localPoint(e),pan:[...pan]};
         if(e.pointerType==='touch'){
@@ -307,7 +307,7 @@ export async function mountSketch(root,bridge,options){
         active={id:crypto.randomUUID(),pointerId:e.pointerId,pointerType:e.pointerType,tool,ink,level,peak,seed:Math.floor(Math.random()*2147483647),points:[p],shift:e.shiftKey};undo.stopCapturing();brushAt={point:p,type:e.pointerType};updateAwareness(p,e.pointerType);draw();
     }
     function move(e){
-        tap.move(e);if(e.pointerType==='pen')sawPencil();
+        tap.move(e);if(e.pointerType==='pen')sawPressure();
         if(inputMode.ignores(e)){e.preventDefault();return;}
         if(touches.has(e.pointerId))touches.set(e.pointerId,localPoint(e));
         if(gesture&&touches.size>=2){const [a,b]=[...touches.values()];setView(touchView(gesture,a,b));return;}
@@ -438,6 +438,7 @@ export async function mountSketch(root,bridge,options){
     }
     function forceWillBegin(e){if(provider.canWrite&&['pen','eraser'].includes(tool))e.preventDefault();}
     function forceChanged(e){
+        if((trackpadPressure(e,MouseEvent)??0)>0)sawPressure();
         if(!active||!['pen','eraser'].includes(active.tool)||!provider.canWrite)return;
         const pressure=applyTrackpadPressure(active,e,MouseEvent);if(pressure===null)return;
         e.preventDefault();mousePressure=pressure;

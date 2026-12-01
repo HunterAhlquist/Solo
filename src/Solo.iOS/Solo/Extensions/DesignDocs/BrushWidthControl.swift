@@ -1,23 +1,44 @@
 import SwiftUI
 
-// How wide the pen and the eraser draw, as one control. Where there is an Apple Pencil it is
-// two ends of one range — the width at the lightest press and the width a full press reaches —
-// shown in the bar as the range in pixels beside a stroke drawn thin to thick, and opening on
-// the range to drag and the stroke at its size. Where there is none, a range is a setting with
-// nothing to set it for, and the control is the menu of widths it always was. (A Force Touch
-// trackpad draws between the two ends as well, but is not reason enough to show them.)
+// How wide the pen and the eraser draw, as one control. Where something can press — an Apple
+// Pencil, a drawing tablet, a Force Touch trackpad — it is two ends of one range: the width at
+// the lightest press and the width a full press reaches, shown in the bar as the range in
+// pixels beside a stroke drawn thin to thick, and opening on the range to drag and the stroke
+// at its size. Where nothing can, a range is a setting with nothing to set it for, and the
+// control is the menu of widths it always was.
 
-/// Whether this device has an Apple Pencil to draw with, as far as the app can tell: there is
-/// no asking whether one is paired. An iPad offers "Only Draw with Apple Pencil" once one has
-/// been, and the page notes the first stroke or hover a pen ever makes — on a Mac, Sidecar's
-/// Pencil or a drawing tablet, which is the only way a Mac says it has one.
-enum PencilPresence {
+/// Whether this device has something that presses, as far as the app can tell: there is no
+/// asking whether a Pencil is paired or what the trackpad is. An iPad offers "Only Draw with
+/// Apple Pencil" once one has been, and the first stroke or hover a pen ever makes is noted —
+/// on a Mac, Sidecar's Pencil or a drawing tablet. So is the first press of a Force Touch
+/// trackpad, anywhere in the app: no other trackpad or mouse sends a pressure event.
+enum PressurePresence {
+    // Named for the Pencil it began with; kept, so that a device that has said so already
+    // isn't asked again.
     static let key = "sketch.pencilSeen"
 
     static func seen() {
         guard !UserDefaults.standard.bool(forKey: key) else { return }
         UserDefaults.standard.set(true, forKey: key)
     }
+
+    #if os(macOS)
+    nonisolated(unsafe) private static var monitor: Any?
+
+    /// From launch, so that a trackpad pressed anywhere — a click in the sidebar — has said so
+    /// before a sketch is opened, and the width control is already the range when it is.
+    static func watchTrackpad() {
+        guard monitor == nil, !UserDefaults.standard.bool(forKey: key) else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .pressure) { event in
+            if event.stage >= 1 {
+                seen()
+                if let monitor { NSEvent.removeMonitor(monitor) }
+                monitor = nil
+            }
+            return event
+        }
+    }
+    #endif
 }
 
 /// The bar's button, and the range it opens on.
@@ -29,13 +50,13 @@ struct BrushWidthControl: View {
     @Binding var peak: Int
     var ink: Color
     @State private var open = false
-    @AppStorage(PencilPresence.key) private var pencilSeen = false
+    @AppStorage(PressurePresence.key) private var pressureSeen = false
 
-    private var hasPencil: Bool {
+    private var pressing: Bool {
         #if os(iOS)
-        pencilSeen || UIPencilInteraction.prefersPencilOnlyDrawing
+        pressureSeen || UIPencilInteraction.prefersPencilOnlyDrawing
         #else
-        pencilSeen
+        pressureSeen
         #endif
     }
 
@@ -45,7 +66,7 @@ struct BrushWidthControl: View {
     static func label(light: Int, firm: Int) -> String { light == firm ? "\(light) px" : "\(light)–\(firm) px" }
 
     var body: some View {
-        if hasPencil { range } else { widths }
+        if pressing { range } else { widths }
     }
 
     private var widths: some View {

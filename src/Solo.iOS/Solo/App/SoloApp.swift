@@ -12,6 +12,8 @@ struct SoloApp: App {
         DeviceNotifications.shared.install()
         #if os(iOS)
         BackgroundSync.install()
+        #else
+        PressurePresence.watchTrackpad()
         #endif
     }
 

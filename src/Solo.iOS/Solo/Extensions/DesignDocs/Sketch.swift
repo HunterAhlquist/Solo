@@ -1204,7 +1204,7 @@ final class SketchPageView: UIView {
     /// A touch starts a stroke.
     func begin(_ touch: UITouch) {
         guard canDraw, active == nil, let model else { return }
-        if touch.type == .pencil { PencilPresence.seen() }
+        if touch.type == .pencil { PressurePresence.seen() }
         drawing = touch
         let kind = switch touch.type {
         case .pencil: "pen"

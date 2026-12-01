@@ -55,7 +55,7 @@ with its version in parentheses).
 - A project's owners can create and delete its roadmaps, not only a super admin.
 
 #### Design Docs (1.5.9)
-- In the sketch editor, once a pen has drawn or hovered over a sketch in that browser, the five brush buttons become one: a stroke drawn thin to thick and the range in pixels, opening on a range with an end for the lightest press and one for a full press. A browser that has never seen a pen keeps the five buttons.
+- In the sketch editor, once a pen has drawn or hovered over a sketch in that browser, or a Force Touch trackpad has pressed on one in Safari, the five brush buttons become one: a stroke drawn thin to thick and the range in pixels, opening on a range with an end for the lightest press and one for a full press. A browser that has seen neither keeps the five buttons. The app for iPhone, iPad and Mac shows the range once it has seen a Pencil, a drawing tablet or, on a Mac, a press of a Force Touch trackpad.
 - A sketch's stroke can say how wide a full press takes it, from 1 to 24 pixels, where every stroke used to stop at 8. The web editor draws such a stroke at its own widths; a stroke that doesn't say still stops at 8, so existing sketches look as they did. In the app for iPhone, iPad and Mac, the width button opens a range with an end for the lightest press and one for a full press, and on a Mac a Sidecar Apple Pencil, a drawing tablet and a Force Touch trackpad all draw with pressure — the trackpad from the click to a force click.
 - In the sketch editor, the pen and the eraser show their size: a circle as wide as the mark, where the pointer or a hovering Apple Pencil is, in place of the arrow. It grows as a pen presses.
 - Rebuilt on contract 1.17.0.

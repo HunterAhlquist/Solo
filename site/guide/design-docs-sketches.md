@@ -40,7 +40,7 @@ Use **Constrain shapes**, or hold **Shift**, to draw a square or circle.
 The color controls offer theme ink, red, blue, green, and purple.
 The five brush buttons set the base width.
 Pressing harder widens a stroke toward 8 pixels.
-Once you draw or hover with an Apple Pencil or another pen, the five buttons become one button that shows the width range.
+Once you draw or hover with an Apple Pencil or another pen, or press on a sketch with a Force Touch trackpad in Safari, the five buttons become one button that shows the width range.
 Select it to set both ends: the width of the lightest press, and the width of a full press, up to 24 pixels.
 With **Pen** or **Eraser**, a circle the size of the mark replaces the pointer over the page.
 It follows a mouse, a trackpad, and an Apple Pencil held just above the screen on devices that sense it.
