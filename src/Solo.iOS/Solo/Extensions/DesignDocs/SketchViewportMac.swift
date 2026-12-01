@@ -283,6 +283,7 @@ final class SketchViewport: NSView, NSUserInterfaceValidations {
     private func spot(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
 
     override func mouseDown(with event: NSEvent) {
+        if SketchPressure.isPen(event) { PencilPresence.seen() }
         window?.makeFirstResponder(self)
         let at = spot(event), onPage = view.pagePoint(at)
         hoverSpot = at
@@ -311,6 +312,11 @@ final class SketchViewport: NSView, NSUserInterfaceValidations {
     }
 
     /// A tablet's own events, which some send between the drags they also send.
+    // A pen coming near the page is the Mac's only word that there is one (`PencilPresence`).
+    override func tabletProximity(with event: NSEvent) {
+        if event.isEnteringProximity { PencilPresence.seen() }
+    }
+
     override func tabletPoint(with event: NSEvent) {
         guard page.isDrawing else { return }
         page.extend(to: view.pagePoint(spot(event)), event: event)

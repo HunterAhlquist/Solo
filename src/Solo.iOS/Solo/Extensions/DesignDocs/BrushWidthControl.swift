@@ -1,10 +1,24 @@
 import SwiftUI
 
-// How wide the pen and the eraser draw, as one control: the width at the lightest press and the
-// width a full press reaches, two ends of one range. A pen that reports how hard it is pressed
-// — an Apple Pencil, Sidecar's, a tablet's, a Force Touch trackpad — draws between them; a
-// mouse or a finger draws the light end alone. In the bar it is the range in pixels beside a
-// stroke drawn thin to thick; pressed, it opens on the range to drag and the stroke at size.
+// How wide the pen and the eraser draw, as one control. Where there is an Apple Pencil it is
+// two ends of one range — the width at the lightest press and the width a full press reaches —
+// shown in the bar as the range in pixels beside a stroke drawn thin to thick, and opening on
+// the range to drag and the stroke at its size. Where there is none, a range is a setting with
+// nothing to set it for, and the control is the menu of widths it always was. (A Force Touch
+// trackpad draws between the two ends as well, but is not reason enough to show them.)
+
+/// Whether this device has an Apple Pencil to draw with, as far as the app can tell: there is
+/// no asking whether one is paired. An iPad offers "Only Draw with Apple Pencil" once one has
+/// been, and the page notes the first stroke or hover a pen ever makes — on a Mac, Sidecar's
+/// Pencil or a drawing tablet, which is the only way a Mac says it has one.
+enum PencilPresence {
+    static let key = "sketch.pencilSeen"
+
+    static func seen() {
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+    }
+}
 
 /// The bar's button, and the range it opens on.
 struct BrushWidthControl: View {
@@ -15,6 +29,15 @@ struct BrushWidthControl: View {
     @Binding var peak: Int
     var ink: Color
     @State private var open = false
+    @AppStorage(PencilPresence.key) private var pencilSeen = false
+
+    private var hasPencil: Bool {
+        #if os(iOS)
+        pencilSeen || UIPencilInteraction.prefersPencilOnlyDrawing
+        #else
+        pencilSeen
+        #endif
+    }
 
     private var light: Int { SketchRaster.widths[min(max(level, 0), 4)] }
     private var firm: Int { max(light, SketchRaster.peak(peak)) }
@@ -22,6 +45,23 @@ struct BrushWidthControl: View {
     static func label(light: Int, firm: Int) -> String { light == firm ? "\(light) px" : "\(light)–\(firm) px" }
 
     var body: some View {
+        if hasPencil { range } else { widths }
+    }
+
+    private var widths: some View {
+        RowMenu {
+            Picker("Width", selection: $level) {
+                ForEach(0..<5, id: \.self) { Text("\(SketchRaster.widths[$0]) px").tag($0) }
+            }
+            .listedInMenu()
+        } label: {
+            Label("\(light) px", systemImage: "lineweight")
+                .font(.subheadline.weight(.medium))
+        }
+        .menuToggles()
+    }
+
+    private var range: some View {
         Button { open.toggle() } label: {
             HStack(spacing: 6) {
                 // Drawn to fit: at three quarters a 24-pixel end would be a blob, not a stroke.
@@ -79,17 +119,16 @@ struct BrushWidthRange: View {
                             high: Binding(get: { SketchRaster.peaks.firstIndex(of: firm) ?? 4 },
                                           set: { peak = SketchRaster.peaks[$0] }))
             HStack {
-                Label("Light press", systemImage: "hand.point.up")
+                Label("Light press", systemImage: "applepencil.tip")
                 Spacer()
-                Label("Firm press", systemImage: "hand.point.up.fill")
+                HStack(spacing: 4) {
+                    Text("Firm press")
+                    Image(systemName: "applepencil.tip").fontWeight(.heavy)
+                }
             }
             .labelStyle(.titleAndIcon)
             .font(.caption)
             .foregroundStyle(theme.textSecondary)
-            Text("A mouse or a finger draws the light end; a pen or a Force Touch trackpad reaches toward the firm end as it presses harder.")
-                .font(.caption)
-                .foregroundStyle(theme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
