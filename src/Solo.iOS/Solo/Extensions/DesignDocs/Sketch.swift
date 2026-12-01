@@ -22,18 +22,21 @@ nonisolated struct SketchOp: Codable, Sendable, Equatable {
     var level: Int?
     var seed: Int?
     var pointerType: String?
+    /// How wide a full press goes, in whole pixels; a stroke without one reaches 8.
+    var peak: Int?
     var points: [[Double]]?
     /// Set on a marker op: the id of the stroke whose cut pieces it places.
     var relocates: String?
 
     init(id: String, tool: String? = nil, ink: String? = nil, level: Int? = nil, seed: Int? = nil,
-         pointerType: String? = nil, points: [[Double]]? = nil, relocates: String? = nil) {
+         pointerType: String? = nil, peak: Int? = nil, points: [[Double]]? = nil, relocates: String? = nil) {
         self.id = id
         self.tool = tool
         self.ink = ink
         self.level = level
         self.seed = seed
         self.pointerType = pointerType
+        self.peak = peak
         self.points = points
         self.relocates = relocates
     }
@@ -54,6 +57,7 @@ nonisolated struct SketchOp: Codable, Sendable, Equatable {
         level = whole(.level)
         seed = whole(.seed)
         pointerType = try? container.decode(String.self, forKey: .pointerType)
+        peak = whole(.peak)
         relocates = try? container.decode(String.self, forKey: .relocates)
         // A point's pressure is absent for hardware that reports none.
         points = (try? container.decode([[Double?]].self, forKey: .points))?.map { $0.map { $0 ?? 0 } }
@@ -241,10 +245,20 @@ nonisolated struct SketchRaster: Sendable {
 
     static let widths = [1, 2, 3, 5, 8]
 
-    static func pressureWidth(level: Int, pressure: Double, pointerType: String?) -> Int {
+    /// The widths a full press can be chosen to reach, and the one a stroke that says none
+    /// reaches (as every stroke did before there was a choice): the web's `strokePeak`.
+    static let peaks = [1, 2, 3, 5, 8, 12, 16, 24]
+    static let defaultPeak = 8
+
+    static func peak(_ peak: Int?) -> Int { peak.map { min(max($0, 1), peaks.last!) } ?? defaultPeak }
+
+    /// How wide a stamp is: the level's width at the lightest press, rising with the press to
+    /// the stroke's peak — never under its own width. A mouse presses at its width alone.
+    static func pressureWidth(level: Int, pressure: Double, pointerType: String?, peak: Int? = nil) -> Int {
         let base = widths[min(max(level, 0), 4)]
         if pointerType == "mouse" { return base }
-        return Int((Double(base) + Double(8 - base) * min(max(pressure, 0), 1) + 0.5).rounded(.down))
+        let top = max(base, Self.peak(peak))
+        return Int((Double(base) + Double(top - base) * min(max(pressure, 0), 1) + 0.5).rounded(.down))
     }
 
     /// The middle of the mark a stamp of this size leaves for a sample taken here, before the
@@ -306,7 +320,7 @@ nonisolated struct SketchRaster: Sendable {
                 let x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t, pressure = a[2] + (b[2] - a[2]) * t
                 let (jx, jy) = Self.jitter(seed: seed, index: index, frame: frame)
                 index += 1
-                let size = Self.pressureWidth(level: level, pressure: pressure, pointerType: stroke.pointerType)
+                let size = Self.pressureWidth(level: level, pressure: pressure, pointerType: stroke.pointerType, peak: stroke.peak)
                 let target = (x + Double(jx), y + Double(jy))
                 let start = previous ?? target
                 let stampSteps = min(4096, max(1, Int(hypot(target.0 - start.0, target.1 - start.1).rounded(.up))))
@@ -554,7 +568,7 @@ final class SketchModel: Identifiable {
             return
         }
         let width = SketchRaster.pressureWidth(level: stroke.level ?? 0, pressure: last.count > 2 ? last[2] : 0,
-                                               pointerType: stroke.pointerType)
+                                               pointerType: stroke.pointerType, peak: stroke.peak)
         awareness.set("pointer", ["x": last[0], "y": last[1], "tool": stroke.tool ?? "pen", "width": width])
         awareness.set("stroke", presence(of: stroke))
     }
@@ -569,6 +583,7 @@ final class SketchModel: Identifiable {
         message["level"] = stroke.level
         message["seed"] = stroke.seed
         message["pointerType"] = stroke.pointerType
+        message["peak"] = stroke.peak
         // Whole pixels are what is drawn; hundredths keep the shape and halve the message.
         message["points"] = points[base..<min(base + Self.presenceLimit, points.count)].map { point in
             [round(point[0], 100), round(point[1], 100), round(point.count > 2 ? point[2] : 0, 1000)]
@@ -799,6 +814,8 @@ struct SketchEditor: View {
     @State private var tool = "pen"
     @State private var ink: SketchInk = .theme
     @State private var level = 1
+    /// How wide a full press goes (`SketchOp.peak`).
+    @State private var peak = SketchRaster.defaultPeak
     @State private var confirmingClear = false
     /// Whether a finger draws or moves the page. Until someone chooses, it is what the system
     /// says of the Pencil: fingers draw unless Settings keeps drawing for the Pencil alone.
@@ -819,7 +836,7 @@ struct SketchEditor: View {
             ZStack(alignment: .bottomTrailing) {
                 GeometryReader { proxy in
                     SketchCanvas(model: model, image: model.image, page: model.page,
-                                 canDraw: model.sync.canWrite && !model.clearing, tool: tool, ink: ink, level: level,
+                                 canDraw: model.sync.canWrite && !model.clearing, tool: tool, ink: ink, level: level, peak: peak,
                                  blast: model.blast, pointers: model.pointers, dark: colorScheme == .dark,
                                  fingerDraws: fingerDraws, bars: proxy.safeAreaInsets, fitRequest: fitRequest) {
                         // A double-tap on the Pencil: to the eraser, and back to the pen.
@@ -957,16 +974,8 @@ struct SketchEditor: View {
                 }
             }
 
-            RowMenu {
-                Picker("Width", selection: $level) {
-                    ForEach(0..<5, id: \.self) { Text("\(SketchRaster.widths[$0]) px").tag($0) }
-                }
-                .listedInMenu()
-            } label: {
-                Label("\(SketchRaster.widths[level]) px", systemImage: "lineweight")
-                    .font(.subheadline.weight(.medium))
-            }
-            .menuToggles()
+            BrushWidthControl(level: $level, peak: $peak,
+                              ink: tool == "eraser" ? model.colors.ink.color : ink.color(themeInk: model.colors.ink.color))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -1060,6 +1069,8 @@ final class SketchPageView: UIView {
     var level = 1 {
         didSet { if level != oldValue { showCursor() } }
     }
+    /// How wide a full press goes (`SketchOp.peak`).
+    var peak = SketchRaster.defaultPeak
     /// Where a Pencil held over the glass, or a pointer, is on the page.
     var hover: CGPoint? {
         didSet {
@@ -1126,7 +1137,7 @@ final class SketchPageView: UIView {
         if let active, let last = active.points?.last, last.count >= 2 {
             cursor.show(at: CGPoint(x: last[0], y: last[1]),
                         size: SketchRaster.pressureWidth(level: active.level ?? level, pressure: last.count > 2 ? last[2] : 0,
-                                                         pointerType: active.pointerType))
+                                                         pointerType: active.pointerType, peak: active.peak))
         } else if let at = hover ?? rest, bounds.contains(at) {
             cursor.show(at: at, size: SketchRaster.pressureWidth(level: level, pressure: 0, pointerType: "pen"))
         } else {
@@ -1200,7 +1211,7 @@ final class SketchPageView: UIView {
         default: "touch"
         }
         active = SketchOp(id: UUID().uuidString.lowercased(), tool: tool, ink: ink.rawValue, level: level,
-                          seed: Int.random(in: 0..<2_147_483_647), pointerType: kind, points: [point(touch)])
+                          seed: Int.random(in: 0..<2_147_483_647), pointerType: kind, peak: peak, points: [point(touch)])
         model.sync.report(editing: true)
         if let active { model.preview(active) }
         resting?.cancel()

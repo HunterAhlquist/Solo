@@ -11,6 +11,33 @@ import SwiftUI
 //
 // It is drawn in layers and not in views: AppKit's views cannot be turned and zoomed about a
 // corner, and a layer can.
+//
+// How hard the page is pressed comes two ways. A tablet's pen — an Apple Pencil on an iPad
+// used as the Mac's display (Sidecar), or a drawing tablet — says it in every event it sends.
+// A Force Touch trackpad says it apart, in pressure events, from the click to a force click.
+
+/// How hard a press is, from what AppKit says of it.
+enum SketchPressure {
+    /// Whether an event is a tablet's pen's. Sidecar's Pencil is one: its presses and drags
+    /// come as the mouse's, marked as a tablet's, with how hard it is pressing.
+    static func isPen(_ event: NSEvent) -> Bool {
+        switch event.type {
+        case .tabletPoint: true
+        case .leftMouseDown, .leftMouseDragged, .leftMouseUp, .mouseMoved: event.subtype == .tabletPoint
+        default: false
+        }
+    }
+
+    /// A pen's pressure, nothing to fully pressed.
+    static func pen(_ event: NSEvent) -> Double { min(max(Double(event.pressure), 0), 1) }
+
+    /// A Force Touch trackpad's press, nothing at the click and all of it at a force click,
+    /// as the web editor reads one (`js/sketch/pressure.js`). Nil for any other event.
+    static func trackpad(_ event: NSEvent) -> Double? {
+        guard event.type == .pressure, event.stage >= 1 else { return nil }
+        return event.stage >= 2 ? 1 : min(max(Double(event.pressure), 0), 1)
+    }
+}
 
 /// The page under the hand.
 struct SketchCanvas: NSViewRepresentable {
@@ -21,6 +48,7 @@ struct SketchCanvas: NSViewRepresentable {
     var tool: String
     var ink: SketchInk
     var level: Int
+    var peak = SketchRaster.defaultPeak
     var blast: SketchBlast?
     var pointers: [SketchPointer] = []
     var dark = false
@@ -61,6 +89,7 @@ struct SketchCanvas: NSViewRepresentable {
         page.tool = tool
         page.ink = ink
         page.level = level
+        page.peak = peak
         page.play(blast)
         page.show(pointers, dark: dark)
         if context.coordinator.fitRequest != fitRequest {
@@ -110,6 +139,9 @@ final class SketchViewport: NSView, NSUserInterfaceValidations {
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
         setAccessibilityLabel("Sketch page")
+        // The trackpad's pressure from the click on, in one stage: no force click to set off
+        // Look Up mid-stroke, and nothing to feel but the click.
+        pressureConfiguration = NSPressureConfiguration(pressureBehavior: .primaryGeneric)
         #if DEBUG || PERF
         // A pointer held over the page, for a window that isn't under the real one: "x,y" in the page's pixels.
         if let held = ProcessInfo.processInfo.environment["SOLO_SKETCH_HOVER"]?.split(separator: ",").compactMap({ Double($0) }),
@@ -272,6 +304,18 @@ final class SketchViewport: NSView, NSUserInterfaceValidations {
         }
     }
 
+    /// A Force Touch trackpad pressed harder or softer while a stroke is being drawn.
+    override func pressureChange(with event: NSEvent) {
+        guard let pressure = SketchPressure.trackpad(event) else { return }
+        page.press(pressure)
+    }
+
+    /// A tablet's own events, which some send between the drags they also send.
+    override func tabletPoint(with event: NSEvent) {
+        guard page.isDrawing else { return }
+        page.extend(to: view.pagePoint(spot(event)), event: event)
+    }
+
     override func mouseUp(with event: NSEvent) {
         if page.isDrawing { page.finish() }
         drag = nil
@@ -350,6 +394,8 @@ final class SketchPageLayer {
     var level = 1 {
         didSet { if level != oldValue { showCursor() } }
     }
+    /// How wide a full press goes (`SketchOp.peak`).
+    var peak = SketchRaster.defaultPeak
     /// Where the pointer is on the page, while it is over the view.
     var hover: CGPoint? {
         didSet { showCursor() }
@@ -449,7 +495,7 @@ final class SketchPageLayer {
         if let active, let last = active.points?.last, last.count >= 2 {
             cursor.show(at: CGPoint(x: last[0], y: last[1]),
                         size: SketchRaster.pressureWidth(level: active.level ?? level, pressure: last.count > 2 ? last[2] : 0,
-                                                         pointerType: active.pointerType))
+                                                         pointerType: active.pointerType, peak: active.peak))
         } else if let hover, contains(hover) {
             cursor.show(at: hover, size: SketchRaster.pressureWidth(level: level, pressure: 0, pointerType: "mouse"))
         } else {
@@ -482,19 +528,25 @@ final class SketchPageLayer {
         blastLayer = over
     }
 
-    /// Where the pointer is as a point of a stroke: page pixels, and how hard a tablet's pen
-    /// is pressed. A mouse has no pressure, so it draws the chosen width.
+    /// How hard the trackpad is pressed, as it last said. It says so only when that changes.
+    private var trackpadPressure: Double = 0
+
+    /// Where the pointer is as a point of a stroke: page pixels, and how hard it is pressed —
+    /// a tablet's pen in the event itself, a Force Touch trackpad as it last said. A mouse
+    /// has no pressure, so it draws the chosen width.
     private func point(_ at: CGPoint, _ event: NSEvent) -> [Double] {
-        let pressure = event.subtype == .tabletPoint ? Double(min(max(event.pressure, 0), 1)) : 0
+        let pressure = SketchPressure.isPen(event) ? SketchPressure.pen(event)
+            : active?.pointerType == "trackpad" ? trackpadPressure : 0
         return [Double(at.x), Double(at.y), pressure]
     }
 
     /// A press starts a stroke.
     func begin(at point: CGPoint, event: NSEvent) {
         guard canDraw, active == nil, let model else { return }
+        trackpadPressure = 0
         active = SketchOp(id: UUID().uuidString.lowercased(), tool: tool, ink: ink.rawValue, level: level,
-                          seed: Int.random(in: 0..<2_147_483_647), pointerType: event.subtype == .tabletPoint ? "pen" : "mouse",
-                          points: [self.point(point, event)])
+                          seed: Int.random(in: 0..<2_147_483_647), pointerType: SketchPressure.isPen(event) ? "pen" : "mouse",
+                          peak: peak, points: [self.point(point, event)])
         model.sync.report(editing: true)
         if let active { model.preview(active) }
         showCursor()
@@ -503,7 +555,25 @@ final class SketchPageLayer {
     /// The stroke follows the pointer.
     func extend(to point: CGPoint, event: NSEvent) {
         guard active != nil, let model else { return }
-        active?.points?.append(self.point(point, event))
+        // A pen whose first press didn't say it was one has said so now.
+        if SketchPressure.isPen(event), active?.pointerType != "pen" { active?.pointerType = "pen" }
+        // Worked out before the append: it reads the stroke, which the append is writing.
+        let sample = self.point(point, event)
+        active?.points?.append(sample)
+        if let active { model.preview(active) }
+        showCursor()
+    }
+
+    /// The trackpad pressed harder or softer: the stroke is a trackpad's from here, and widens
+    /// where it is. Nothing to a pen's, which says its own, nor to a mouse's that says no more
+    /// than the click — as the web editor has it, which is how it tells a trackpad from a mouse.
+    func press(_ pressure: Double) {
+        guard let stroke = active, let last = stroke.points?.last, last.count >= 2, let model,
+              stroke.pointerType == "mouse" || stroke.pointerType == "trackpad" else { return }
+        if stroke.pointerType == "mouse", pressure == 0 { return }
+        trackpadPressure = pressure
+        active?.pointerType = "trackpad"
+        active?.points?.append([last[0], last[1], pressure])
         if let active { model.preview(active) }
         showCursor()
     }

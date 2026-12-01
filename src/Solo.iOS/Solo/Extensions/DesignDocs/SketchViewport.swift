@@ -144,6 +144,7 @@ struct SketchCanvas: UIViewRepresentable {
     var tool: String
     var ink: SketchInk
     var level: Int
+    var peak = SketchRaster.defaultPeak
     var blast: SketchBlast?
     var pointers: [SketchPointer] = []
     var dark = false
@@ -181,6 +182,7 @@ struct SketchCanvas: UIViewRepresentable {
         page.tool = tool
         page.ink = ink
         page.level = level
+        page.peak = peak
         page.play(blast)
         page.show(pointers, dark: dark)
         if context.coordinator.fitRequest != fitRequest {

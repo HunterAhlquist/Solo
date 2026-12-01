@@ -108,7 +108,8 @@ nonisolated enum AwarenessCodec {
            let points = stroke["points"] as? [[NSNumber]] {
             let op = SketchOp(id: id, tool: stroke["tool"] as? String, ink: stroke["ink"] as? String,
                               level: (stroke["level"] as? NSNumber)?.intValue, seed: (stroke["seed"] as? NSNumber)?.intValue,
-                              pointerType: stroke["pointerType"] as? String, points: points.map { $0.map(\.doubleValue) })
+                              pointerType: stroke["pointerType"] as? String, peak: (stroke["peak"] as? NSNumber)?.intValue,
+                              points: points.map { $0.map(\.doubleValue) })
             peer.stroke = .init(op: op, base: (stroke["base"] as? NSNumber)?.intValue)
         }
         return peer

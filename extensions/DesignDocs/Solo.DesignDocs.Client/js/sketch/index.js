@@ -87,7 +87,7 @@ export async function mountSketch(root,bridge,options){
         const [w,h]=pageSize(getMeta()),p=brushAt?.point;
         if(!draws||!p||p[0]<0||p[1]<0||p[0]>=w||p[1]>=h){brush.hidden=true;return;}
         // Under a stroke it is as wide as the pen is pressing; held over the page, as wide as its lightest touch.
-        const width=pressureWidth(active?.level??level,p[2]??0,brushAt.type),[x,y]=viewportPoint(currentView(),markCentre(p,width));
+        const width=pressureWidth(active?.level??level,p[2]??0,brushAt.type,active?.peak),[x,y]=viewportPoint(currentView(),markCentre(p,width));
         brush.hidden=false;brush.style.width=brush.style.height=width*zoom+'px';brush.style.transform=`translate(${x}px,${y}px) translate(-50%,-50%)`;
     }
     function transform(){

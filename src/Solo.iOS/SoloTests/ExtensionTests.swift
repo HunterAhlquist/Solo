@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS)
+import AppKit
+#endif
 import Testing
 import ZIPFoundation
 @testable import Solo
@@ -726,6 +729,52 @@ import ZIPFoundation
         #expect(SketchRaster.pressureWidth(level: 0, pressure: 1, pointerType: "pen") == 8)
         #expect(SketchRaster.pressureWidth(level: 3, pressure: 0.35, pointerType: "touch") == 6)
     }
+
+    /// A stroke's own top width, against the web's `pressureWidth` with the same peak. A stroke
+    /// without one goes to 8, as every stroke did before there was a choice.
+    @Test func aStrokesPeakSetsHowWideAFullPressGoes() {
+        #expect(SketchRaster.pressureWidth(level: 0, pressure: 1, pointerType: "pen", peak: 24) == 24)
+        #expect(SketchRaster.pressureWidth(level: 1, pressure: 0.5, pointerType: "pen", peak: 16) == 9)
+        #expect(SketchRaster.pressureWidth(level: 2, pressure: 0.25, pointerType: "touch", peak: 12) == 5)
+        #expect(SketchRaster.pressureWidth(level: 0, pressure: 0.5, pointerType: "trackpad", peak: 2) == 2)
+        #expect(SketchRaster.pressureWidth(level: 3, pressure: 0.7, pointerType: "pen", peak: nil) == 7)
+        // Never under the light width, never past the widest, and a mouse draws the light one.
+        #expect(SketchRaster.pressureWidth(level: 4, pressure: 1, pointerType: "pen", peak: 3) == 8)
+        #expect(SketchRaster.pressureWidth(level: 0, pressure: 1, pointerType: "pen", peak: 99) == 24)
+        #expect(SketchRaster.pressureWidth(level: 0, pressure: 1, pointerType: "pen", peak: 0) == 1)
+        #expect(SketchRaster.pressureWidth(level: 1, pressure: 1, pointerType: "mouse", peak: 24) == 2)
+    }
+
+    /// The peak is kept with the stroke in the shared document, and a stroke without one still
+    /// has none when read back — so an older client's strokes stay as they were drawn.
+    @Test func aStrokesPeakIsKeptInTheDocument() {
+        let doc = SharedDoc()
+        doc.appendSketchOp(SketchOp(id: "a", tool: "pen", ink: "blue", level: 1, seed: 1, pointerType: "pen", peak: 16, points: [[1, 2, 0.5]]))
+        doc.appendSketchOp(SketchOp(id: "b", tool: "pen", ink: "blue", level: 1, seed: 1, pointerType: "pen", points: [[1, 2, 0.5]]))
+        let strokes = doc.sketchStrokes()
+        #expect(strokes.map(\.peak) == [16, nil])
+    }
+
+    #if os(macOS)
+    /// A Sidecar Pencil, or a drawing tablet, moves the pointer as a mouse does, and says in the
+    /// event that it is a pen and how hard it is pressed. A mouse's events say neither.
+    @Test func aTabletsEventsCarryItsPressure() throws {
+        func event(_ type: CGEventType, tablet: Bool, pressure: Double) throws -> NSEvent {
+            let cg = try #require(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: .left))
+            if tablet { cg.setIntegerValueField(.mouseEventSubtype, value: Int64(CGEventMouseSubtype.tabletPoint.rawValue)) }
+            cg.setDoubleValueField(.mouseEventPressure, value: pressure)
+            return try #require(NSEvent(cgEvent: cg))
+        }
+        let pen = try event(.leftMouseDragged, tablet: true, pressure: 0.6)
+        #expect(SketchPressure.isPen(pen))
+        #expect(abs(SketchPressure.pen(pen) - 0.6) < 0.01)
+        #expect(SketchPressure.isPen(try event(.leftMouseDown, tablet: true, pressure: 0.2)))
+        // A mouse held down reports a pressure of one; it is not a pen for that.
+        let mouse = try event(.leftMouseDragged, tablet: false, pressure: 1)
+        #expect(!SketchPressure.isPen(mouse))
+        #expect(SketchPressure.trackpad(mouse) == nil)
+    }
+    #endif
 
     private var page: SketchPage {
         SketchPage(DocSketch(id: UUID(), noteId: UUID(), name: "Test", pageSize: "A5", orientation: "landscape", pattern: "empty",

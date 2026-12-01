@@ -54,7 +54,8 @@ with its version in parentheses).
 - Rebuilt on contract 1.17.0.
 - A project's owners can create and delete its roadmaps, not only a super admin.
 
-#### Design Docs (1.5.7)
+#### Design Docs (1.5.8)
+- A sketch's stroke can say how wide a full press takes it, from 1 to 24 pixels, where every stroke used to stop at 8. The web editor draws such a stroke at its own widths; a stroke that doesn't say still stops at 8, so existing sketches look as they did. In the app for iPhone, iPad and Mac, the width button opens a range with an end for the lightest press and one for a full press, and on a Mac a Sidecar Apple Pencil, a drawing tablet and a Force Touch trackpad all draw with pressure — the trackpad from the click to a force click.
 - In the sketch editor, the pen and the eraser show their size: a circle as wide as the mark, where the pointer or a hovering Apple Pencil is, in place of the arrow. It grows as a pen presses.
 - Rebuilt on contract 1.17.0.
 - A project's owners can create, rename, close, reopen and delete its design docs, not only a super admin.

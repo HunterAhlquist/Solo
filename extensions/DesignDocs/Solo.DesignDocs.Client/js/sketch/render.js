@@ -1,7 +1,12 @@
 export const sizes={A4:[595,842],A5:[420,595],A3:[842,1191],Letter:[612,792]};
 export const widths=[1,2,3,5,8];
 export function pageSize(meta){const size=sizes[meta.pageSize]??sizes.A4;return meta.orientation==='landscape'?[size[1],size[0]]:[...size];}
-export function pressureWidth(level,pressure,type){const base=widths[Math.max(0,Math.min(4,level))];return type==='mouse'?base:Math.round(base+(8-base)*Math.max(0,Math.min(1,pressure)));}
+// The width a full press reaches, which a stroke may say (`peak`, whole pixels) and one drawn
+// before there was a choice doesn't: those reach 8, the widest level. Never under the
+// stroke's own width, whatever it says.
+export const defaultPeak=8,mostPeak=24;
+export function strokePeak(peak){return Number.isFinite(peak)?Math.max(1,Math.min(mostPeak,Math.round(peak))):defaultPeak;}
+export function pressureWidth(level,pressure,type,peak){const base=widths[Math.max(0,Math.min(4,level))];if(type==='mouse')return base;const top=Math.max(base,strokePeak(peak));return Math.round(base+(top-base)*Math.max(0,Math.min(1,pressure)));}
 // The middle of the mark one stamp of this width leaves for a sample taken here, before the
 // line's wobble: a stamp is laid on whole pixels, about the pixel its sample rounds to.
 export function markCentre(point,width){const first=-Math.floor(width/2),half=width/2;return [Math.round(point[0])+first+half,Math.round(point[1])+first+half];}
@@ -31,7 +36,7 @@ export function paintStroke(raster,stroke,width,height,frame,owner,state={}){
     const put=(px,py)=>{if(px<0||py<0||px>=width||py>=height)return;px-=left;py-=top;if(px<0||py<0||px>=w||py>=h)return;const at=py*w+px;pixels[at]=ink;if(owners)owners[at]=ink?owner:0;};
     let index=state.index??0,previous=state.previous,paintBudget=state.paintBudget??sampleBudget*4;const budget=state.budget??={left:sampleBudget};
     for(const [x,y,p] of samples(stroke,state.next??0,budget)){
-        if(paintBudget<=0)break;const [dx,dy]=jitter(stroke.seed,index++,frame),size=pressureWidth(stroke.level,p,stroke.pointerType);
+        if(paintBudget<=0)break;const [dx,dy]=jitter(stroke.seed,index++,frame),size=pressureWidth(stroke.level,p,stroke.pointerType,stroke.peak);
         const target=[x+dx,y+dy],start=previous??target,steps=Math.min(4096,Math.max(1,Math.ceil(Math.hypot(target[0]-start[0],target[1]-start[1]))));
         for(let n=0;n<=steps&&paintBudget-->0;n++)stamp(start[0]+(target[0]-start[0])*n/steps,start[1]+(target[1]-start[1])*n/steps,size,put);
         previous=target;
@@ -54,7 +59,7 @@ export function splitSelection(ops,region,width,height,dx,dy,selectedIds=null){c
         let segment=[],selected=null;
         const finish=()=>{if(!segment.length)return;const copy={...stroke,id:`${stroke.id}-${result.length}-${moved.length}`,points:segment};(selected?moved:result).push(copy);segment=[];};
         for(const point of samples(stroke)){
-            let hit=false;const radius=Math.ceil(pressureWidth(stroke.level,point[2],stroke.pointerType)/2)+2;
+            let hit=false;const radius=Math.ceil(pressureWidth(stroke.level,point[2],stroke.pointerType,stroke.peak)/2)+2;
             // The selection is rasterized after stamp jitter and interpolation.
             // Include that footprint when assigning centerline samples to a cut piece.
             for(let oy=-radius;oy<=radius&&!hit;oy++)for(let ox=-radius;ox<=radius&&!hit;ox++){
@@ -97,8 +102,12 @@ export function paintPaper(context,meta,paperColor='white'){
 // The page rectangle a set of strokes can touch: brush radius plus stamp jitter.
 export function footprint(ops){
     let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
-    for(const stroke of ops)for(const point of Array.isArray(stroke?.points)?stroke.points:[])if(Array.isArray(point)&&Number.isFinite(point[0])&&Number.isFinite(point[1])){
-        left=Math.min(left,Math.floor(point[0])-8);top=Math.min(top,Math.floor(point[1])-8);right=Math.max(right,Math.ceil(point[0])+9);bottom=Math.max(bottom,Math.ceil(point[1])+9);
+    for(const stroke of ops){
+        // Half the widest the stroke can be, and room for the jitter: 8 for strokes up to 8 wide.
+        const reach=Math.ceil(Math.max(widths[4],strokePeak(stroke?.peak))/2)+4;
+        for(const point of Array.isArray(stroke?.points)?stroke.points:[])if(Array.isArray(point)&&Number.isFinite(point[0])&&Number.isFinite(point[1])){
+            left=Math.min(left,Math.floor(point[0])-reach);top=Math.min(top,Math.floor(point[1])-reach);right=Math.max(right,Math.ceil(point[0])+reach+1);bottom=Math.max(bottom,Math.ceil(point[1])+reach+1);
+        }
     }
     return {left,top,right,bottom};
 }

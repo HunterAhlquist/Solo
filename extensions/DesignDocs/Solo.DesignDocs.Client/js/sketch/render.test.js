@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {pressureWidth,jitter,rasterize,connectedRegion,splitMove,pageSize,shape,markCentre} from './render.js';
+import {pressureWidth,jitter,rasterize,connectedRegion,splitMove,pageSize,shape,markCentre,footprint} from './render.js';
 const stroke={id:'a',tool:'pen',ink:'theme',level:0,pointerType:'mouse',seed:27,points:[[5,20,1],[55,20,1]]};
 test('pressure rises from the selected minimum and mouse ignores it',()=>{assert.equal(pressureWidth(0,0,'pen'),1);assert.equal(pressureWidth(0,1,'pen'),8);assert.equal(pressureWidth(3,0,'pen'),5);assert.equal(pressureWidth(3,1,'mouse'),5);});
 test('seeded raster frames repeat deterministically and jitter stays within one pixel',()=>{assert.deepEqual(rasterize([stroke],64,40),rasterize([stroke],64,40));for(let i=0;i<100;i++)assert.ok(jitter(27,i,2).every(n=>Math.abs(n)<=1));});
@@ -39,4 +39,14 @@ test('the brush cursor sits on the mark a stamp leaves',()=>{
         const [cx,cy]=markCentre(at,size),half=size/2;
         assert.deepEqual([left,right+1,top,bottom+1],[cx-half+Math.min(a[0],b[0]),cx+half+Math.max(a[0],b[0]),cy-half+Math.min(a[1],b[1]),cy+half+Math.max(a[1],b[1])],`size ${size} at ${at}`);
     }
+});
+// A stroke may say how wide a full press goes. Those that don't reach 8, as every stroke did
+// before; what one says is held between its own width and 24, and a mouse ignores it.
+test('a stroke\'s peak sets how wide a full press goes',()=>{
+    assert.equal(pressureWidth(1,1,'pen'),8);assert.equal(pressureWidth(1,1,'pen',16),16);assert.equal(pressureWidth(1,.5,'pen',16),9);
+    assert.equal(pressureWidth(3,1,'pen',2),5);assert.equal(pressureWidth(0,1,'pen',99),24);assert.equal(pressureWidth(0,1,'trackpad',12),12);
+    assert.equal(pressureWidth(2,1,'mouse',24),3);assert.equal(pressureWidth(1,1,'pen','wide'),8);
+    const wide={id:'w',tool:'pen',ink:'theme',level:0,peak:24,seed:3,pointerType:'pen',points:[[30,30,1]]};
+    const {left,right}=footprint([wide]),pixels=rasterize([wide],64,64).pixels;let lo=64,hi=-1;pixels.forEach((ink,i)=>{if(ink){lo=Math.min(lo,i%64);hi=Math.max(hi,i%64);}});
+    assert.ok(left<=lo&&right>hi,`footprint ${left}..${right} holds ink ${lo}..${hi}`);
 });
