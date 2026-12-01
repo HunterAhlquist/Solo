@@ -793,12 +793,24 @@ final class NoteTextView: NSTextView {
         guard abs(newSize.width - lastWidth) > 0.5 else { return }
         // After the pass that is resizing the view: restyling changes the text, which is not
         // to be done while it is being laid out.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, abs(self.frame.width - self.lastWidth) > 0.5 else { return }
-            self.lastWidth = self.frame.width
-            self.onWidthChange?()
-            self.restoreAnchor()
-        }
+        DispatchQueue.main.async { [weak self] in self?.settleWidth() }
+    }
+
+    // And before the view is drawn at the new width, if that comes first — as it does for a
+    // note just opened, whose view starts with no width at all: drawn before the pass above,
+    // it showed for a frame or two without its margins, its name or its rows of pictures,
+    // and the pictures' lines as their Markdown.
+    override func viewWillDraw() {
+        settleWidth()
+        super.viewWillDraw()
+    }
+
+    /// The margins, the header and the styling for the view's width, once for each width.
+    private func settleWidth() {
+        guard abs(frame.width - lastWidth) > 0.5 else { return }
+        lastWidth = frame.width
+        onWidthChange?()
+        restoreAnchor()
     }
 
     override func becomeFirstResponder() -> Bool {
