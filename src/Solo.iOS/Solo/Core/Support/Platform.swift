@@ -471,6 +471,13 @@ extension View {
         #endif
     }
 
+    /// On a row or a button drawn without a bezel of its own: a faint wash of its shape while
+    /// the pointer is over it, as a Mac's sidebar and an iPad's pointer show what a click would
+    /// take. Under any background the view already has — a selected row's wash stays its own.
+    func hoverWash<S: Shape>(_ shape: S) -> some View {
+        modifier(HoverWash(shape: shape))
+    }
+
     /// On a picker that is the whole of a menu. An iPad lists its choices in the menu; a Mac
     /// makes of it a menu within the menu, under the picker's name, for the one thing there
     /// is to choose.
@@ -563,3 +570,19 @@ extension SearchFieldPlacement {
 #else
 typealias TouchKeyboardType = UIKeyboardType
 #endif
+
+/// `hoverWash(_:)`.
+private struct HoverWash<S: Shape>: ViewModifier {
+    @Environment(\.theme) private var theme
+    var shape: S
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                shape.fill(theme.textPrimary.opacity(hovering ? 0.09 : 0))
+            }
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}

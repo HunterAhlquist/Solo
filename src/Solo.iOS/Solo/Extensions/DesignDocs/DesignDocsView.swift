@@ -726,6 +726,7 @@ private struct DocFolderRow<Menu: View>: View {
             .padding(.horizontal, 10)
             .frame(minHeight: 40)
             .background(targeted ? theme.accentWash : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .hoverWash(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -779,6 +780,7 @@ private struct DocBranch: View {
                         .frame(minHeight: 40)
                         .background(node.id == selected ? theme.accentWash : .clear,
                                     in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .hoverWash(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -847,10 +849,12 @@ private struct DocBranch: View {
 /// buttons are, and their size. As bare symbols at the size of the heading's text they were
 /// small marks in a row, and on a Mac hard to hit.
 private struct PaneButton: View {
+    @Environment(\.theme) private var theme
     var title: String
     var symbol: String
     var tint: Color
     var action: () -> Void
+    @State private var hovering = false
 
     /// The size of the bar's own button for the app's sidebar, which is the button these are
     /// seen beside: 44 points on an iPad, 48 on a phone — a folding one opened out too, which
@@ -873,6 +877,13 @@ private struct PaneButton: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .circle)
+        // Interactive glass answers a press but not a pointer passing over it, and hears of
+        // the pointer before what is drawn in it: the wash is laid over the glass, from outside.
+        .overlay {
+            Circle().fill(theme.textPrimary.opacity(hovering ? 0.12 : 0)).allowsHitTesting(false)
+        }
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
         .accessibilityLabel(title)
         .help(title)
     }
