@@ -3,7 +3,7 @@ import { presenceTheme,SketchPresence,viewportPoint } from '../presence.js';
 import { bindDesktopRotation } from './rotation.js';
 import * as Y from 'yjs';
 import { Provider } from '../sync/provider.js';
-import { pageSize,paint,connectedRegion,splitSelection,shape,pressureWidth,markCentre } from './render.js';
+import { pageSize,paint,connectedRegion,splitSelection,shape,pressureWidth,markCentre,defaultPeak,strokePeak} from './render.js';
 import { loadFont,textSize,textLayout,uniformFace,runFont } from './font.js';
 import { rangeAttributes } from './text-format.js';
 import { caretAt,selectionRects,offsetAt,shiftAnchor,wordAt } from './text-caret.js';
@@ -12,7 +12,7 @@ import { pagePoint,anchoredView,wheelView,touchView } from './viewport.js';
 import { contains,selectPolygon,selectionBounds,shiftRegion } from './selection.js';
 import { SketchScene } from './scene.js';
 import { SketchInput,TouchTap } from './input.js';
-import { applyTrackpadPressure } from './pressure.js';
+import { applyTrackpadPressure,notePencil} from './pressure.js';
 import { strokePresence,StrokeFeed } from './stroke-presence.js';
 const local=Symbol('local sketch');
 export async function mountSketch(root,bridge,options){
@@ -22,7 +22,8 @@ export async function mountSketch(root,bridge,options){
     let pan=[12,12],zoom=1,angle=0,gesture=null,dragPan=null,space=false,safariGesture=null,fitPending=true;
     let mousePressure=0,lastPointer=null,lastPointerType='mouse',delivered={id:null,count:0};
     const feed=new StrokeFeed();
-    let tool='pen',ink='theme',level=0,constrain=false,clearing=false,closing=false;
+    // `peak` is how wide a full press goes, kept with each stroke (render.js `pressureWidth`).
+    let tool='pen',ink='theme',level=0,peak=defaultPeak,constrain=false,clearing=false,closing=false;
     const commands=new Set();
     const touches=new Map(),downloads=[],timers=new Set(),tap=new TouchTap();
     let tapView=null;
@@ -87,7 +88,7 @@ export async function mountSketch(root,bridge,options){
         const [w,h]=pageSize(getMeta()),p=brushAt?.point;
         if(!draws||!p||p[0]<0||p[1]<0||p[0]>=w||p[1]>=h){brush.hidden=true;return;}
         // Under a stroke it is as wide as the pen is pressing; held over the page, as wide as its lightest touch.
-        const width=pressureWidth(active?.level??level,p[2]??0,brushAt.type,active?.peak),[x,y]=viewportPoint(currentView(),markCentre(p,width));
+        const width=pressureWidth(active?.level??level,p[2]??0,brushAt.type,active?.peak??peak),[x,y]=viewportPoint(currentView(),markCentre(p,width));
         brush.hidden=false;brush.style.width=brush.style.height=width*zoom+'px';brush.style.transform=`translate(${x}px,${y}px) translate(-50%,-50%)`;
     }
     function transform(){
@@ -181,7 +182,8 @@ export async function mountSketch(root,bridge,options){
     const boil=setInterval(()=>{if(visible&&!document.hidden&&!disposed&&!reduced.matches&&ops.length){frame=(frame+1)%3;requestDraw();}},250);
     function localPoint(e){if(!Number.isFinite(e.clientX)||!Number.isFinite(e.clientY))return center();const r=viewport.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];}
     function point(e){return [...pagePoint(currentView(),localPoint(e)),e.pointerType==='mouse'?mousePressure:e.pressure];}
-    function updateAwareness(p,type=lastPointerType){lastPointer=p;lastPointerType=type;if(!provider.canWrite)return;provider.awareness.setLocalStateField('pointer',{x:p[0],y:p[1],tool,width:pressureWidth(level,p[2]??0,type)});provider.awareness.setLocalStateField('stroke',heldPresence());}
+    function updateAwareness(p,type=lastPointerType){lastPointer=p;lastPointerType=type;if(!provider.canWrite)return;provider.awareness.setLocalStateField('pointer',{x:p[0],y:p[1],tool,width:pressureWidth(level,p[2]??0,type,peak)});provider.awareness.setLocalStateField('stroke',heldPresence());}
+    function sawPencil(){if(notePencil(globalThis.localStorage))bridge.invokeMethodAsync('PencilSeen');}
     const heldPresence=()=>strokePresence(active,delivered.id===active?.id?delivered.count:0);
     function editText(box,id){
         viewport.querySelector('textarea')?.blur();editing=box;editingId=id;const text=box.get('text'),input=document.createElement('textarea');input.className='design-docs-sketch-text';input.setAttribute('aria-label','Sketch text');input.value=text.toString();input.spellcheck=false;
@@ -285,7 +287,7 @@ export async function mountSketch(root,bridge,options){
         if(e.pointerType==='mouse')mousePressure=0;
         const mode=inputMode.start(e);if(mode==='ignore'){e.preventDefault();return;}
         if(tap.down(e))tapView={...currentView(),fitPending};
-        if(e.pointerType==='pen'){touches.clear();gesture=null;dragPan=null;if(active?.pointerType==='touch'){active=null;provider.awareness.setLocalStateField('stroke',null);}}
+        if(e.pointerType==='pen'){sawPencil();touches.clear();gesture=null;dragPan=null;if(active?.pointerType==='touch'){active=null;provider.awareness.setLocalStateField('stroke',null);}}
         e.preventDefault();viewport.focus();viewport.setPointerCapture(e.pointerId);
         if(mode==='pan'||e.button===1||space||e.target!==canvas||!provider.canWrite)dragPan={pointer:e.pointerId,point:localPoint(e),pan:[...pan]};
         if(e.pointerType==='touch'){
@@ -302,10 +304,10 @@ export async function mountSketch(root,bridge,options){
             const existing=textBoxes().reverse().find(t=>contains(t.bounds,p));if(existing){editText(texts.get(existing.id),existing.id);return;}
             const id=crypto.randomUUID(),box=new Y.Map(),text=new Y.Text();undo.stopCapturing();provider.doc.transact(()=>{box.set('x',Math.round(p[0]));box.set('y',Math.round(p[1]));box.set('ink',ink);box.set('scale',2);box.set('text',text);texts.set(id,box);},local);editText(box,id);return;
         }
-        active={id:crypto.randomUUID(),pointerId:e.pointerId,pointerType:e.pointerType,tool,ink,level,seed:Math.floor(Math.random()*2147483647),points:[p],shift:e.shiftKey};undo.stopCapturing();brushAt={point:p,type:e.pointerType};updateAwareness(p,e.pointerType);draw();
+        active={id:crypto.randomUUID(),pointerId:e.pointerId,pointerType:e.pointerType,tool,ink,level,peak,seed:Math.floor(Math.random()*2147483647),points:[p],shift:e.shiftKey};undo.stopCapturing();brushAt={point:p,type:e.pointerType};updateAwareness(p,e.pointerType);draw();
     }
     function move(e){
-        tap.move(e);
+        tap.move(e);if(e.pointerType==='pen')sawPencil();
         if(inputMode.ignores(e)){e.preventDefault();return;}
         if(touches.has(e.pointerId))touches.set(e.pointerId,localPoint(e));
         if(gesture&&touches.size>=2){const [a,b]=[...touches.values()];setView(touchView(gesture,a,b));return;}
@@ -426,6 +428,7 @@ export async function mountSketch(root,bridge,options){
         if(action==='tool')tool=value;
         else if(action==='ink')ink=value;
         else if(action==='level')level=Number(value);
+        else if(action==='peak')peak=strokePeak(Number(value));
         else if(action==='constrain')constrain=!!value;
         else if(action==='undo')undo.undo();
         else if(action==='redo')undo.redo();

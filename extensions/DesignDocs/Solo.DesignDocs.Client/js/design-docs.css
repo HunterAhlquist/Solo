@@ -305,3 +305,34 @@ html.solo-desktop--glass .design-docs-image-viewer:not(.is-presented)::backdrop 
 .design-docs-attachment-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .design-docs-attachment-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; }
 @media(max-width:600px) { .design-docs-attachment-row { flex-wrap:wrap; } .design-docs-attachment-actions { width:100%; } }
+
+/* The brush's width as a pressure range (BrushWidthRange.razor), in place of the five brush
+   buttons once a pen has been seen. */
+.design-docs-brush-range { --thumb:18px; width:200px; }
+.design-docs-brush-range-toggle { display:flex; align-items:center; gap:8px; width:100%; height:40px; padding:0 10px; border:0; border-radius:20px; background:none; color:var(--mud-palette-primary); font:inherit; font-weight:500; font-variant-numeric:tabular-nums; cursor:pointer; }
+.design-docs-brush-range-toggle:hover:not(:disabled),.design-docs-brush-range-toggle[aria-expanded=true] { background:var(--mud-palette-action-default-hover); }
+.design-docs-brush-range-toggle:focus-visible { outline:2px solid var(--mud-palette-primary); outline-offset:-2px; }
+.design-docs-brush-range-toggle:disabled { color:var(--mud-palette-text-disabled); cursor:default; }
+.design-docs-brush-range-toggle svg { width:30px; height:18px; flex:none; fill:var(--mud-palette-text-primary); }
+.design-docs-brush-range-panel { display:flex; flex-direction:column; gap:8px; padding:8px; }
+.design-docs-brush-range-preview { width:100%; height:52px; fill:var(--mud-palette-text-primary); }
+.design-docs-brush-range-track { position:relative; height:var(--thumb); }
+.design-docs-brush-range-track::before,.design-docs-brush-range-track::after { content:''; position:absolute; top:50%; height:4px; margin-top:-2px; border-radius:2px; }
+.design-docs-brush-range-track::before { left:calc(var(--thumb) / 2); right:calc(var(--thumb) / 2); background:var(--mud-palette-lines-default); }
+.design-docs-brush-range-track::after { left:calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--low)); width:calc((100% - var(--thumb)) * (var(--high) - var(--low))); background:var(--mud-palette-primary); }
+/* Two sliders on one track: each takes the pointer only on its own thumb. The light one is
+   as wide as five of the eight stops, so its stops land on the firm one's. */
+.design-docs-brush-range-track input { position:absolute; z-index:1; top:0; left:0; width:100%; height:100%; margin:0; background:none; pointer-events:none; -webkit-appearance:none; appearance:none; }
+.design-docs-brush-range-track input.is-light { width:calc(var(--thumb) + (100% - var(--thumb)) * 4 / 7); }
+.design-docs-brush-range-track input::-webkit-slider-runnable-track { background:none; }
+.design-docs-brush-range-track input::-webkit-slider-thumb { width:var(--thumb); height:var(--thumb); border:2px solid var(--mud-palette-primary); border-radius:50%; background:#fff; box-shadow:0 1px 3px rgb(0 0 0 / .3); pointer-events:auto; cursor:grab; -webkit-appearance:none; appearance:none; }
+.design-docs-brush-range-track input::-moz-range-track { background:none; }
+.design-docs-brush-range-track input::-moz-range-thumb { width:var(--thumb); height:var(--thumb); box-sizing:border-box; border:2px solid var(--mud-palette-primary); border-radius:50%; background:#fff; box-shadow:0 1px 3px rgb(0 0 0 / .3); pointer-events:auto; cursor:grab; }
+.design-docs-brush-range-track input:focus-visible::-webkit-slider-thumb { outline:2px solid var(--mud-palette-primary); outline-offset:2px; }
+.design-docs-brush-range-track input:focus-visible::-moz-range-thumb { outline:2px solid var(--mud-palette-primary); outline-offset:2px; }
+.design-docs-brush-range-stops { position:relative; height:14px; margin:0 calc(var(--thumb) / 2); font-size:11px; font-variant-numeric:tabular-nums; color:var(--mud-palette-text-secondary); }
+.design-docs-brush-range-stops span { position:absolute; transform:translateX(-50%); }
+.design-docs-brush-range-stops span.is-end { color:var(--mud-palette-text-primary); font-weight:600; }
+.design-docs-brush-range-ends { display:flex; justify-content:space-between; gap:4px; font-size:11px; white-space:nowrap; color:var(--mud-palette-text-secondary); }
+.design-docs-brush-range-ends span { display:flex; align-items:center; gap:3px; }
+.design-docs-brush-range-ends .mud-icon-root { width:14px; height:14px; }

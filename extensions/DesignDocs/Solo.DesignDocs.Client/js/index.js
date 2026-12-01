@@ -14,7 +14,8 @@ export { mountTree } from './tree.js';
 export const isNarrowWorkspace=()=>matchMedia('(max-width:1000px)').matches;
 
 export { loadVaultPreferences,saveVaultPreferences } from './preferences.js';
-import {touchSupported} from './sketch/pressure.js';
+import {touchSupported,pencilSeen} from './sketch/pressure.js';
 export const supportsTouch=()=>touchSupported(navigator);
+export const hasPencil=()=>pencilSeen(globalThis.localStorage);
 
 export {startOffline,offlineRequest,offlineAction,offlineStatus} from "./offline/session.js";

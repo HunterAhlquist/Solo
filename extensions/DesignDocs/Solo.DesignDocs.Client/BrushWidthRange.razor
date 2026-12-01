@@ -1,0 +1,85 @@
+@* The brush's width where there is an Apple Pencil: two ends of one range, the width at the
+   lightest press and the width a full press reaches (a stroke's `peak`). In the palette it is
+   one button, a stroke drawn thin to thick and the range in pixels; pressed, it opens the
+   range below it, in the palette, rather than a popover laid over the page being drawn on.
+   The range is two native sliders on one track, so the keyboard and a screen reader work each
+   end as they would any slider. MudBlazor has no slider with two ends. *@
+<div class="design-docs-brush-range" @onmousedown:preventDefault>
+    <button type="button" class="design-docs-brush-range-toggle" disabled="@Disabled" aria-expanded="@(_open?"true":"false")"
+            aria-label="@($"Brush width, {Label}")" title="Brush width" @onclick="()=>_open=!_open">
+        <svg viewBox="0 0 40 24" aria-hidden="true"><path d="@Taper(40,24,Math.Min(1.0,10.0/Firm))" /></svg>
+        <span>@Label</span>
+    </button>
+    @if(_open) {
+        <div class="design-docs-brush-range-panel">
+            <svg class="design-docs-brush-range-preview" viewBox="0 0 184 52" aria-hidden="true"><path d="@Taper(184,52,2)" /></svg>
+            <div class="design-docs-brush-range-track" style="@($"--low:{Fraction(LowIndex)};--high:{Fraction(HighIndex)}")">
+                @* The light end's slider runs over the first five stops only, so it can't be
+                   dragged past the widest level and need putting back: a slider Blazor sets to
+                   the value it already rendered isn't moved. *@
+                <input class="is-light" type="range" min="0" max="@(Widths.Length-1)" step="1" value="@LowIndex" disabled="@Disabled"
+                       aria-label="Light press width" aria-valuetext="@($"{Light} pixels")" @oninput="SetLow" />
+                <input class="is-firm" type="range" min="0" max="@(Peaks.Length-1)" step="1" value="@HighIndex" disabled="@Disabled"
+                       aria-label="Firm press width" aria-valuetext="@($"{Firm} pixels")" @oninput="SetHigh" />
+            </div>
+            <div class="design-docs-brush-range-stops" aria-hidden="true">
+                @for(var index=0;index<Peaks.Length;index++) {
+                    <span class="@(index==LowIndex||index==HighIndex?"is-end":null)" style="left:@(Percent(index))%">@Peaks[index]</span>
+                }
+            </div>
+            @* One word each: a theme's font can be wide, and the palette is not. *@
+            <div class="design-docs-brush-range-ends">
+                <span><MudIcon Icon="@Icons.Material.Outlined.Draw" Size="Size.Small" />Light</span>
+                <span>Firm<MudIcon Icon="@Icons.Material.Filled.Draw" Size="Size.Small" /></span>
+            </div>
+        </div>
+    }
+</div>
+@code {
+    /// The stops a range can end on; the light end goes no further than the widest level.
+    internal static readonly int[] Peaks=[1,2,3,5,8,12,16,24];
+    internal static readonly int[] Widths=[1,2,3,5,8];
+
+    /// The light end, as a level of `Widths`.
+    [Parameter] public int Level {get;set;}
+    [Parameter] public EventCallback<int> LevelChanged {get;set;}
+    /// The firm end, in pixels.
+    [Parameter] public int Peak {get;set;}=8;
+    [Parameter] public EventCallback<int> PeakChanged {get;set;}
+    [Parameter] public bool Disabled {get;set;}
+
+    private bool _open;
+
+    private int Light=>Widths[Math.Clamp(Level,0,Widths.Length-1)];
+    private int Firm=>Math.Max(Light,Math.Clamp(Peak,1,Peaks[^1]));
+    private int LowIndex=>Array.IndexOf(Peaks,Light);
+    private int HighIndex=>Math.Max(LowIndex,Array.FindLastIndex(Peaks,p=>p<=Firm));
+    private string Label=>Light==Firm?$"{Light} px":$"{Light}–{Firm} px";
+    private static string Fraction(int index)=>(index/(double)(Peaks.Length-1)).ToString("0.####",System.Globalization.CultureInfo.InvariantCulture);
+    private static string Percent(int index)=>(index*100.0/(Peaks.Length-1)).ToString("0.##",System.Globalization.CultureInfo.InvariantCulture);
+
+    /// Either end pushes the other ahead of it, so two ends on one stop can always part: the
+    /// firm one is the slider on top, and taking it below the light end takes that end down too.
+    private async Task SetLow(ChangeEventArgs e){
+        if(!int.TryParse(e.Value?.ToString(),out var index))return;
+        await LevelChanged.InvokeAsync(index);
+        if(HighIndex<index||Peaks[index]>Firm)await PeakChanged.InvokeAsync(Peaks[index]);
+    }
+    private async Task SetHigh(ChangeEventArgs e){
+        if(!int.TryParse(e.Value?.ToString(),out var index))return;
+        index=Math.Clamp(index,0,Peaks.Length-1);
+        await PeakChanged.InvokeAsync(Peaks[index]);
+        if(index<LowIndex)await LevelChanged.InvokeAsync(Math.Min(index,Widths.Length-1));
+    }
+
+    /// A stroke from the light width to the firm one, as pressing harder along it would draw.
+    private string Taper(double width,double height,double scale){
+        double from=Math.Max(Light*scale,1),to=Math.Max(Firm*scale,1);
+        double start=from/2+1,end=width-to/2-1,middle=height/2,bend=start+(end-start)/2;
+        string n(double v)=>v.ToString("0.##",System.Globalization.CultureInfo.InvariantCulture);
+        return $"M{n(start)} {n(middle-from/2)} C{n(bend)} {n(middle-from/2)} {n(bend)} {n(middle-to/2)} {n(end)} {n(middle-to/2)} "
+             + $"A{n(to/2)} {n(to/2)} 0 0 1 {n(end)} {n(middle+to/2)} "
+             + $"C{n(bend)} {n(middle+to/2)} {n(bend)} {n(middle+from/2)} {n(start)} {n(middle+from/2)} "
+             + $"A{n(from/2)} {n(from/2)} 0 0 1 {n(start)} {n(middle-from/2)} Z";
+    }
+}

@@ -38,12 +38,18 @@
                         <MudTooltip Text="@(color=="theme"?"Theme ink":color)"><MudIconButton Icon="@Icons.Material.Filled.Circle" Style="@($"color:var(--design-docs-ink-{color})")" Class="@(SelectedInk==color?"is-selected":null)" Disabled="@(!_writable)" OnClick="@(()=>SetInk(color))" aria-label="@(color=="theme"?"Theme ink":color+" ink")" aria-pressed="@(SelectedInk==color)" /></MudTooltip>
                     }
                 </div>
+                @* With a pen, the brush is a pressure range; without one, a range would be a
+                   setting with nothing to set it for. *@
+                @if(_pencil) {
+                <BrushWidthRange Level="_level" LevelChanged="SetLevel" Peak="_peak" PeakChanged="SetPeak" Disabled="@(!_writable)" />
+                } else {
                 <div class="design-docs-brushes">
                     @for(var index=0;index<5;index++) {
                         var level=index;
                         <MudTooltip Text="@($"Brush size {level+1}")"><MudIconButton Icon="@BrushIcon(level)" Class="@(_level==level?"is-selected":null)" Disabled="@(!_writable)" OnClick="@(()=>SetLevel(level))" aria-label="@($"Brush size {level+1}")" aria-pressed="@(_level==level)" /></MudTooltip>
                     }
                 </div>
+                }
             </MudPaper>
             @* Only while a text box is open for editing: it acts on that box's
                selection and has nothing to say otherwise. The sketch floats it
@@ -106,7 +112,7 @@
     [Parameter] public Guid VaultId {get;set;}
     [Parameter,EditorRequired] public SketchDto Sketch {get;set;}=null!;
     [Parameter] public bool CanWrite {get;set;}
-    private string _tool="pen",_ink="theme";private int _level;private bool _constrain,_writable,_touchDrawing,_supportsTouch;
+    private string _tool="pen",_ink="theme";private int _level,_peak=8;private bool _constrain,_writable,_touchDrawing,_supportsTouch,_pencil;
     private SaveBeforeLeave? _saveGuard;
     private async Task<bool> SaveBeforeClose(){
         if(_sketch is null)return true;
@@ -213,6 +219,8 @@
         if(next!=current)await Command("textSize",next.ToString());
     }
     private async Task SetLevel(int value){_level=value;await Command("level",value);}
+    private async Task SetPeak(int value){_peak=value;await Command("peak",value);}
+    [JSInvokable] public Task PencilSeen(){_pencil=true;return InvokeAsync(StateHasChanged);}
     private async Task ToggleTouchDrawing(){_touchDrawing=!_touchDrawing;await Command("touchDrawing",_touchDrawing);}
     private async Task Constrain(){_constrain=!_constrain;await Command("constrain",_constrain);}
     [JSInvokable] public Task Writable(bool value){_writable=CanWrite&&value&&!_deleted;return InvokeAsync(StateHasChanged);}
@@ -224,7 +232,7 @@
     private IJSObjectReference? _sketch;private DotNetObjectReference<SketchDialog>? _reference;private IAsyncDisposable? _subscription,_vault;private bool _disposed;
     private async Task Mount(ElementReference root){
         var user=await Api.GetAsync<UserDto>("api/users/me");var slot=await Api.SendAsync<ColorDto>(HttpMethod.Post,$"api/ext/design-docs/projects/{ProjectId}/colors",new{});
-        var api=new DesignDocsApi(Api);var module=await DesignDocsAssets.ModuleAsync(Js,api);_supportsTouch=await module.InvokeAsync<bool>("supportsTouch");await InvokeAsync(StateHasChanged);_reference=DotNetObjectReference.Create(this);
+        var api=new DesignDocsApi(Api);var module=await DesignDocsAssets.ModuleAsync(Js,api);_supportsTouch=await module.InvokeAsync<bool>("supportsTouch");_pencil=await module.InvokeAsync<bool>("hasPencil");await InvokeAsync(StateHasChanged);_reference=DotNetObjectReference.Create(this);
         _sketch=await module.InvokeAsync<IJSObjectReference>("mountSketch",root,_reference,new{canWrite=CanWrite,documentId=Sketch.Id,vaultId=VaultId,projectId=ProjectId,name=Sketch.Name,explosionUrl=api.Content("explosion.gif").ToString(),explosionSoundUrl=api.Content("explosion.wav").ToString(),
             meta=new{Sketch.PageSize,Sketch.Orientation,Sketch.Pattern},user=new{userId=user.Id,name=user.DisplayName??user.Email,avatarUrl=string.IsNullOrEmpty(user.AvatarUrl)?null:$"api/users/{user.Id}/avatar",color=DocPresenceColor.Value(slot.Slot)}});
         await _sketch.InvokeVoidAsync("connected",false);
