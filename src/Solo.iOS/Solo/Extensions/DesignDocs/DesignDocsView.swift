@@ -173,9 +173,14 @@ struct DesignDocsView: View {
                     Button("New Note", systemImage: "plus") { addNote(store) }.buttonStyle(.clearGlass)
                 }
             }
+            // All the room a note would have. Left at the message's own size, the page was a
+            // band down the middle of the window, and the tree's panel stood at its edge
+            // rather than the window's.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ContentUnavailableView("That note isn't in this design doc", systemImage: "doc.questionmark",
                                    description: Text("It may have been deleted or moved to another one."))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
