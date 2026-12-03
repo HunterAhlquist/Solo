@@ -23,6 +23,7 @@ with its version in parentheses).
 
 ### Desktop
 - Notifications from your instance show as system notifications while the app is open.
+- The installers are built with patched versions of `tar` (8.1.2), `minimatch` (11.0.10) and `cross-spawn` (7.1.2), which electron-builder uses while packaging. None of them is shipped inside the app.
 
 ### SDK
 - Contract 1.16.0: the notification and email settings DTOs, `NotificationKind`, `DigestFrequency`, `SmtpSecurity`, `AuthConfigDto.EmailEnabled` and the core user topic `BoardHubConstants.NotificationsTopic`, used by core's own client and API.
