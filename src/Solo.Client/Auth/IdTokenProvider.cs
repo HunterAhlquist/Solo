@@ -62,6 +62,30 @@ public sealed class IdTokenProvider(
         return await js.InvokeAsync<string?>("solo.auth.idToken");
     }
 
+    /// <summary>
+    /// The access token a code + PKCE sign-in holds, for the one thing it is good for
+    /// here: the provider's UserInfo, which has the profile picture an Entra ID token
+    /// lacks. Null for every other kind of sign-in.
+    /// </summary>
+    public async ValueTask<string?> GetProviderAccessTokenAsync()
+    {
+        if (shell is { IsHosted: true } || config.UsesSessionSignIn ||
+            services.GetService(typeof(IAccessTokenProvider)) is not IAccessTokenProvider accessTokens)
+        {
+            return null;
+        }
+
+        try
+        {
+            var result = await accessTokens.RequestAccessToken();
+            return result.TryGetToken(out var token) ? token.Value : null;
+        }
+        catch (AccessTokenNotAvailableException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Whether requests carry the web app's session cookie (see <see cref="GoogleIdentityService"/>).</summary>
     public async ValueTask<bool> HoldsSessionCookieAsync() =>
         shell is not { IsHosted: true } && config.UsesSessionSignIn && await google.HoldsSessionCookieAsync();

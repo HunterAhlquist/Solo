@@ -65,6 +65,14 @@ One instance uses one identity provider.
 
 Solo identifies a person by the issuer and the subject of the token. A person can sign in only after a project owner invited the email address of the account. The super admin from the setup wizard is the exception.
 
+### Profile pictures
+
+Solo shows the profile picture from the `picture` claim. It reads the claim from the ID token. If the ID token does not have the claim, Solo reads it from the userinfo endpoint of the provider, with the access token of the sign-in. Solo uses the access token one time for this and does not keep it. Solo keeps a copy of a picture that only the access token can read, and serves that copy itself.
+
+Microsoft Entra ID does not put the picture in the ID token. Its picture is on Microsoft Graph, and Graph requires the `User.Read` permission. Solo asks for `User.Read` when it signs in with Microsoft. A new app registration in Entra ID has the delegated Microsoft Graph permission `User.Read` by default. If you removed it, add it again under **API permissions**. If your tenant does not let users consent to apps, grant admin consent for `User.Read`, or the sign-in stops at a consent screen.
+
+Some providers include the `picture` claim only after you configure it. For example, Keycloak needs a mapper for `picture`. A person whose provider has no picture is shown with initials.
+
 ### Desktop sign-in with Google
 
 The desktop app signs in to a Google instance on the page `https://<your address>/desktop-auth`. On macOS this page opens in a sign-in window above the app. On other systems it opens in the browser. The page uses the theme of the instance.

@@ -69,6 +69,14 @@ public sealed class AppConfig
         ProviderConfigured && string.Equals(Auth!.Provider, "google", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Microsoft Entra ID, whose profile picture is a Graph address that answers
+    /// only an access token with <c>User.Read</c> — so its sign-in asks for that
+    /// too (see <c>ProviderPictures</c> on the server).
+    /// </summary>
+    public bool IsMicrosoft =>
+        ProviderConfigured && string.Equals(Auth!.Provider, "microsoft", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// A desktop or mobile app hosts the page. Read once at bootstrap: the
     /// app's bridge object exists before any of the page's scripts run.
     /// </summary>

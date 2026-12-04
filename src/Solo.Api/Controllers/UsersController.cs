@@ -15,6 +15,9 @@ public static class AvatarConstants
     public const string HttpClient = "avatar";
 }
 
+/// <summary>The access token a sign-in just got from the provider, for its UserInfo.</summary>
+public sealed record ProviderPictureRequest(string AccessToken);
+
 [Route("api/users")]
 [Authorize]
 public sealed class UsersController : ApiControllerBase
@@ -100,25 +103,21 @@ public sealed class UsersController : ApiControllerBase
         return File(avatar.Bytes, avatar.ContentType);
     }
 
-    /// <summary>A profile picture that won't fit in 2 MB isn't one.</summary>
-    private const int MaxAvatarBytes = 2 * 1024 * 1024;
-
-    /// <summary>
-    /// What a profile picture is. Not every <c>image/*</c>: SVG is a document
-    /// that can carry script, and these bytes come from whatever URL the picture
-    /// claim names, served back from our origin. The isolation policy would
-    /// contain one; refusing it means there is nothing to contain.
-    /// </summary>
-    private static readonly HashSet<string> RasterTypes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "image/png", "image/jpeg", "image/webp", "image/gif",
-    };
-
     private static async Task<CachedAvatar?> FetchAsync(
         Guid id, SoloDbContext db, IHttpClientFactory httpClientFactory, CancellationToken ct)
     {
         var url = await db.Users.AsNoTracking()
             .Where(u => u.Id == id).Select(u => u.AvatarUrl).FirstOrDefaultAsync(ct);
+
+        // A picture kept here, from a provider that shows it only for a token (see ProviderPictures).
+        if (ProviderPictures.StoredImageId(url) is { } imageId)
+        {
+            var image = await db.ImageAssets.AsNoTracking()
+                .Where(a => a.Id == imageId).Select(a => new { a.Data, a.ContentType }).FirstOrDefaultAsync(ct);
+            return image is not null && AvatarBytes.RasterTypes.Contains(image.ContentType)
+                ? new CachedAvatar(image.Data, image.ContentType)
+                : null;
+        }
 
         // The URL comes from the trusted IdP token's picture claim, but stay strict:
         // https only, and only serve it back if it really is a raster image.
@@ -131,49 +130,42 @@ public sealed class UsersController : ApiControllerBase
 
         // A picture claim pointing at the instance's own network is refused at
         // the socket, by the handler this client is built with (see Program.cs).
-        try
+        var picture = await AvatarBytes.FetchAsync(
+            httpClientFactory.CreateClient(AvatarConstants.HttpClient), uri, bearer: null, ct);
+        return picture is null ? null : new CachedAvatar(picture.Bytes, picture.ContentType);
+    }
+
+    /// <summary>
+    /// Takes the signed-in person's picture from their provider's UserInfo, with the
+    /// access token they signed in with: for a provider whose ID token has no
+    /// <c>picture</c> — Microsoft Entra ID — which is how one comes to show at all.
+    /// Called by the sign-in itself, right after it, and only with the ID token it
+    /// just got: a Solo session has no provider account to read, and no token for one.
+    /// </summary>
+    [HttpPost("me/avatar/provider")]
+    public async Task<IActionResult> ImportProviderPicture(
+        [FromBody] ProviderPictureRequest request,
+        [FromServices] CurrentUserAccessor currentUser,
+        [FromServices] ProviderPictures pictures,
+        CancellationToken ct)
+    {
+        if (currentUser.User is not { } user || !User.IsProviderSignIn())
         {
-            var client = httpClientFactory.CreateClient(AvatarConstants.HttpClient);
-            using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (!response.IsSuccessStatusCode)
-            {
-                return null;
-            }
-
-            var contentType = response.Content.Headers.ContentType?.MediaType;
-            if (contentType is null || !RasterTypes.Contains(contentType))
-            {
-                return null;
-            }
-
-            // Read through a bounded buffer rather than ReadAsByteArrayAsync:
-            // the response is cached for 12 hours, so an oversized (or
-            // endless) body would otherwise be pinned in memory.
-            if (response.Content.Headers.ContentLength > MaxAvatarBytes)
-            {
-                return null;
-            }
-
-            await using var stream = await response.Content.ReadAsStreamAsync(ct);
-            using var buffer = new MemoryStream();
-            var chunk = new byte[16 * 1024];
-            int read;
-            while ((read = await stream.ReadAsync(chunk, ct)) > 0)
-            {
-                if (buffer.Length + read > MaxAvatarBytes)
-                {
-                    return null;
-                }
-
-                buffer.Write(chunk, 0, read);
-            }
-
-            return buffer.Length == 0 ? null : new CachedAvatar(buffer.ToArray(), contentType);
+            return Forbid();
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException)
+
+        if (string.IsNullOrWhiteSpace(request.AccessToken))
         {
-            return null;
+            return BadRequest();
         }
+
+        return await pictures.ImportAsync(User, user.Id, request.AccessToken, ct) switch
+        {
+            ProviderPictures.Outcome.Refused => Problem(statusCode: StatusCodes.Status400BadRequest,
+                title: "The provider didn't accept that token for this account"),
+            // Updated, unchanged, or nothing to be had: the sign-in goes on either way.
+            _ => NoContent(),
+        };
     }
 
     private sealed record CachedAvatar(byte[] Bytes, string ContentType);

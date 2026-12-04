@@ -153,6 +153,13 @@ public sealed partial class ApiClient(HttpClient http, InstanceConnection instan
         GetAsync<UserDto>("api/users/me", ct);
 
     /// <summary>
+    /// Hands the instance the access token a sign-in just got, for the profile picture
+    /// in the provider's UserInfo. Not kept there: used once, for the picture.
+    /// </summary>
+    public Task ImportProviderPictureAsync(string accessToken, CancellationToken ct = default) =>
+        SendAsync(HttpMethod.Post, "api/users/me/avatar/provider", new { accessToken }, ct);
+
+    /// <summary>
     /// Final setup step. Called by the SSO-authenticated operator; the static
     /// credentials in the body re-prove they are the one who ran the wizard.
     /// </summary>

@@ -134,7 +134,28 @@ function fail(message) {
   status.className = 'error';
 }
 
-async function complete(credential) {
+// The profile picture, for a provider whose ID token has none (Microsoft): the
+// instance reads it from the provider's UserInfo with the access token, once, and
+// keeps it (ProviderPictures). Waited on briefly, so the app opens with it, and
+// never long: the sign-in is done either way.
+async function importPicture(credential, accessToken) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    await fetch('api/users/me/avatar/provider', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credential}` },
+      body: JSON.stringify({ accessToken }),
+      signal: controller.signal,
+    });
+  } catch {
+    // No picture this time; the next sign-in tries again.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function complete(credential, accessToken) {
   const response = await fetch('api/auth/desktop/complete', {
     method: 'POST',
     headers: {
@@ -161,6 +182,9 @@ async function complete(credential) {
           ? 'You’re signed in. Returning to Solo…'
           : 'You’re signed in. Returning to Solo Desktop…';
       document.getElementById('button').remove();
+      if (accessToken) {
+        await importPicture(credential, accessToken);
+      }
       location.replace(callback.href);
     } catch {
       fail('The instance returned an invalid desktop callback. Update the server and try again.');
@@ -286,7 +310,8 @@ async function redirectToProvider(config) {
     client_id: config.clientId,
     redirect_uri: redirectUri(),
     response_type: 'code',
-    scope: 'openid email profile',
+    // Microsoft's picture is a Graph address that answers only a token with User.Read.
+    scope: config.provider?.toLowerCase() === 'microsoft' ? 'openid email profile User.Read' : 'openid email profile',
     code_challenge: challenge,
     code_challenge_method: 'S256',
     nonce: state,
@@ -353,7 +378,7 @@ async function redeemCode(config) {
     fail(`${name} didn’t finish the sign-in. Go back to Solo and try again.`);
     return;
   }
-  await complete(tokens.id_token);
+  await complete(tokens.id_token, tokens.access_token);
 }
 
 async function run() {

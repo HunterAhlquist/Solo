@@ -2,6 +2,8 @@
 @layout EmptyLayout
 @inject AppConfig Config
 @inject NavigationManager Navigation
+@inject Solo.Client.Auth.IdTokenProvider Tokens
+@inject Solo.Client.Api.ApiClient Api
 
 @*
     The OIDC redirect endpoints (login, login-callback, logout, logout-callback…).
@@ -10,7 +12,7 @@
 
 @if (Config.UsesOidcRedirect)
 {
-    <RemoteAuthenticatorView Action="@Action">
+    <RemoteAuthenticatorView Action="@Action" OnLogInSucceeded="ImportPicture">
         <LoggingIn>
             <AuthPending Message="Redirecting you to sign in…" />
         </LoggingIn>
@@ -42,6 +44,28 @@ else
 @code {
     [Parameter]
     public string? Action { get; set; }
+
+    /// <summary>
+    /// Right after signing in, the profile picture from the provider's UserInfo: an
+    /// Entra ID token has none of its own. Not waited on — the app opens either way,
+    /// and the picture shows from the next page that draws it.
+    /// </summary>
+    private void ImportPicture() => _ = ImportPictureAsync();
+
+    private async Task ImportPictureAsync()
+    {
+        try
+        {
+            if (await Tokens.GetProviderAccessTokenAsync() is { } accessToken)
+            {
+                await Api.ImportProviderPictureAsync(accessToken);
+            }
+        }
+        catch (Exception e) when (e is Solo.Client.Api.ApiException or HttpRequestException or TaskCanceledException)
+        {
+            // No picture this time; the next sign-in tries again.
+        }
+    }
 
     /// <summary>
     /// Google Identity Services never redirects, so these routes are dead on a

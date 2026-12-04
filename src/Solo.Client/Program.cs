@@ -82,6 +82,10 @@ else if (config.UsesOidcRedirect)
         options.ProviderOptions.DefaultScopes.Add("openid");
         options.ProviderOptions.DefaultScopes.Add("profile");
         options.ProviderOptions.DefaultScopes.Add("email");
+        if (config.IsMicrosoft)
+        {
+            options.ProviderOptions.DefaultScopes.Add("User.Read");
+        }
         options.UserOptions.NameClaim = "name";
     });
 }

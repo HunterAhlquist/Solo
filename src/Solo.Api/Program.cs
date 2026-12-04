@@ -122,6 +122,12 @@ builder.Services.AddSingleton(services => new ContentSecurityPolicies(
 
 builder.Services.AddSingleton<SetupAccount>();
 builder.Services.AddScoped<UserProvisioningService>();
+// A profile picture the ID token doesn't carry, from the provider's UserInfo (see ProviderPictures).
+builder.Services.AddSingleton(services => new ProviderDiscovery(string.IsNullOrEmpty(authority)
+    ? null
+    : async ct => (await services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
+        .Get(AuthConstants.BearerScheme).ConfigurationManager!.GetConfigurationAsync(ct)).UserInfoEndpoint));
+builder.Services.AddScoped<ProviderPictures>();
 // Desktop shell browser sign-in: pending PKCE loopback flows (see DesktopAuthController).
 builder.Services.AddSingleton<DesktopSignInFlows>();
 builder.Services.AddScoped<SoloDbContextRoleLookup>();
