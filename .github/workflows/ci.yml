@@ -499,7 +499,7 @@ jobs:
       # changed were downloaded above, so only those are attached — the rest
       # stay on the release that built them, which the manifest still points at.
       # The image went to GHCR; these assets are what an operator installs.
-      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: |
             release-manifest.json
