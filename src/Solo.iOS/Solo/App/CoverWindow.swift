@@ -16,14 +16,16 @@ final class CoverCenter {
 
     struct Cover {
         var view: AnyView
+        /// The model of the window it was opened from, whose instance it shows.
+        var model: AppModel
         /// Told when the window has gone, however it went.
         var onClose: () -> Void
     }
 
     private(set) var covers: [UUID: Cover] = [:]
 
-    func show(_ id: UUID, _ view: AnyView, onClose: @escaping () -> Void) {
-        covers[id] = Cover(view: view, onClose: onClose)
+    func show(_ id: UUID, _ view: AnyView, model: AppModel, onClose: @escaping () -> Void) {
+        covers[id] = Cover(view: view, model: model, onClose: onClose)
     }
 
     /// The window closed: its page hears of it, once.
@@ -42,12 +44,11 @@ struct CoverWindow: View {
     static let scene = "cover"
 
     var id: UUID?
-    var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         Group {
-            if let id, let cover = CoverCenter.shared.covers[id], let session = model.session {
+            if let id, let cover = CoverCenter.shared.covers[id], let session = cover.model.session {
                 ThemedRoot {
                     cover.view
                         .environment(session)
@@ -55,16 +56,16 @@ struct CoverWindow: View {
                         .environment(session.navigator)
                         .overlay { ToastOverlay().environment(session.toasts) }
                 }
+                .environment(cover.model)
+                .environment(cover.model.themes)
+                .preferredColorScheme(cover.model.themes.preference.colorScheme)
             } else {
                 // Nothing was left for it: a window the system brought back, or one whose page has gone.
                 Color.clear.onAppear { dismiss() }
             }
         }
-        .environment(model)
-        .environment(model.themes)
         // Beside the main window, not it: the theme's picture is the main window's alone.
         .withoutBackdropPicture()
-        .preferredColorScheme(model.themes.preference.colorScheme)
         .onDisappear {
             if let id { CoverCenter.shared.closed(id) }
         }
@@ -79,6 +80,7 @@ struct WindowCover<Item: Identifiable, Cover: View>: ViewModifier {
     @ViewBuilder var cover: (Item) -> Cover
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(AppModel.self) private var model
     @State private var window = UUID()
     @State private var showing = false
 
@@ -96,7 +98,7 @@ struct WindowCover<Item: Identifiable, Cover: View>: ViewModifier {
     private func sync() {
         if let item {
             let binding = $item
-            CoverCenter.shared.show(window, AnyView(cover(item))) { binding.wrappedValue = nil }
+            CoverCenter.shared.show(window, AnyView(cover(item)), model: model) { binding.wrappedValue = nil }
             if !showing {
                 showing = true
                 openWindow(id: CoverWindow.scene, value: window)

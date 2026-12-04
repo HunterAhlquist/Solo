@@ -586,3 +586,28 @@ private struct HoverWash<S: Shape>: ViewModifier {
             .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }
+
+#if os(macOS)
+/// Hands over the window a view is in, once it is in one: what AppKit asks of a window —
+/// bringing it forward, closing it — goes to the window itself.
+struct WindowReader: NSViewRepresentable {
+    var found: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> Probe { Probe(found: found) }
+    func updateNSView(_ view: Probe, context: Context) { view.found = found }
+
+    final class Probe: NSView {
+        var found: (NSWindow) -> Void
+        init(found: @escaping (NSWindow) -> Void) {
+            self.found = found
+            super.init(frame: .zero)
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { found(window) }
+        }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+#endif

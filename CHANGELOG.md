@@ -35,6 +35,7 @@ with its version in parentheses).
 ### Desktop
 - Notifications from your instance show as system notifications while the app is open.
 - Every instance signs in through its sign-in page in the browser or the macOS sign-in sheet, whatever its provider, so a Microsoft or generic instance signs in as a Google one does. Settings no longer lists a per-app OIDC redirect URI: the instance's `/desktop-auth` address replaces it.
+- The app for Mac opens each instance in a window of its own, as the desktop app did: several instances at once, one window each. Choosing an instance that is open brings its window forward; one that isn't asks whether to open it in a new window or the current one. Closing the last window quits the app.
 - The Mac download is the new app for the Mac, in place of the one releases stopped building: `Solo-<version>-mac.dmg`, signed and notarized, for Apple silicon and Intel on macOS 26 and later. It is a different app from the earlier one and does not update itself; a new version is a new download. A copy of the earlier app that is already installed keeps working and stays on the last version built for it; its update check still gets an answer, from that version's feed carried onto each new release.
 
 ### SDK

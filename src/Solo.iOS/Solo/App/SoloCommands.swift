@@ -4,12 +4,14 @@ import SwiftUI
 /// The menu bar. What the sidebar and the bars do with a click, by name and by key: where to
 /// go, the way back, a new task on the board that is showing, and Settings.
 struct SoloCommands: Commands {
-    var model: AppModel
+    private var library = InstanceLibrary.shared
     @FocusedValue(\.newTask) private var newTask
     @FocusedValue(\.noteLayout) private var noteLayout
     @Environment(\.openWindow) private var openWindow
 
-    private var navigator: Navigator? { model.session?.navigator }
+    /// The window the menus act on: the main window last in front.
+    private var model: AppModel? { library.frontmost }
+    private var navigator: Navigator? { model?.session?.navigator }
 
     var body: some Commands {
         SidebarCommands()
@@ -20,29 +22,35 @@ struct SoloCommands: Commands {
                 .disabled(newTask == nil)
         }
 
-        // The instances kept on this Mac, the one showing ticked: the Settings window's list,
-        // a key away. The first nine are on Control and their number.
+        // The instances kept on this Mac, each with a window ticked: the Settings window's
+        // list, a key away. One with a window comes forward; one without opens in a new window
+        // or the one in front, as the desktop app asks (`InstanceLibrary.open`). The first nine
+        // are on Control and their number.
         CommandGroup(after: .newItem) {
             Divider()
-            Menu("Switch Instance") {
-                ForEach(Array(model.instances.enumerated()), id: \.element.id) { index, instance in
-                    Toggle(isOn: Binding(get: { instance.url == model.instanceURL },
-                                         set: { _ in Task { await model.switchTo(instance.url) } })) {
-                        let unread = instance.url == model.instanceURL ? 0 : model.unreadElsewhere[instance.url] ?? 0
-                        Text(unread > 0 ? "\(model.label(for: instance)) — \(unread) unread" : model.label(for: instance))
+            Menu("Open Instance") {
+                ForEach(Array(library.instances.enumerated()), id: \.element.id) { index, instance in
+                    Toggle(isOn: Binding(get: { library.isOpen(instance.url) },
+                                         set: { _ in Task { await library.open(instance.url, from: model) } })) {
+                        let unread = library.isOpen(instance.url) ? 0 : model?.unreadElsewhere[instance.url] ?? 0
+                        Text(unread > 0 ? "\(library.label(for: instance)) — \(unread) unread" : library.label(for: instance))
                     }
                     .keyboardShortcut(index < 9
                         ? KeyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .control) : nil)
                 }
-                if model.instances.isEmpty {
+                if library.instances.isEmpty {
                     Text("No Instances")
                 }
                 Divider()
                 Button("Add Instance…") {
-                    openWindow(id: "main")
-                    model.addingInstance = true
+                    if let model {
+                        model.bringForward()
+                        model.addingInstance = true
+                    } else {
+                        openWindow(id: MainWindow.scene, value: "")
+                    }
                 }
-                .disabled(model.instances.isEmpty)
+                .disabled(library.instances.isEmpty)
             }
         }
 
@@ -90,7 +98,7 @@ struct SoloCommands: Commands {
                     Button("Inbox") { navigator?.popToRoot(.inbox) }
                         .keyboardShortcut("3")
                 }
-                .disabled(model.session?.offlineMode == true)
+                .disabled(model?.session?.offlineMode == true)
             }
             .disabled(navigator == nil)
         }

@@ -682,7 +682,7 @@ struct SidebarView: View {
                 ForEach(model.instances) { instance in
                     let unread = model.unreadElsewhere[instance.url] ?? 0
                     Button {
-                        Task { await model.switchTo(instance.url) }
+                        Task { await InstanceLibrary.shared.open(instance.url, from: model) }
                     } label: {
                         Label(model.label(for: instance), systemImage: instance.url == model.instanceURL ? "checkmark" : "server.rack")
                         if instance.url != model.instanceURL, unread > 0 {

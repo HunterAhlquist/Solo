@@ -18,9 +18,10 @@ nonisolated struct SavedInstance: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-/// Where the app is between launch and a signed-in session. Any number of
-/// instances are kept, each with its own session, and one of them is showing:
-/// going to another leaves the first signed in, to come back to.
+/// Where a window is between launch and a signed-in session. Any number of
+/// instances are kept (`InstanceLibrary`), each with its own session, and a window
+/// shows one of them: going to another leaves the first signed in, to come back to.
+/// An iPhone or iPad has one window; a Mac has one for each instance it shows.
 @Observable
 final class AppModel {
     enum Phase: Equatable {
@@ -37,27 +38,30 @@ final class AppModel {
         case localNetworkDenied
     }
 
-    /// The instance showing, by address.
-    private static let instanceKey = "solo.instance.url"
-    private static let instancesKey = "solo.instances"
-    private static let recentsKey = "solo.instance.recents"
+    /// The instance last shown, by address.
+    private static let instanceKey = InstanceLibrary.lastKey
 
     private(set) var phase: Phase = .launching
-    private(set) var instanceURL: URL?
+    private(set) var instanceURL: URL? {
+        didSet { if let instanceURL, instanceURL != oldValue { onInstance?(instanceURL) } }
+    }
+    /// The instance a connection has begun to, before it has answered: the window has it
+    /// from the start, so that another window asked for it meanwhile doesn't take it too.
+    @ObservationIgnored private var claimed: URL?
+    /// The instance the window shows or is on its way to.
+    var showing: URL? { claimed ?? instanceURL }
     private(set) var config: AuthConfig?
     private(set) var session: Session?
     private(set) var api: APIClient?
     /// Why the last session ended, shown once on the sign-in screen.
     var notice: String?
     /// Every instance kept on this device, in the order they were added.
-    private(set) var instances: [SavedInstance]
+    var instances: [SavedInstance] { library.instances }
     /// Unread notifications on the instances that aren't showing, as of the last time each was asked.
     private(set) var unreadElsewhere: [URL: Int] = [:]
     /// True while the sheet that adds an instance is up. One sheet, on the main window, for
     /// every place that offers it.
     var addingInstance = false
-    /// Addresses connected to before and since removed, offered again when adding one.
-    private(set) var recentInstances: [String]
     /// Where a widget asked to go before there was a session to take it there.
     private var pendingLink: WidgetLink.Destination?
     #if os(macOS)
@@ -66,43 +70,43 @@ final class AppModel {
     #endif
 
     let themes = ThemeStore()
+    @ObservationIgnored private let library = InstanceLibrary.shared
+    /// The instance this window was opened to show, if it was opened for one.
+    @ObservationIgnored private let requested: URL?
+    /// Told whenever the window comes to show another instance: the window keeps it, so
+    /// that asking for that instance again brings this window forward.
+    @ObservationIgnored var onInstance: ((URL) -> Void)?
+    #if os(macOS)
+    /// The window this is the model of.
+    @ObservationIgnored weak var window: NSWindow? {
+        didSet { if closing { window?.close() } }
+    }
+    /// The window is to close as soon as there is one: asked before it was attached.
+    @ObservationIgnored private var closing = false
+
+    private func closeWindow() {
+        if let window { window.close() } else { closing = true }
+    }
+    #endif
 
     /// The instances kept on this device, for what runs without the app's own model: a
     /// background refresh reads each of them (`BackgroundSync`).
-    static func storedInstances() -> [SavedInstance] {
-        UserDefaults.standard.data(forKey: instancesKey)
-            .flatMap { try? JSONDecoder().decode([SavedInstance].self, from: $0) } ?? []
+    nonisolated static func storedInstances() -> [SavedInstance] {
+        InstanceLibrary.storedInstances()
     }
 
-    init() {
-        recentInstances = UserDefaults.standard.stringArray(forKey: Self.recentsKey) ?? []
-        let stored = UserDefaults.standard.data(forKey: Self.instancesKey)
-            .flatMap { try? JSONDecoder().decode([SavedInstance].self, from: $0) }
-        let showing = UserDefaults.standard.string(forKey: Self.instanceKey).flatMap(URL.init)
-        if let stored {
-            instances = stored
-        } else if let showing {
-            // From before there was a list: the one instance the app knew is its first entry.
-            instances = [SavedInstance(url: showing, name: showing.host() ?? showing.absoluteString,
-                                       signedInAs: Keychain.read(account: showing.absoluteString) == nil ? nil : "")]
-        } else {
-            instances = []
-        }
-        themes.use(showing)
-        DeviceNotifications.shared.deliver = { [weak self] tap in self?.take(tap) ?? false }
+    /// `address` is the instance the window is to show, or empty for the one last shown.
+    init(address: String? = nil) {
+        requested = address.flatMap { $0.isEmpty ? nil : URL(string: $0) }
+        themes.use(requested ?? UserDefaults.standard.string(forKey: Self.instanceKey).flatMap(URL.init))
+        library.register(self)
     }
 
-    /// A notification on the device was tapped. With no session to follow it with yet — a
-    /// tap that launched the app — it is kept, under the instance's address as the app
-    /// spells it, until there is one.
-    private func take(_ tap: DeviceNotifications.Tap) -> Bool {
-        // An instance since removed from the list just opens the app.
-        let address = DeviceNotifications.address(of: tap.instance)
-        guard let instance = instances.first(where: { DeviceNotifications.address(of: $0.url) == address })?.url else {
-            return true
-        }
-        var tap = tap
-        tap.instance = instance
+    /// A notification on the device was tapped, for the instance this window shows or —
+    /// with only the one window — for another, which the window turns to. With no session to
+    /// follow it with yet — a tap that launched the app — it is kept until there is one.
+    func take(_ tap: DeviceNotifications.Tap) -> Bool {
+        let instance = tap.instance
         if instance == instanceURL {
             guard let session, phase == .signedIn else {
                 DeviceNotifications.shared.hold(tap)
@@ -130,8 +134,24 @@ final class AppModel {
     /// What to call an instance where only its name is shown. Two can go by one name —
     /// production and staging, say — and then the address is what tells them apart.
     func label(for instance: SavedInstance) -> String {
-        instances.contains { $0.url != instance.url && $0.name == instance.name }
-            ? "\(instance.name) (\(instance.address))" : instance.name
+        library.label(for: instance)
+    }
+
+    #if os(macOS)
+    /// Brings this window forward, over the app's others and the app over others'.
+    func bringForward() {
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+    #else
+    func bringForward() {}
+    #endif
+
+    /// The window closed: its instance's live connection is put down, and it signs out of
+    /// nothing — opened again, the instance is as it was left.
+    func close() async {
+        await leave()
+        library.unregister(self)
     }
 
     // MARK: Launch
@@ -152,12 +172,14 @@ final class AppModel {
         if let address = environment["SOLO_OTHER_INSTANCE_URL"], let url = Self.normalize(address),
            let token = environment["SOLO_OTHER_SESSION_TOKEN"] {
             Keychain.write(token, account: url.absoluteString)
-            if !instances.contains(where: { $0.url == url }) {
-                instances.append(SavedInstance(url: url, name: url.host() ?? address, signedInAs: ""))
-                saveInstances()
-            }
+            library.add(url, name: url.host() ?? address, signedInAs: "")
         }
         #endif
+
+        if let requested {
+            await connect(to: requested)
+            return
+        }
 
         #if DEBUG || PERF
         // One of the first-run screens, with whatever is kept left as it is.
@@ -167,13 +189,14 @@ final class AppModel {
         }
         #endif
 
-        guard let stored = UserDefaults.standard.string(forKey: Self.instanceKey), let url = URL(string: stored) else {
-            // Nothing was showing, but something may be kept: an instance was removed and the app quit.
-            if let first = instances.first {
-                await connect(to: first.url)
-            } else {
-                phase = .needsInstance
-            }
+        // Windows that were asked for an instance — brought back at launch, say — take theirs
+        // first; this one then shows the instance last shown, if no window has it, or the
+        // first that none has.
+        await Task.yield()
+        await Task.yield()
+        let address = library.launchAddress
+        guard !address.isEmpty, let url = URL(string: address) else {
+            phase = .needsInstance
             return
         }
         await connect(to: url)
@@ -204,6 +227,26 @@ final class AppModel {
     /// `askedAlready` is true for the second try, made once the system's question about the local
     /// network has been answered: that one's failure is the answer, not another question.
     private func connect(to url: URL, askedAlready: Bool) async {
+        // One window for each instance: one that has a window already is shown in it.
+        if let shown = library.model(showing: url), shown !== self {
+            #if os(macOS)
+            // A window just opened, whose instance turned out to have a window already — two
+            // brought back at launch on one instance: it shows one that has none, and with
+            // none left, there is nothing for it to show.
+            if instanceURL == nil, phase == .launching {
+                let next = library.launchAddress
+                if !next.isEmpty, let other = URL(string: next), other != url {
+                    await connect(to: other, askedAlready: false)
+                } else {
+                    closeWindow()
+                }
+                return
+            }
+            #endif
+            shown.bringForward()
+            return
+        }
+        claimed = url
         phase = .launching
         let api = APIClient(baseURL: url)
         // Its own theme from the last time it was shown, while it is asked for the one it has now.
@@ -384,6 +427,10 @@ final class AppModel {
     /// left the next time it is shown; only its live connection is put down.
     func switchTo(_ url: URL) async {
         guard url != instanceURL || phase != .signedIn else { return }
+        if let shown = library.model(showing: url), shown !== self {
+            shown.bringForward()
+            return
+        }
         await leave()
         await connect(to: url)
         Task { await refreshElsewhere() }
@@ -405,35 +452,32 @@ final class AppModel {
         api = nil
         config = nil
         notice = nil
+        claimed = nil
     }
 
     /// Forgets an instance: its session is revoked there and dropped here, with everything
-    /// kept of it. If it was the one showing, another takes its place, or the app asks for one.
+    /// kept of it. Every window showing it moves on (`instanceRemoved`).
     func remove(_ url: URL) async {
-        let showing = url == instanceURL
-        if showing {
-            await leave()
-        }
-        if let token = Keychain.read(account: url.absoluteString) {
-            let api = APIClient(baseURL: url, token: token)
-            try? await api.send("DELETE", "api/auth/sessions/current")
-            Keychain.delete(account: url.absoluteString)
-            await api.clearCache()
-        }
-        instances.removeAll { $0.url == url }
-        saveInstances()
+        await library.remove(url)
+    }
+
+    /// The instance this window showed was taken off the list. On a Mac with other windows
+    /// open, this one closes, as a window has nothing to show without an instance; otherwise
+    /// it shows another instance that has no window, or asks for one.
+    func instanceRemoved(_ url: URL) async {
+        await leave()
+        instanceURL = nil
         unreadElsewhere[url] = nil
         themes.forget(url)
-        DeviceNotifications.forget(url)
-        // Still offered when adding one: an instance removed by mistake is one tap from back.
-        recentInstances = [url.absoluteString] + recentInstances.filter { $0 != url.absoluteString }.prefix(4)
-        UserDefaults.standard.set(recentInstances, forKey: Self.recentsKey)
-        guard showing else { return }
-        instanceURL = nil
-        UserDefaults.standard.removeObject(forKey: Self.instanceKey)
         publishToWidgets()
-        if let next = instances.first {
-            await connect(to: next.url)
+        #if os(macOS)
+        if library.windowCount > 1 {
+            closeWindow()
+            return
+        }
+        #endif
+        if let next = instances.first(where: { $0.url != url && !library.isOpen($0.url) }) {
+            Task { await connect(to: next.url) }
         } else {
             themes.use(nil)
             phase = .needsInstance
@@ -465,6 +509,11 @@ final class AppModel {
     /// forward, when the instance showing changes, and every few minutes between.
     func refreshElsewhere() async {
         for instance in otherInstances {
+            // One with a window of its own has a live connection, and knows already.
+            if let shown = library.model(showing: instance.url) {
+                unreadElsewhere[instance.url] = shown.session?.notifications.unreadCount
+                continue
+            }
             guard let token = Keychain.read(account: instance.url.absoluteString) else {
                 unreadElsewhere[instance.url] = nil
                 continue
@@ -492,35 +541,18 @@ final class AppModel {
         otherInstances.reduce(0) { $0 + (unreadElsewhere[$1.url] ?? 0) }
     }
 
-    /// Keeps an instance that answered, under the name it gave.
     private func keep(_ url: URL, name: String) {
-        if let index = instances.firstIndex(where: { $0.url == url }) {
-            guard instances[index].name != name else { return }
-            instances[index].name = name
-        } else {
-            instances.append(SavedInstance(url: url, name: name))
-            forgetRecent(url.absoluteString)
-        }
-        saveInstances()
+        library.keep(url, name: name)
     }
 
     private func signedIn(_ url: URL, as name: String?) {
-        guard let index = instances.firstIndex(where: { $0.url == url }), instances[index].signedInAs != name else { return }
-        instances[index].signedInAs = name
-        saveInstances()
-    }
-
-    private func saveInstances() {
-        UserDefaults.standard.set(try? JSONEncoder().encode(instances), forKey: Self.instancesKey)
+        library.signedIn(url, as: name)
     }
 
     /// The recent addresses worth offering: the ones that aren't kept already.
-    var recentsToOffer: [String] {
-        recentInstances.filter { address in !instances.contains { $0.url.absoluteString == address } }
-    }
+    var recentsToOffer: [String] { library.recentsToOffer }
 
     func forgetRecent(_ address: String) {
-        recentInstances.removeAll { $0 == address }
-        UserDefaults.standard.set(recentInstances, forKey: Self.recentsKey)
+        library.forgetRecent(address)
     }
 }

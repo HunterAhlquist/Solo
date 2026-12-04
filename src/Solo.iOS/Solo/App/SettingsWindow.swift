@@ -3,13 +3,24 @@ import SwiftUI
 
 /// What the Settings scene shows: the signed-in app's settings (`SettingsShell`), with the
 /// environment a page of the app expects — a window starts with none of the main one's. With
-/// nobody signed in it is the list of instances alone.
+/// nobody signed in it is the list of instances alone. With an instance in each of several
+/// windows, it is the settings of the one last in front.
 struct SettingsWindow: View {
     static let scene = "settings"
 
-    var model: AppModel
+    private var library = InstanceLibrary.shared
 
     var body: some View {
+        if let model = library.frontmost {
+            settings(model)
+                // Another window's instance is another instance's settings from the top.
+                .id(ObjectIdentifier(model))
+        } else {
+            Color.clear.frame(minWidth: 760, minHeight: 500)
+        }
+    }
+
+    private func settings(_ model: AppModel) -> some View {
         Group {
             if let session = model.session {
                 ThemedRoot {

@@ -10,9 +10,6 @@ struct InstancesSection: View {
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @State private var confirmation: Confirmation?
-    #if os(macOS)
-    @Environment(\.openWindow) private var openWindow
-    #endif
 
     var body: some View {
         Section {
@@ -21,17 +18,18 @@ struct InstancesSection: View {
             }
             Button("Add Instance", systemImage: "plus") {
                 // The sheet is the main window's, which on a Mac this page is not in.
-                #if os(macOS)
-                openWindow(id: "main")
-                #endif
+                model.bringForward()
                 model.addingInstance = true
             }
         } header: {
             Text("Instances")
         } footer: {
             if model.instances.count > 1 {
-                Text("Each instance stays signed in. The one showing is live; the others are asked for what's unread "
-                    + "every few minutes.")
+                Text(Platform.isMac
+                     ? "Each instance stays signed in, and opens in a window of its own. One with a window is live; the "
+                        + "others are asked for what's unread every few minutes."
+                     : "Each instance stays signed in. The one showing is live; the others are asked for what's unread "
+                        + "every few minutes.")
             }
         }
         .themedRow()
@@ -73,7 +71,7 @@ struct InstancesSection: View {
         let showing = instance.url == model.instanceURL
         let unread = showing ? 0 : model.unreadElsewhere[instance.url] ?? 0
         return Button {
-            Task { await model.switchTo(instance.url) }
+            Task { await InstanceLibrary.shared.open(instance.url, from: model) }
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "server.rack")
@@ -144,7 +142,7 @@ struct InstanceChoice<Label: View>: View {
             Menu {
                 ForEach(model.otherInstances) { instance in
                     Button(model.label(for: instance), systemImage: "server.rack") {
-                        Task { await model.switchTo(instance.url) }
+                        Task { await InstanceLibrary.shared.open(instance.url, from: model) }
                     }
                 }
                 Divider()

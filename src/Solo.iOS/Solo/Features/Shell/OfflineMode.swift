@@ -144,7 +144,7 @@ struct OfflineHome: View {
                     Menu("Instances", systemImage: "server.rack") {
                         ForEach(model.otherInstances) { instance in
                             Button(model.label(for: instance), systemImage: "server.rack") {
-                                Task { await model.switchTo(instance.url) }
+                                Task { await InstanceLibrary.shared.open(instance.url, from: model) }
                             }
                         }
                     }
