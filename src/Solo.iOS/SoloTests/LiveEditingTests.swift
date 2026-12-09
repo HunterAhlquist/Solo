@@ -26,6 +26,25 @@ import Testing
         #expect(has(spans(text, caret: 10), .hidden, "# ", in: text))
     }
 
+    /// A dash under a line of text is, to CommonMark, a setext heading's underline — and while a
+    /// bullet is being started it is a line with nothing but its dash on it, which made the text
+    /// above it a heading until the bullet had something in it. Two dashes and more still are one.
+    @Test(arguments: ["-", "- ", "-  ", "  -"])
+    func aBulletJustBegunDoesNotMakeTheTextAboveItAHeading(_ bullet: String) {
+        let text = "# Title\nSome text\n" + bullet
+        let found = spans(text, caret: (text as NSString).length)
+        #expect(!found.contains { if case .heading(2) = $0.kind { true } else { false } })
+        #expect(has(found, .heading(1), "# Title", in: text))
+        // Nor is the dash folded away as an underline's would be, with the caret elsewhere.
+        let away = spans(text, caret: 2)
+        #expect(!away.contains { $0.kind == .hidden && (text as NSString).substring(with: $0.range).contains("-") })
+    }
+
+    @Test func twoDashesStillUnderlineAHeading() {
+        let text = "Some text\n--"
+        #expect(has(spans(text), .heading(2), "Some text", in: text))
+    }
+
     /// A line can carry on a list item, a quote or an indented paragraph without that block's
     /// indent or mark. The parser places what is on such a line too far right; the spans must not.
     @Test(arguments: [

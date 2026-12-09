@@ -205,6 +205,12 @@ nonisolated struct LiveMarkdown {
     }
 
     nonisolated(unsafe) private static let atx = regex(#"^ {0,3}#{1,6}(?:[ \t]+|$)"#)
+    /// One dash and nothing else, under a line of text. CommonMark reads it as the underline of a
+    /// setext heading, since an empty list item can't interrupt a paragraph — but while a note is
+    /// written it is a bullet just begun, and the text above it flashed as a heading until the
+    /// bullet had something in it. It is styled as the bullet it is about to be; `---` and longer
+    /// still underline a heading. As the web editor has it (`startedBullet` in `markdown.js`).
+    nonisolated(unsafe) private static let startedBullet = regex(#"^ {0,3}-[ \t]*$"#)
     nonisolated(unsafe) private static let quoteMark = regex(#"^ {0,3}(?:>[ \t]?)+"#)
     nonisolated(unsafe) private static let wikiEmbed = regex(#"!\[\[([^\]\n]+)\]\]"#)
     nonisolated(unsafe) private static let wiki = regex(#"(?<!!)\[\[([^\]\n]+)\]\]"#)
@@ -275,7 +281,8 @@ nonisolated struct LiveMarkdown {
                 if let first = lines.first, let match = Self.atx.firstMatch(in: string, range: first) {
                     out.append(LiveSpan(range: whole, kind: .heading(heading.level)))
                     marker(match.range, shown: shown)
-                } else if lines.count > 1, let underline = lines.last {
+                } else if lines.count > 1, let underline = lines.last,
+                          !(heading.level == 2 && Self.startedBullet.firstMatch(in: string, range: underline) != nil) {
                     // A setext heading: the text, then a line of = or - under it.
                     let above = lines[lines.count - 2]
                     let title = NSRange(location: whole.location, length: NSMaxRange(above) - whole.location)

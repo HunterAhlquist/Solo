@@ -168,3 +168,26 @@ test('a task in a read-only note is not ticked',()=>{
     const state=EditorState.create({doc:'- [ ] buy milk',extensions:[markdownEditing(),EditorState.readOnly.of(true)]});
     assert.equal(taskToggle(state,0),null);
 });
+
+test('a bullet just begun under a line of text does not make that text a heading',()=>{
+    const classes=(doc,anchor=doc.length)=>{
+        const field=livePreview({},{}),state=EditorState.create({doc,selection:{anchor},extensions:[markdown(),EditorView.editable.of(true),field]});
+        const found=[],hidden=[];
+        state.field(field).between(0,doc.length,(from,to,value)=>{
+            if(value.spec.class)found.push(value.spec.class);
+            if(value.isReplace&&!value.spec.widget)hidden.push(doc.slice(from,to));
+        });
+        return {found,hidden};
+    };
+    for(const bullet of ['-','- ','-  ','  -']){
+        const doc='# Title\nSome text\n'+bullet;
+        assert.deepEqual(classes(doc).found,['design-docs-h1'],JSON.stringify(bullet));
+        // Nor is the dash hidden as an underline's would be, with the caret elsewhere.
+        assert.ok(!classes(doc,3).hidden.includes('-'),JSON.stringify(bullet));
+    }
+    // Two dashes and more still underline a heading.
+    assert.ok(classes('Some text\n--').found.includes('design-docs-h2'));
+    assert.ok(classes('Some text\n---').found.includes('design-docs-h2'));
+    // And a bullet with something in it is a list, as it always was.
+    assert.deepEqual(classes('Some text\n- item').found.filter(c=>c.startsWith('design-docs-h')),[]);
+});

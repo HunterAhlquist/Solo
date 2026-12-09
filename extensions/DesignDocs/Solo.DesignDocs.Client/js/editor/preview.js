@@ -4,7 +4,7 @@ import { WikiLink } from './wiki.js';
 import { StateField } from '@codemirror/state';
 import { Decoration, WidgetType, EditorView } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
-import { isSafeUrl, taskBox, inCode } from './markdown.js';
+import { isSafeUrl, taskBox, inCode, startedBullet } from './markdown.js';
 import { mediaType } from '../media/vault-paths.js';
 class Link extends WidgetType {
     constructor(label, url, bridge) { super(); this.label = label; this.url = url; this.bridge=bridge; }
@@ -104,6 +104,8 @@ function build(view, bridge, images) {
             const separator=/^[ \t]?/.exec(doc.sliceString(node.to,line.to))[0].length;
             ranges.push(Decoration.replace({}).range(node.from,node.to+separator));
         }
+        // A bullet just begun under a line of text is no heading's underline (startedBullet).
+        if (node.name==='SetextHeading2'&&startedBullet(doc.lineAt(node.to).text))return;
         if (/^(ATX|Setext)Heading[1-6]$/.test(node.name)) ranges.push(Decoration.line({class:`design-docs-h${node.name.at(-1)}`}).range(line.from));
         if (node.name === 'StrongEmphasis') ranges.push(Decoration.mark({class:'design-docs-strong'}).range(node.from,node.to));
         if (node.name === 'Emphasis') ranges.push(Decoration.mark({class:'design-docs-emphasis'}).range(node.from,node.to));
@@ -134,6 +136,7 @@ function build(view, bridge, images) {
             // Inline markup shows only while the cursor touches its own span, so
             // the rest of the line keeps rendering; headings and fences go by line.
             const span=node.node.parent;
+            if(span?.name==='SetextHeading2'&&startedBullet(line.text))return;
             const inline=span&&/^(Emphasis|StrongEmphasis|InlineCode|Strikethrough|Highlight)$/.test(span.name);
             if(inline?touches(span.from,span.to):cursorLines.has(line.number))return;
             // An ATX marker's separator belongs to its syntax, not the rendered title.
