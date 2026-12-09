@@ -66,7 +66,7 @@ public sealed class ProviderPictureTests(PostgresFixture postgres) : IAsyncLifet
         postgres.SkipUnlessDockerAvailable();
         _provider.Picture = "https://login.example.com/v1.0/me/photo/$value";
 
-        Assert.Equal(HttpStatusCode.NoContent, (await Import()).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Import()).StatusCode);
 
         // The flag every client reads, and the bytes from the instance's own origin with no token.
         var me = await _admin.GetJson<UserDto>("/api/users/me");
@@ -108,7 +108,7 @@ public sealed class ProviderPictureTests(PostgresFixture postgres) : IAsyncLifet
         postgres.SkipUnlessDockerAvailable();
         _provider.Picture = "https://pictures.example.net/admin.png";
 
-        Assert.Equal(HttpStatusCode.NoContent, (await Import()).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Import()).StatusCode);
         Assert.Equal(_provider.Picture, (await _admin.GetJson<UserDto>("/api/users/me")).AvatarUrl);
 
         using var anon = _factory.CreateClient();
@@ -118,6 +118,26 @@ public sealed class ProviderPictureTests(PostgresFixture postgres) : IAsyncLifet
     }
 
     /// <summary>UserInfo for some other account is not this person's picture (OIDC Core 5.3.2).</summary>
+    /// <summary>
+    /// A picture the provider won't hand over is a 200 that says so — the provider's status
+    /// and error code — which is what a person looking at the sign-in's network log needs.
+    /// </summary>
+    [SkippableFact]
+    public async Task A_picture_the_provider_refuses_says_why()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        _provider.Picture = "https://login.example.com/v1.0/me/photo/$value";
+        _provider.PictureMissing = true;
+
+        var response = await Import();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var result = await response.Content.ReadFromJsonAsync<ProviderPictureResult>(TestClients.Json);
+        Assert.Equal("unavailable", result!.Outcome);
+        Assert.Contains("404 ImageNotFound", result.Detail);
+        Assert.Null((await _admin.GetJson<UserDto>("/api/users/me")).AvatarUrl);
+    }
+
     [SkippableFact]
     public async Task UserInfo_for_another_account_is_refused()
     {
@@ -145,6 +165,8 @@ public sealed class ProviderPictureTests(PostgresFixture postgres) : IAsyncLifet
     {
         public string Subject { get; set; } = "admin";
         public string? Picture { get; set; }
+        /// <summary>The picture's own address answers 404, as Graph does for an account with no photo.</summary>
+        public bool PictureMissing { get; set; }
         public ConcurrentBag<Seen> Requests { get; } = [];
     }
 
@@ -179,6 +201,15 @@ public sealed class ProviderPictureTests(PostgresFixture postgres) : IAsyncLifet
             if (uri.Host == "login.example.com" && bearer != GoodToken)
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+            }
+
+            if (uri.Host == "login.example.com" && provider.PictureMissing)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)
+                {
+                    Content = new StringContent("""{"error":{"code":"ImageNotFound","message":"The photo wasn't found."}}""",
+                        Encoding.UTF8, "application/json"),
+                });
             }
 
             var content = new ByteArrayContent(Png);

@@ -41,7 +41,8 @@ public sealed class ProviderPictures(
     ProviderDiscovery discovery,
     IHttpClientFactory httpClientFactory,
     SoloDbContext db,
-    IMemoryCache cache)
+    IMemoryCache cache,
+    ILogger<ProviderPictures> logger)
 {
     /// <summary>
     /// What <see cref="User.AvatarUrl"/> holds for a picture kept here: the
@@ -52,11 +53,25 @@ public sealed class ProviderPictures(
 
     public enum Outcome { Updated, Unchanged, Refused, Unavailable }
 
+    /// <summary>
+    /// What happened, and at which step: the provider's answer as a status and an error
+    /// code, never anything of the token or the picture. A picture that doesn't show is
+    /// otherwise a silence, and an operator can read this in the sign-in's network log.
+    /// </summary>
+    public sealed record Result(Outcome Outcome, string Detail);
+
     public static Guid? StoredImageId(string? avatarUrl) =>
         avatarUrl is not null && avatarUrl.StartsWith(StoredPrefix, StringComparison.Ordinal) &&
         Guid.TryParse(avatarUrl.AsSpan(StoredPrefix.Length), out var id) ? id : null;
 
-    public async Task<Outcome> ImportAsync(ClaimsPrincipal principal, Guid userId, string accessToken, CancellationToken ct)
+    public async Task<Result> ImportAsync(ClaimsPrincipal principal, Guid userId, string accessToken, CancellationToken ct)
+    {
+        var result = await ImportCoreAsync(principal, userId, accessToken, ct);
+        logger.LogInformation("Provider picture for user {UserId}: {Outcome} ({Detail})", userId, result.Outcome, result.Detail);
+        return result;
+    }
+
+    private async Task<Result> ImportCoreAsync(ClaimsPrincipal principal, Guid userId, string accessToken, CancellationToken ct)
     {
         var subject = principal.FindFirstValue("sub");
         string? endpoint;
@@ -67,13 +82,18 @@ public sealed class ProviderPictures(
         catch (Exception e) when (e is not OperationCanceledException)
         {
             // The discovery document is out of reach: there is no picture to be had right now.
-            return Outcome.Unavailable;
+            return new(Outcome.Unavailable, "the provider's discovery document couldn't be read");
         }
 
-        if (subject is null || endpoint is null ||
+        if (subject is null)
+        {
+            return new(Outcome.Unavailable, "the sign-in has no sub");
+        }
+
+        if (endpoint is null ||
             !Uri.TryCreate(endpoint, UriKind.Absolute, out var userInfo) || userInfo.Scheme != Uri.UriSchemeHttps)
         {
-            return Outcome.Unavailable;
+            return new(Outcome.Unavailable, "the provider names no https userinfo endpoint");
         }
 
         var client = httpClientFactory.CreateClient(AvatarConstants.HttpClient);
@@ -85,7 +105,7 @@ public sealed class ProviderPictures(
             using var response = await client.SendAsync(request, ct);
             if (!response.IsSuccessStatusCode)
             {
-                return Outcome.Refused;
+                return new(Outcome.Refused, $"userinfo answered {(int)response.StatusCode}{await AvatarBytes.ErrorCodeAsync(response, ct)}");
             }
 
             using var claims = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
@@ -94,7 +114,7 @@ public sealed class ProviderPictures(
                 !root.TryGetProperty("sub", out var sub) || sub.ValueKind != JsonValueKind.String ||
                 sub.GetString() != subject)
             {
-                return Outcome.Refused;
+                return new(Outcome.Refused, "userinfo is for a different sub than the sign-in");
             }
 
             picture = root.TryGetProperty("picture", out var value) && value.ValueKind == JsonValueKind.String
@@ -103,13 +123,13 @@ public sealed class ProviderPictures(
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException or JsonException)
         {
-            return Outcome.Unavailable;
+            return new(Outcome.Unavailable, $"userinfo couldn't be read: {e.GetType().Name}");
         }
 
         var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
         if (user is null)
         {
-            return Outcome.Unavailable;
+            return new(Outcome.Unavailable, "no such user");
         }
 
         // The picture kept from the provider before, if there is one: removed in the same
@@ -123,13 +143,13 @@ public sealed class ProviderPictures(
             // The provider says there is none now: a picture kept from it before goes.
             if (stored is null)
             {
-                return Outcome.Unchanged;
+                return new(Outcome.Unchanged, "userinfo has no https picture");
             }
 
             db.ImageAssets.Remove(stored);
             user.AvatarUrl = null;
             await SaveAsync(user, ct);
-            return Outcome.Updated;
+            return new(Outcome.Updated, "userinfo has no picture now: the kept one was removed");
         }
 
         if (!string.Equals(pictureUri.Host, userInfo.Host, StringComparison.OrdinalIgnoreCase))
@@ -137,7 +157,7 @@ public sealed class ProviderPictures(
             // A public address, which the avatar proxy fetches as it does the ID token's.
             if (user.AvatarUrl == picture)
             {
-                return Outcome.Unchanged;
+                return new(Outcome.Unchanged, "the picture's address is the one kept");
             }
 
             if (stored is not null)
@@ -147,20 +167,20 @@ public sealed class ProviderPictures(
 
             user.AvatarUrl = picture;
             await SaveAsync(user, ct);
-            return Outcome.Updated;
+            return new(Outcome.Updated, $"kept the picture's address on {pictureUri.Host}");
         }
 
-        var image = await AvatarBytes.FetchAsync(client, pictureUri, accessToken, ct);
+        var (image, failure) = await AvatarBytes.FetchWithReasonAsync(client, pictureUri, accessToken, ct);
         if (image is null)
         {
-            return Outcome.Unavailable;
+            return new(Outcome.Unavailable, $"the picture on {pictureUri.Host}: {failure}");
         }
 
         if (stored is not null)
         {
             if (stored.ContentType == image.ContentType && stored.Data.AsSpan().SequenceEqual(image.Bytes))
             {
-                return Outcome.Unchanged;
+                return new(Outcome.Unchanged, "the picture is the one kept");
             }
 
             db.ImageAssets.Remove(stored);
@@ -170,7 +190,7 @@ public sealed class ProviderPictures(
         db.ImageAssets.Add(asset);
         user.AvatarUrl = StoredPrefix + asset.Id;
         await SaveAsync(user, ct);
-        return Outcome.Updated;
+        return new(Outcome.Updated, $"kept a {image.ContentType} of {image.Bytes.Length} bytes");
     }
 
     private async Task SaveAsync(User user, CancellationToken ct)
@@ -201,7 +221,42 @@ public static class AvatarBytes
     public sealed record Picture(byte[] Bytes, string ContentType);
 
     /// <summary>The picture at <paramref name="uri"/>, or null if it isn't one.</summary>
-    public static async Task<Picture?> FetchAsync(HttpClient client, Uri uri, string? bearer, CancellationToken ct)
+    public static async Task<Picture?> FetchAsync(HttpClient client, Uri uri, string? bearer, CancellationToken ct) =>
+        (await FetchWithReasonAsync(client, uri, bearer, ct)).Picture;
+
+    /// <summary>
+    /// The error code in a JSON error body — Graph's <c>{"error":{"code":…}}</c> or OAuth's
+    /// <c>{"error":"…"}</c> — after a separator, or nothing. A code says why without
+    /// repeating anything a body might carry about the account.
+    /// </summary>
+    public static async Task<string> ErrorCodeAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        try
+        {
+            if (response.Content.Headers.ContentLength > 16 * 1024)
+            {
+                return "";
+            }
+
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            var error = body.RootElement.ValueKind == JsonValueKind.Object && body.RootElement.TryGetProperty("error", out var e) ? e : default;
+            var code = error.ValueKind switch
+            {
+                JsonValueKind.String => error.GetString(),
+                JsonValueKind.Object when error.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String => c.GetString(),
+                _ => null,
+            };
+            return code is { Length: > 0 and <= 100 } ? $" {code}" : "";
+        }
+        catch (Exception e) when (e is JsonException or HttpRequestException or IOException or TaskCanceledException)
+        {
+            return "";
+        }
+    }
+
+    /// <summary>The picture at <paramref name="uri"/>, or why there is none.</summary>
+    public static async Task<(Picture? Picture, string? Failure)> FetchWithReasonAsync(
+        HttpClient client, Uri uri, string? bearer, CancellationToken ct)
     {
         try
         {
@@ -214,14 +269,18 @@ public static class AvatarBytes
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!response.IsSuccessStatusCode)
             {
-                return null;
+                return (null, $"answered {(int)response.StatusCode}{await ErrorCodeAsync(response, ct)}");
             }
 
             var contentType = response.Content.Headers.ContentType?.MediaType;
-            if (contentType is null || !RasterTypes.Contains(contentType) ||
-                response.Content.Headers.ContentLength > MaxBytes)
+            if (contentType is null || !RasterTypes.Contains(contentType))
             {
-                return null;
+                return (null, $"not a raster picture ({contentType ?? "no type"})");
+            }
+
+            if (response.Content.Headers.ContentLength > MaxBytes)
+            {
+                return (null, "larger than 2 MB");
             }
 
             // Read through a bounded buffer rather than ReadAsByteArrayAsync: an
@@ -234,17 +293,17 @@ public static class AvatarBytes
             {
                 if (buffer.Length + read > MaxBytes)
                 {
-                    return null;
+                    return (null, "larger than 2 MB");
                 }
 
                 buffer.Write(chunk, 0, read);
             }
 
-            return buffer.Length == 0 ? null : new Picture(buffer.ToArray(), contentType);
+            return buffer.Length == 0 ? (null, "empty") : (new Picture(buffer.ToArray(), contentType), null);
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException)
         {
-            return null;
+            return (null, $"couldn't be fetched: {e.GetType().Name}");
         }
     }
 }

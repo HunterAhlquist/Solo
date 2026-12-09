@@ -18,6 +18,9 @@ public static class AvatarConstants
 /// <summary>The access token a sign-in just got from the provider, for its UserInfo.</summary>
 public sealed record ProviderPictureRequest(string AccessToken);
 
+/// <summary>What became of a provider picture: updated, unchanged or unavailable, and why.</summary>
+public sealed record ProviderPictureResult(string Outcome, string Detail);
+
 [Route("api/users")]
 [Authorize]
 public sealed class UsersController : ApiControllerBase
@@ -159,13 +162,13 @@ public sealed class UsersController : ApiControllerBase
             return BadRequest();
         }
 
-        return await pictures.ImportAsync(User, user.Id, request.AccessToken, ct) switch
-        {
-            ProviderPictures.Outcome.Refused => Problem(statusCode: StatusCodes.Status400BadRequest,
-                title: "The provider didn't accept that token for this account"),
-            // Updated, unchanged, or nothing to be had: the sign-in goes on either way.
-            _ => NoContent(),
-        };
+        // Updated, unchanged, or nothing to be had: the sign-in goes on either way, and
+        // the answer says which, for whoever wonders why a picture doesn't show.
+        var result = await pictures.ImportAsync(User, user.Id, request.AccessToken, ct);
+        return result.Outcome == ProviderPictures.Outcome.Refused
+            ? Problem(statusCode: StatusCodes.Status400BadRequest,
+                title: "The provider didn't accept that token for this account", detail: result.Detail)
+            : Ok(new ProviderPictureResult(result.Outcome.ToString().ToLowerInvariant(), result.Detail));
     }
 
     private sealed record CachedAvatar(byte[] Bytes, string ContentType);
