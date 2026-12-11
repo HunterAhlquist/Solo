@@ -230,7 +230,6 @@ struct NoteMediaViewer: View {
     @State private var pictures: [String: PlatformImage] = [:]
     @State private var editing: SketchModel?
     @State private var replacing = false
-    @State private var photo: PhotosPickerItem?
     @State private var removing = false
     @State private var busy = false
 
@@ -336,12 +335,7 @@ struct NoteMediaViewer: View {
         .navigationTransition(.zoom(sourceID: current, in: zoom))
         #endif
         .onChange(of: current, initial: true) { _, id in onSelect(id) }
-        .photosPicker(isPresented: $replacing, selection: $photo, matching: .images)
-        .onChange(of: photo) { _, item in
-            guard let item else { return }
-            photo = nil
-            Task { await replace(with: item) }
-        }
+        .picturePicker(isPresented: $replacing) { await replace(with: $0) }
         #if os(iOS)
         .fullScreenCover(item: $editing, onDismiss: { context.store.sketchChanged() }) { SketchEditor(model: $0).withoutBackdropPicture() }
         #endif
@@ -435,11 +429,11 @@ struct NoteMediaViewer: View {
         }
     }
 
-    private func replace(with item: PhotosPickerItem) async {
+    private func replace(with data: Data) async {
         guard case .image(let image) = entry?.embed else { return }
         busy = true
         defer { busy = false }
-        guard let data = try? await item.loadTransferable(type: Data.self), let encoded = DocImageEncoder.jpeg(from: data) else {
+        guard let encoded = DocImageEncoder.jpeg(from: data) else {
             session.toasts.show("That image couldn't be read.", .warning)
             return
         }

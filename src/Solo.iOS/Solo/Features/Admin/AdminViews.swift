@@ -157,7 +157,6 @@ private struct BackgroundRow: View {
     var path: String?
     var onChange: (InstanceSettings) async -> Void
 
-    @State private var photo: PhotosPickerItem?
     @State private var busy = false
     /// A picture is being dragged over the row.
     @State private var targeted = false
@@ -175,7 +174,7 @@ private struct BackgroundRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(scheme.title).font(.subheadline.weight(.semibold))
                 HStack(spacing: 12) {
-                    PhotosPicker(selection: $photo, matching: .images) {
+                    PicturePickerButton(onPick: { await upload($0) }) {
                         Text(path == nil ? "Choose…" : "Replace…")
                     }
                     if path != nil {
@@ -200,17 +199,6 @@ private struct BackgroundRow: View {
             return true
         } isTargeted: { targeted = $0 && !busy }
         .animation(.snappy(duration: 0.15), value: targeted)
-        .onChange(of: photo) { _, item in
-            guard let item else { return }
-            Task {
-                defer { photo = nil }
-                guard let data = try? await item.loadTransferable(type: Data.self) else {
-                    session.toasts.show("That picture couldn't be read.", .error)
-                    return
-                }
-                await upload(data)
-            }
-        }
     }
 
     @ViewBuilder

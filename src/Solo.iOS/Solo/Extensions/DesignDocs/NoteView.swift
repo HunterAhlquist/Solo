@@ -38,7 +38,6 @@ struct NoteView: View {
     /// The page's to say, since on a phone what asks for them is in the page's menu.
     @Binding var showingAttachments: Bool
     @State private var pickingPhoto = false
-    @State private var photo: PhotosPickerItem?
     @State private var uploading = false
     @State private var newSketch: SketchModel?
 
@@ -164,12 +163,7 @@ struct NoteView: View {
                                 onInsert: canWrite ? { proxy.insert("![[\($0)]]", ownLine: true) } : nil,
                                 onDeleted: { targets in removeEmbeds(targets.map { "![[\($0)]]" }) })
         }
-        .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images)
-        .onChange(of: photo) { _, item in
-            guard let item else { return }
-            photo = nil
-            Task { await upload(item) }
-        }
+        .picturePicker(isPresented: $pickingPhoto) { await upload($0) }
         .fullScreenCover(item: $newSketch, onDismiss: { store.sketchChanged() }) { SketchEditor(model: $0).withoutBackdropPicture() }
     }
 
@@ -374,10 +368,10 @@ struct NoteView: View {
 
     /// The instance takes PNG, JPEG and WebP up to 2,560 pixels a side; a photo
     /// from the library is usually larger and often HEIC, so it is redrawn.
-    private func upload(_ item: PhotosPickerItem) async {
+    private func upload(_ data: Data) async {
         uploading = true
         defer { uploading = false }
-        guard let data = try? await item.loadTransferable(type: Data.self), let encoded = DocImageEncoder.jpeg(from: data) else {
+        guard let encoded = DocImageEncoder.jpeg(from: data) else {
             session.toasts.show("That image couldn't be read.", .warning)
             return
         }

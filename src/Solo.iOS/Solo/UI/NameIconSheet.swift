@@ -120,7 +120,6 @@ struct IconImagePicker: View {
     @Binding var icon: String?
     @Binding var imageId: UUID?
 
-    @State private var photo: PhotosPickerItem?
     @State private var uploading = false
 
     private let columns = [GridItem(.adaptive(minimum: 44), spacing: 8)]
@@ -133,7 +132,7 @@ struct IconImagePicker: View {
                     .frame(width: 56, height: 56)
                     .background(theme.backgroundGray, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 VStack(alignment: .leading, spacing: 6) {
-                    PhotosPicker(selection: $photo, matching: .images) {
+                    PicturePickerButton(onPick: { await upload($0) }) {
                         Label(imageId == nil ? "Use a Picture" : "Change Picture", systemImage: "photo")
                     }
                     .buttonStyle(.clearGlass)
@@ -170,19 +169,15 @@ struct IconImagePicker: View {
             }
         }
         .padding(.vertical, 4)
-        .onChange(of: photo) { _, item in
-            guard let item else { return }
-            Task { await upload(item) }
-        }
     }
 
     /// The API takes PNG or JPEG up to 1 MB. A photo is far bigger than an
     /// icon needs, so it is scaled to icon size first and sent as PNG.
-    private func upload(_ item: PhotosPickerItem) async {
+    private func upload(_ data: Data) async {
         uploading = true
-        defer { uploading = false; photo = nil }
+        defer { uploading = false }
         let side: CGFloat = 256
-        guard let data = try? await item.loadTransferable(type: Data.self), let image = PlatformImage.photo(data),
+        guard let image = PlatformImage.photo(data),
               let png = PlatformImage.png(size: CGSize(width: side, height: side), { context in
                   let scale = max(side / image.size.width, side / image.size.height)
                   let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
