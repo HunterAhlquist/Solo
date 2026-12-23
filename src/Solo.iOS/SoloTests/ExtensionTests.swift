@@ -776,6 +776,63 @@ import ZIPFoundation
     }
     #endif
 
+    /// A stroke cut where a box over the right of the page crosses it, against the web's
+    /// `splitSelection` for the same stroke, box and move: the same pieces, the same points.
+    @Test func aSelectionSplitsAStrokeAsTheWebDoes() {
+        let stroke = SketchOp(id: "s", tool: "pen", ink: "theme", level: 1, seed: 7, pointerType: "pen",
+                              points: [[5, 20, 0.2], [55, 20, 0.9]])
+        let raster = SketchSelect.ownerRaster([stroke], page: page)
+        #expect(raster.pixels.filter { $0 != 0 }.count == 392)
+        var mask = [UInt8](repeating: 0, count: raster.pixels.count)
+        for y in 0..<raster.height { for x in 30..<raster.width where raster.pixels[y * raster.width + x] != 0 { mask[y * raster.width + x] = 1 } }
+        #expect(mask.filter { $0 != 0 }.count == 238)
+        let parts = SketchSelect.split(stroke, mask: mask, width: raster.width, height: raster.height) { [$0[0] + 10, $0[1] - 3, $0[2]] }
+        #expect(parts.stationary.map(\.id) == ["s-0-0"])
+        #expect(parts.moved.map(\.id) == ["s-1-0"])
+        #expect(parts.stationary.first?.points?.count == 21)
+        #expect(parts.moved.first?.points?.count == 31)
+        #expect(parts.stationary.first?.points?.first == [5, 20, 0.2])
+        let last = parts.stationary.first?.points?.last ?? []
+        #expect(last.count == 3 && last[0] == 24 && last[1] == 20 && abs(last[2] - 0.466) < 1e-9)
+        let moved = parts.moved.first?.points ?? []
+        #expect(moved.first.map { $0[0] == 35 && $0[1] == 17 && abs($0[2] - 0.48) < 1e-9 } == true)
+        #expect(moved.last.map { $0[0] == 65 && $0[1] == 17 && abs($0[2] - 0.9) < 1e-9 } == true)
+        // A tap on the line takes all of it, as the web's `connectedRegion` does.
+        #expect(SketchSelect.connected(at: CGPoint(x: 30, y: 20), in: raster, strokes: [stroke])?.mask.filter { $0 != 0 }.count == 392)
+    }
+
+    /// A box drawn around part of a line selects that part, and the stroke it is from.
+    @Test func aBoxSelectsTheInkInsideIt() throws {
+        let stroke = SketchOp(id: "s", tool: "pen", ink: "theme", level: 1, seed: 7, pointerType: "pen",
+                              points: [[5, 20, 0.2], [55, 20, 0.9]])
+        let raster = SketchSelect.ownerRaster([stroke], page: page)
+        let box = [CGPoint(x: 30, y: 0), CGPoint(x: 100, y: 0), CGPoint(x: 100, y: 40), CGPoint(x: 30, y: 0 + 40)]
+        let selection = try #require(SketchSelect.polygon(box, in: raster, strokes: [stroke]))
+        #expect(selection.ids == ["s"])
+        #expect(selection.bounds.minX >= 30)
+        #expect(SketchSelect.polygon(box, in: raster, strokes: [])?.ids.isEmpty == true)
+        let empty = [CGPoint(x: 200, y: 200), CGPoint(x: 220, y: 200), CGPoint(x: 220, y: 220)]
+        #expect(SketchSelect.polygon(empty, in: raster, strokes: [stroke]) == nil)
+    }
+
+    /// What a move writes is what the web's `moveStroke` writes: the stroke's cut, kept against
+    /// it, and a marker that puts the moved pieces on top. A delete is a cut with nothing moved.
+    @Test func aCutIsWrittenAsTheWebWritesIt() {
+        let doc = SharedDoc()
+        let under = SketchOp(id: "a", tool: "pen", ink: "blue", level: 1, seed: 1, pointerType: "pen", points: [[1, 2, 0.5], [9, 2, 0.5]])
+        let over = SketchOp(id: "b", tool: "pen", ink: "red", level: 1, seed: 2, pointerType: "pen", points: [[1, 5, 0.5]])
+        doc.appendSketchOps([under, over])
+        var stays = under, goes = under
+        stays.id = "a-0-0"; stays.points = [[1, 2, 0.5]]
+        goes.id = "a-1-0"; goes.points = [[40, 2, 0.5]]
+        doc.cutSketchStrokes([(id: "a", stationary: [stays], moved: [goes])])
+        #expect(doc.sketchStrokes().map(\.id) == ["a-0-0", "b", "a-1-0"])
+
+        // The moved piece can be cut again, and taking it away leaves the rest as it was.
+        doc.cutSketchStrokes([(id: "a-1-0", stationary: [], moved: [])])
+        #expect(doc.sketchStrokes().map(\.id) == ["a-0-0", "b"])
+    }
+
     private var page: SketchPage {
         SketchPage(DocSketch(id: UUID(), noteId: UUID(), name: "Test", pageSize: "A5", orientation: "landscape", pattern: "empty",
                              lastEditedBy: nil, lastEditedAt: nil, version: 1, path: "attachments/x/Test.sketch"))

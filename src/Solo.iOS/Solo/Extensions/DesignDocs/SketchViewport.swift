@@ -404,7 +404,8 @@ final class SketchViewport: UIView, UIPencilInteractionDelegate, UIGestureRecogn
                     drag = nil
                     hold()
                 } else if pinch == nil {
-                    start(touch, draws: fingerDraws)
+                    // The select tools take a finger whatever it is set to do with a pen.
+                    start(touch, draws: fingerDraws || pageView.selecting)
                 }
             default:
                 // A click and drag with a pointer draws, as a mouse does on the web.

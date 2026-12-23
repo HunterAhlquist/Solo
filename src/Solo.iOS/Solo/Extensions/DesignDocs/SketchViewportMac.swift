@@ -391,11 +391,26 @@ final class SketchViewport: NSView, NSUserInterfaceValidations {
 /// The page itself: the picture of it, everyone else's pens over it, and the stroke being drawn.
 final class SketchPageLayer {
     let layer = CALayer()
-    weak var model: SketchModel?
+    weak var model: SketchModel? {
+        didSet { selectionTool.model = model }
+    }
+    let selectionTool = SketchSelectionTool()
+    /// The box or the lasso: a press selects and carries what is selected, and draws nothing.
+    var selecting: Bool { tool == "select" || tool == "lasso" }
+    /// A press of the select tools is under way, and where it last was.
+    private var choosing = false
+    private var chosenAt = CGPoint.zero
     var canDraw = false {
         didSet { if canDraw != oldValue { showCursor() } }
     }
-    var tool = "pen"
+    var tool = "pen" {
+        didSet {
+            guard tool != oldValue else { return }
+            selectionTool.kind = tool
+            selectionTool.isActive = selecting
+            showCursor()
+        }
+    }
     var ink: SketchInk = .theme
     var level = 1 {
         didSet { if level != oldValue { showCursor() } }
@@ -411,7 +426,7 @@ final class SketchPageLayer {
 
     private let cursor = SketchBrushCursor()
     private var active: SketchOp?
-    var isDrawing: Bool { active != nil }
+    var isDrawing: Bool { active != nil || choosing }
     private var blastLayer: CALayer?
     private var playing: UUID?
     private var markers: [UInt64: SketchPointerLayer] = [:]
@@ -431,6 +446,7 @@ final class SketchPageLayer {
         layer.shadowOffset = CGSize(width: 0, height: 2)
         // Said outright, so that the shadow is not worked out from the page itself (`ZoomLimit`).
         layer.shadowPath = CGPath(rect: layer.bounds, transform: nil)
+        layer.addSublayer(selectionTool.layer)
         layer.addSublayer(cursor.layer)
     }
 
@@ -492,12 +508,13 @@ final class SketchPageLayer {
         self.angle = angle
         markers.values.forEach { $0.viewChanged(zoom: zoom, angle: angle) }
         cursor.viewChanged(zoom: zoom)
+        selectionTool.viewChanged(zoom: zoom)
     }
 
     /// Puts this pen's own cursor where it is: on the stroke in hand, as wide as a tablet's pen
     /// is being pressed; else where the pointer is over the page, as wide as the mouse draws.
     private func showCursor() {
-        guard canDraw else { return cursor.hide() }
+        guard canDraw, !selecting else { return cursor.hide() }
         if let active, let last = active.points?.last, last.count >= 2 {
             cursor.show(at: CGPoint(x: last[0], y: last[1]),
                         size: SketchRaster.pressureWidth(level: active.level ?? level, pressure: last.count > 2 ? last[2] : 0,
@@ -548,6 +565,13 @@ final class SketchPageLayer {
 
     /// A press starts a stroke.
     func begin(at point: CGPoint, event: NSEvent) {
+        if selecting {
+            guard canDraw, !choosing else { return }
+            choosing = true
+            chosenAt = point
+            selectionTool.began(at: point)
+            return
+        }
         guard canDraw, active == nil, let model else { return }
         trackpadPressure = 0
         active = SketchOp(id: UUID().uuidString.lowercased(), tool: tool, ink: ink.rawValue, level: level,
@@ -560,6 +584,11 @@ final class SketchPageLayer {
 
     /// The stroke follows the pointer.
     func extend(to point: CGPoint, event: NSEvent) {
+        if choosing {
+            chosenAt = point
+            selectionTool.moved(to: point)
+            return
+        }
         guard active != nil, let model else { return }
         // A pen whose first press didn't say it was one has said so now.
         if SketchPressure.isPen(event), active?.pointerType != "pen" { active?.pointerType = "pen" }
@@ -586,6 +615,11 @@ final class SketchPageLayer {
 
     /// The button came up: the stroke is on the page.
     func finish() {
+        if choosing {
+            choosing = false
+            selectionTool.ended(at: chosenAt)
+            return
+        }
         guard let stroke = active, let model else { return }
         active = nil
         model.commit(stroke)
@@ -595,6 +629,11 @@ final class SketchPageLayer {
 
     /// The stroke was not one after all.
     func abandon() {
+        if choosing {
+            choosing = false
+            selectionTool.ended(at: nil)
+            return
+        }
         guard active != nil else { return }
         active = nil
         model?.discardPreview()

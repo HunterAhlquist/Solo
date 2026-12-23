@@ -70,6 +70,12 @@ nonisolated struct SketchCut: Codable, Sendable {
     var moved: [SketchOp] = []
     var placement: String?
 
+    init(stationary: [SketchOp], moved: [SketchOp], placement: String?) {
+        self.stationary = stationary
+        self.moved = moved
+        self.placement = placement
+    }
+
     init(from decoder: Decoder) throws {
         // Older documents store just the list of pieces.
         if let pieces = try? decoder.singleValueContainer().decode([SketchOp].self) {
@@ -236,6 +242,9 @@ nonisolated struct SketchRaster: Sendable {
     var width: Int
     var height: Int
     var pixels: [UInt8]
+    /// Which stroke each pixel's ink is from — its place in the drawing order, from 1 — where
+    /// that is asked for (`SketchSelect`), and empty where it isn't, which is most of the time.
+    var owners: [Int32] = []
 
     init(page: SketchPage) {
         width = page.width
@@ -281,7 +290,7 @@ nonisolated struct SketchRaster: Sendable {
     /// JavaScript's Math.round: halves go up.
     private static func round(_ value: Double) -> Int { Int((value + 0.5).rounded(.down)) }
 
-    private mutating func stamp(_ x: Double, _ y: Double, size: Int, ink: UInt8) {
+    private mutating func stamp(_ x: Double, _ y: Double, size: Int, ink: UInt8, owner: Int32) {
         let first = -(size / 2)
         let radius = Double(size) / 2
         let px = Self.round(x), py = Self.round(y)
@@ -292,6 +301,7 @@ nonisolated struct SketchRaster: Sendable {
                 let tx = px + cx, ty = py + cy
                 if tx >= 0, ty >= 0, tx < width, ty < height {
                     pixels[ty * width + tx] = ink
+                    if !owners.isEmpty { owners[ty * width + tx] = ink == 0 ? 0 : owner }
                 }
             }
         }
@@ -300,7 +310,7 @@ nonisolated struct SketchRaster: Sendable {
     /// `frame` picks which of the line's three wobbles is drawn: every sample is nudged by a
     /// pixel one way or another, differently in each, and showing them in turn is what makes a
     /// line shiver in the editor.
-    mutating func paint(_ stroke: SketchOp, frame: Int = 0) {
+    mutating func paint(_ stroke: SketchOp, frame: Int = 0, owner: Int32 = 0) {
         guard let points = stroke.points else { return }
         let ink: UInt8 = stroke.tool == "eraser" ? 0 : (SketchInk(rawValue: stroke.ink ?? "theme")?.index ?? 1)
         let seed = stroke.seed ?? 0
@@ -326,7 +336,7 @@ nonisolated struct SketchRaster: Sendable {
                 let stampSteps = min(4096, max(1, Int(hypot(target.0 - start.0, target.1 - start.1).rounded(.up))))
                 for s in 0...stampSteps {
                     let f = Double(s) / Double(stampSteps)
-                    stamp(start.0 + (target.0 - start.0) * f, start.1 + (target.1 - start.1) * f, size: size, ink: ink)
+                    stamp(start.0 + (target.0 - start.0) * f, start.1 + (target.1 - start.1) * f, size: size, ink: ink, owner: owner)
                 }
                 previous = target
                 n += 1
@@ -414,6 +424,21 @@ final class SketchModel: Identifiable {
     @ObservationIgnored private var drawn: Set<String> = []
     /// How much of the stroke in hand the others have been sent.
     @ObservationIgnored private var delivered: (id: String?, count: Int) = (nil, 0)
+    /// What the select tools hold, if anything (`SketchSelection.swift`).
+    var selection: SketchSelection? {
+        didSet { onSelectionChange?() }
+    }
+    /// Told when the selection changes, by the page that draws it (`SketchSelectionTool`).
+    @ObservationIgnored var onSelectionChange: (() -> Void)?
+    /// The selected pixels, left out of the page while a drag carries them over it.
+    @ObservationIgnored var lifted: [UInt8]? {
+        didSet { compose() }
+    }
+    /// What was last copied or cut, in any sketch, to paste into this one or another.
+    static var clipboard: SketchClipboard?
+    /// Moves on with every copy here, so that what offers Paste looks again: the clipboard
+    /// itself is shared by every sketch, and nothing watches it.
+    var copies = 0
     /// The page being cleared: nothing is drawn until it has gone.
     private(set) var clearing = false
     /// The explosion that takes a cleared page with it, while it plays.
@@ -443,7 +468,7 @@ final class SketchModel: Identifiable {
     var canRedo: Bool { redoDepth > 0 && !clearing }
 
     /// A change was made here: it is a step of its own, and there is nothing left to redo.
-    private func recorded() {
+    func recorded() {
         history.closeStep()
         undoDepth += 1
         redoDepth = 0
@@ -482,14 +507,20 @@ final class SketchModel: Identifiable {
     private func compose() {
         let floating = ([held] + othersStrokes + lingering).compactMap { $0 }
         let number = frame % frames.count
-        guard !floating.isEmpty else {
+        guard !floating.isEmpty || lifted != nil else {
             image = frames[number].image(page: page, paper: colors.paper, themeInk: colors.ink)
             return
         }
         var raster = frames[number]
+        if let lifted, lifted.count == raster.pixels.count {
+            for i in lifted.indices where lifted[i] != 0 { raster.pixels[i] = 0 }
+        }
         floating.forEach { raster.paint($0, frame: number) }
         image = raster.image(page: page, paper: colors.paper, themeInk: colors.ink)
     }
+
+    /// The page as drawn now, at the wobble showing.
+    var currentRaster: SketchRaster { frames[frame % frames.count] }
 
     /// Shows the line's next wobble. Called on a timer while the editor is open.
     func boil() {
@@ -617,6 +648,8 @@ final class SketchModel: Identifiable {
 
     func undo() {
         guard canUndo else { return }
+        // What was selected may be what is being taken back.
+        clearSelection()
         guard history.undo() else {
             undoDepth = 0
             return
@@ -629,6 +662,7 @@ final class SketchModel: Identifiable {
 
     func redo() {
         guard canRedo else { return }
+        clearSelection()
         guard history.redo() else {
             redoDepth = 0
             return
@@ -813,9 +847,27 @@ struct SketchEditor: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tool = "pen"
     @State private var ink: SketchInk = .theme
-    @State private var level = 1
+    /// How wide each tool draws, kept apart: rubbing out a broad patch and drawing a fine line
+    /// are not one size, and a shared one had to be changed back and forth with every switch.
+    /// The one width control sets whichever tool is chosen.
+    @State private var sizes: [String: BrushSize] = ["pen": BrushSize(level: 1), "eraser": BrushSize(level: 3)]
+    private var level: Int { sizes[tool]?.level ?? 1 }
     /// How wide a full press goes (`SketchOp.peak`).
-    @State private var peak = SketchRaster.defaultPeak
+    private var peak: Int { sizes[tool]?.peak ?? SketchRaster.defaultPeak }
+
+    /// One tool's width: the level of a light press and how wide a full press goes.
+    struct BrushSize {
+        var level: Int
+        var peak = SketchRaster.defaultPeak
+    }
+
+    private var levelBinding: Binding<Int> {
+        Binding(get: { level }, set: { sizes[tool, default: BrushSize(level: 1)].level = $0 })
+    }
+
+    private var peakBinding: Binding<Int> {
+        Binding(get: { peak }, set: { sizes[tool, default: BrushSize(level: 1)].peak = $0 })
+    }
     @State private var confirmingClear = false
     /// Whether a finger draws or moves the page. Until someone chooses, it is what the system
     /// says of the Pencil: fingers draw unless Settings keeps drawing for the Pencil alone.
@@ -950,12 +1002,58 @@ struct SketchEditor: View {
             Picker("Tool", selection: $tool) {
                 Label("Pen", systemImage: "pencil.tip").tag("pen")
                 Label("Eraser", systemImage: "eraser").tag("eraser")
+                Label("Select", systemImage: "rectangle.dashed").tag("select")
+                Label("Lasso", systemImage: "lasso").tag("lasso")
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .labelStyle(.iconOnly)
-            .frame(width: 104)
+            .frame(width: 200)
 
+            if tool == "select" || tool == "lasso" {
+                selectionActions
+            } else {
+                drawingOptions
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .padding(.bottom, 8)
+        // What was selected with one tool is nothing to the pen.
+        .onChange(of: tool) { _, next in
+            if next != "select" && next != "lasso" { model.clearSelection() }
+        }
+    }
+
+    /// What is done with what is selected — and pasting, which needs nothing selected.
+    private var selectionActions: some View {
+        let selected = model.selection != nil && model.sync.canWrite
+        _ = model.copies
+        return HStack(spacing: 6) {
+            Button("Cut", systemImage: "scissors") { model.cutSelection() }
+                .keyboardShortcut("x")
+                .disabled(!selected)
+            Button("Copy", systemImage: "doc.on.doc") { model.copySelection() }
+                .keyboardShortcut("c")
+                .disabled(model.selection == nil)
+            Button("Paste", systemImage: "doc.on.clipboard") { model.paste() }
+                .keyboardShortcut("v")
+                .disabled(!model.canPaste)
+            Button("Delete", systemImage: "trash") { model.deleteSelection() }
+                .keyboardShortcut(.delete, modifiers: [])
+                .disabled(!selected)
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .font(.title3)
+        // A tint, not a foreground style: the button dims itself when it can't be used,
+        // and a foreground style would paint over that.
+        .tint(theme.primary)
+    }
+
+    private var drawingOptions: some View {
+        HStack(spacing: 14) {
             HStack(spacing: 10) {
                 ForEach(SketchInk.allCases) { option in
                     let chosen = ink == option && tool == "pen"
@@ -974,13 +1072,9 @@ struct SketchEditor: View {
                 }
             }
 
-            BrushWidthControl(level: $level, peak: $peak,
+            BrushWidthControl(level: levelBinding, peak: peakBinding,
                               ink: tool == "eraser" ? model.colors.ink.color : ink.color(themeInk: model.colors.ink.color))
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .padding(.bottom, 8)
     }
 }
 
@@ -1060,11 +1154,23 @@ final class SketchBrushCursor {
 /// The page itself: the picture of it, everyone else's pens over it, and the stroke being
 /// drawn. It takes no touches — the viewport around it does, and says which of them draw.
 final class SketchPageView: UIView {
-    weak var model: SketchModel?
+    weak var model: SketchModel? {
+        didSet { selectionTool.model = model }
+    }
     var canDraw = false {
         didSet { if canDraw != oldValue { showCursor() } }
     }
-    var tool = "pen"
+    var tool = "pen" {
+        didSet {
+            guard tool != oldValue else { return }
+            selectionTool.kind = tool
+            selectionTool.isActive = selecting
+            showCursor()
+        }
+    }
+    /// The box or the lasso: a touch selects and carries what is selected, and draws nothing.
+    var selecting: Bool { tool == "select" || tool == "lasso" }
+    let selectionTool = SketchSelectionTool()
     var ink: SketchInk = .theme
     var level = 1 {
         didSet { if level != oldValue { showCursor() } }
@@ -1128,12 +1234,13 @@ final class SketchPageView: UIView {
         self.angle = angle
         markers.values.forEach { $0.viewChanged(zoom: zoom, angle: angle) }
         cursor.viewChanged(zoom: zoom)
+        selectionTool.viewChanged(zoom: zoom)
     }
 
     /// Puts this pen's own cursor where it is: on the stroke in hand, as wide as it is being
     /// pressed; else where it is held over the page, as wide as the lightest touch would draw.
     private func showCursor() {
-        guard canDraw else { return cursor.hide() }
+        guard canDraw, !selecting else { return cursor.hide() }
         if let active, let last = active.points?.last, last.count >= 2 {
             cursor.show(at: CGPoint(x: last[0], y: last[1]),
                         size: SketchRaster.pressureWidth(level: active.level ?? level, pressure: last.count > 2 ? last[2] : 0,
@@ -1179,6 +1286,7 @@ final class SketchPageView: UIView {
         // by drawing the page aside at the size it is zoomed to, which is the first thing to
         // give out as it grows (`ZoomLimit`).
         layer.shadowPath = UIBezierPath(rect: bounds).cgPath
+        layer.addSublayer(selectionTool.layer)
         layer.addSublayer(cursor.layer)
         isAccessibilityElement = true
         accessibilityLabel = "Sketch page"
@@ -1205,6 +1313,11 @@ final class SketchPageView: UIView {
     func begin(_ touch: UITouch) {
         guard canDraw, active == nil, let model else { return }
         if touch.type == .pencil { PressurePresence.seen() }
+        if selecting {
+            drawing = touch
+            selectionTool.began(at: touch.location(in: self))
+            return
+        }
         drawing = touch
         let kind = switch touch.type {
         case .pencil: "pen"
@@ -1222,6 +1335,10 @@ final class SketchPageView: UIView {
 
     /// The stroke follows its touch, through every sample taken since the last frame.
     func extend(_ touch: UITouch, with event: UIEvent?) {
+        if selecting, touch === drawing {
+            selectionTool.moved(to: touch.location(in: self))
+            return
+        }
         guard touch === drawing, active != nil, let model else { return }
         for sample in event?.coalescedTouches(for: touch) ?? [touch] {
             active?.points?.append(point(sample))
@@ -1232,6 +1349,11 @@ final class SketchPageView: UIView {
 
     /// The touch lifted: the stroke is on the page.
     func finish() {
+        if selecting, let touch = drawing {
+            drawing = nil
+            selectionTool.ended(at: touch.location(in: self))
+            return
+        }
         guard let stroke = active, let model else { return }
         active = nil
         drawing = nil
@@ -1253,6 +1375,11 @@ final class SketchPageView: UIView {
 
     /// The stroke was not one after all — a second finger landed, or the system took the touch.
     func abandon() {
+        if selecting, drawing != nil {
+            drawing = nil
+            selectionTool.ended(at: nil)
+            return
+        }
         guard active != nil else { return }
         active = nil
         drawing = nil

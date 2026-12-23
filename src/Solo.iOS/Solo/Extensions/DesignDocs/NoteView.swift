@@ -697,6 +697,20 @@ struct DocAttachmentsSheet: View {
                         .background(theme.surface, in: .capsule)
                         .foregroundStyle(theme.textSecondary)
                 }
+                // Into the note where its caret was, on a line of its own. A swipe and a context
+                // menu had it too, which a Mac's list has no swipe for and nobody thinks to open.
+                if let onInsert {
+                    Button {
+                        onInsert(item.path)
+                        dismiss()
+                    } label: {
+                        Label("Insert", systemImage: "text.insert")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(theme.primary)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Insert \(item.name) into the note")
+                }
             }
             .contentShape(.rect)
         }
