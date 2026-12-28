@@ -18,10 +18,11 @@
 #     are lightweight and carry no time of their own. It is not by when the
 #     release was published, so that of two previews tagged minutes apart the
 #     later one survives whichever workflow finished first: by publication, an
-#     earlier preview finishing last would take down the newer one. The cost is
-#     a preview tagged on an older commit than the newest: it counts as older,
-#     so it removes nothing newer and both stay until the next preview, which
-#     clears them away. One extra prerelease, never the wrong one deleted.
+#     earlier preview finishing last would take down the newer one. What it
+#     gets wrong is a preview tagged on an older commit than an earlier
+#     preview's: it counts as the older of the two, and can be the one taken
+#     down. GitHub keeps no time for a lightweight tag to order by instead, so
+#     tag a preview on the branch's newest commit, as the release steps do.
 #   * The tags. Only the release and its assets go; `git checkout preview-v…`
 #     still works, and the image a preview pushed to GHCR is not touched.
 #
