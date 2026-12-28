@@ -16,6 +16,10 @@ struct DetailView: View {
     var onClose: () -> Void
 
     @State private var name = ""
+    /// The name, and the version it was at, when the field was focused. What is typed is a
+    /// change to that name: if someone else renamed it in the meantime, the save goes against
+    /// that version, so theirs comes back as a conflict instead of being written over.
+    @State private var nameStart: (name: String, version: UInt32)?
     @State private var boundTo: UUID?
     @State private var draft: MarkdownDraft?
     @State private var confirmation: Confirmation?
@@ -130,7 +134,16 @@ struct DetailView: View {
                         }
                     }
                     .onChange(of: nameFocused) { _, focused in
-                        if !focused { commitName() }
+                        if focused {
+                            nameStart = (task?.name ?? epic?.name ?? "", task?.version ?? epic?.version ?? 0)
+                        } else {
+                            commitName()
+                        }
+                    }
+                    .onChange(of: task?.name ?? epic?.name) { _, live in
+                        // Someone else's rename shows while the field isn't being written in.
+                        // While it is, the field is the person's, and their save finds out.
+                        if !nameFocused, let live { name = live }
                     }
                     .card()
 
@@ -270,17 +283,26 @@ struct DetailView: View {
 
     private func commitName() {
         let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(FieldLimits.itemName))
-        guard !trimmed.isEmpty else {
-            name = task?.name ?? epic?.name ?? ""
+        let live = task?.name ?? epic?.name ?? ""
+        let start = nameStart ?? (live, task?.version ?? epic?.version ?? 0)
+        nameStart = nil
+        // Left empty, or not changed here: the field goes back to the name as it is now, which
+        // may be someone else's since the field was focused.
+        guard !trimmed.isEmpty, trimmed != start.name, trimmed != live else {
+            name = live
             return
         }
-        if let task, trimmed != task.name {
+        // Only a rename meanwhile is saved against the older version. Anything else changed
+        // since is sent as it now is, so the rename doesn't conflict with a moved status.
+        if var task {
+            if task.name != start.name { task.version = start.version }
             Task {
                 if let saved = await session.save({ try await api.updateTask(task, name: trimmed) }, refresh: store.refresh) {
                     store.apply(saved)
                 }
             }
-        } else if let epic, trimmed != epic.name {
+        } else if var epic {
+            if epic.name != start.name { epic.version = start.version }
             Task {
                 if let saved = await session.save({
                     try await api.updateEpic(epic, name: trimmed, description: epic.description)
@@ -319,19 +341,36 @@ struct DetailView: View {
 
     private func editDescription() {
         report(editing: true)
-        draft = MarkdownDraft(title: "Description", text: task?.description ?? epic?.description ?? "",
+        // What the editor opened on, and at which version: as with the name, a description
+        // someone else changed meanwhile is saved against that version, and comes back refused.
+        var start = (text: task?.description ?? epic?.description ?? "", version: task?.version ?? epic?.version ?? 0)
+        draft = MarkdownDraft(title: "Description", text: start.text,
                               limit: FieldLimits.description, projectId: store.board?.projectId) { text in
-            if let task {
-                if let saved = await session.save({ try await api.updateTask(task, description: .some(text)) },
-                                                  refresh: store.refresh) {
-                    store.apply(saved)
+            guard text != start.text else { return true }
+            var refused = false
+            let refresh = { refused = true; await store.refresh() }
+            var saved = false
+            if var task {
+                if (task.description ?? "") != start.text { task.version = start.version }
+                if let updated = await session.save({ try await api.updateTask(task, description: .some(text)) },
+                                                    refresh: refresh) {
+                    store.apply(updated)
+                    saved = true
                 }
-            } else if let epic {
-                if let saved = await session.save({ try await api.updateEpic(epic, name: epic.name, description: text) },
-                                                  refresh: store.refresh) {
-                    store.apply(saved)
+            } else if var epic {
+                if (epic.description ?? "") != start.text { epic.version = start.version }
+                if let updated = await session.save({ try await api.updateEpic(epic, name: epic.name, description: text) },
+                                                    refresh: refresh) {
+                    store.apply(updated)
+                    saved = true
                 }
             }
+            // Refused, the person told so and the board refetched: the editor stays open on what
+            // they wrote, and saving it again is meant to replace what is there now.
+            if refused {
+                start = (task?.description ?? epic?.description ?? "", task?.version ?? epic?.version ?? 0)
+            }
+            return saved
         }
     }
 

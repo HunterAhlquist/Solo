@@ -918,6 +918,9 @@ private struct KitTextFieldView: View {
     /// The extension's value as last heard. Kept here because a task that waits reads this,
     /// where it would read the node as it was when the task began.
     @State private var kept = ""
+    /// What was last sent, so a pause and then leaving the field don't send the same words
+    /// twice. Only while they are still what the field says: once it says anything else, the
+    /// same words again are a new answer — "Milk" added, the field cleared, "Milk" again.
     @State private var sent: String?
     @State private var pause: Task<Void, Never>?
     @FocusState private var focused: Bool
@@ -939,6 +942,7 @@ private struct KitTextFieldView: View {
             if !focused { text = value }
         }
         .onChange(of: text) { _, value in
+            if value != sent { sent = nil }
             guard focused else { return }
             pause?.cancel()
             pause = Task {

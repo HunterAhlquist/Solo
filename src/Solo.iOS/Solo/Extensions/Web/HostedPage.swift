@@ -77,10 +77,18 @@ enum HostedWeb {
         """)
     }
 
-    /// The scheme, host and port of an address, as a page's `location.origin` spells them.
+    /// The scheme, host and port of an address, as a page's `location.origin` spells them: in
+    /// lower case, an IPv6 host in brackets, and no port where it is the scheme's own. The script
+    /// does nothing for a page whose origin it doesn't match, so an instance written any other
+    /// way — `https://Solo.Example.com`, `https://solo.example:443` — would never be signed in.
     static func address(of url: URL) -> String {
-        var text = "\(url.scheme ?? "https")://\(url.host ?? "")"
-        if let port = url.port { text += ":\(port)" }
+        let scheme = (url.scheme ?? "https").lowercased()
+        var host = (url.host(percentEncoded: false) ?? "").lowercased()
+        if host.contains(":"), !host.hasPrefix("[") { host = "[\(host)]" }
+        var text = "\(scheme)://\(host)"
+        if let port = url.port, port != (scheme == "https" ? 443 : scheme == "http" ? 80 : nil) {
+            text += ":\(port)"
+        }
         return text
     }
 

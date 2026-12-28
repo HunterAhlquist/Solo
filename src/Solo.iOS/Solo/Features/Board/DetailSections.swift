@@ -439,8 +439,10 @@ struct CommentsSection: View {
         }
     }
 
-    private func post(_ body: String) async {
-        guard let body = body.nilIfBlank else { return }
+    /// Whether there is nothing left to keep: false only when something was written and didn't save.
+    @discardableResult
+    private func post(_ body: String) async -> Bool {
+        guard let body = body.nilIfBlank else { return true }
         posting = true
         defer { posting = false }
         let saved: Comment? = await session.save {
@@ -453,14 +455,24 @@ struct CommentsSection: View {
             newBody = ""
         }
         await load()
+        return saved != nil
     }
 
     private func edit(_ comment: Comment) {
+        // The comment as the editor opened on it. Refused, the editor stays open, and what was
+        // refetched is what saving again replaces: the version it opened at would be refused for good.
+        var base = comment
         draft = MarkdownDraft(title: "Edit comment", text: comment.body, limit: FieldLimits.comment,
                               projectId: store.board?.projectId) { body in
-            guard let body = body.nilIfBlank, body != comment.body else { return }
-            await session.save({ try await api.updateComment(comment, body: body) }, refresh: load)
+            guard let body = body.nilIfBlank, body != base.body else { return true }
+            var refused = false
+            let saved = await session.save({ try await api.updateComment(base, body: body) },
+                                           refresh: { refused = true; await load() })
+            if refused, let fresh = comments?.first(where: { $0.id == comment.id }) {
+                base = fresh
+            }
             await load()
+            return saved != nil
         }
     }
 }

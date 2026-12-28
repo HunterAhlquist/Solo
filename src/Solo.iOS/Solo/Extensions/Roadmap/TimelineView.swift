@@ -55,6 +55,8 @@ struct TimelineView: View {
     /// The bar being carried, for as long as the drag carrying it lasts. It empties however the
     /// drag ends, which a gesture's own ending does not promise.
     @GestureState private var holding: UUID?
+    /// The bar an end is being stretched of, kept the same way and for the same reason.
+    @GestureState private var stretching: UUID?
     /// The bar a hold was last lifted from, and when.
     @State private var lifted: (id: UUID, at: Date)?
     /// The box being swept out across empty days, and what was selected before it began.
@@ -183,6 +185,9 @@ struct TimelineView: View {
             // A drag taken away rather than lifted (another gesture winning it, the system
             // stepping in) never reports its end, and the bar would stay in hand for good.
             if now == nil, let held { putDown(held) }
+        }
+        .onChange(of: stretching) { held, now in
+            if now == nil, let held { letGo(held) }
         }
         .onChange(of: store.timeline?.id, initial: true) { _, id in
             // Opens on the oldest work in flight, a day's margin to its left.
@@ -538,18 +543,23 @@ struct TimelineView: View {
                         drag = BarDrag(entryId: entry.id, kind: .resize(edge), translation: value.translation,
                                        days: Int((value.translation.width / Self.dayWidth).rounded()))
                     }
-                    .onEnded { _ in
-                        guard let active = drag else { return }
-                        drag = nil
-                        store.gesturing = false
-                        store.report(editing: false)
-                        guard active.days != 0 else { return }
-                        let span = TimelineRules.span(entry)
-                        let day = (edge == .start ? span.start : span.end).adding(days: active.days)
-                        Task { await store.resize(entry, edge: edge, to: day) }
-                    })
+                    .updating($stretching) { _, held, _ in held = entry.id }
+                    .onEnded { _ in letGo(entry.id) })
             .accessibilityLabel(edge == .start ? "Start" : "Deadline")
             .accessibilityHint("Drag to change")
+    }
+
+    /// Ends a stretch of a bar's end, saving it where it was taken to. As with `putDown`, the
+    /// gesture's end and the stretch going away both come here, and the second finds it done.
+    private func letGo(_ id: UUID) {
+        guard let active = drag, active.entryId == id, case .resize(let edge) = active.kind else { return }
+        drag = nil
+        store.gesturing = false
+        store.report(editing: false)
+        guard active.days != 0, let entry = store.entries.first(where: { $0.id == id }) else { return }
+        let span = TimelineRules.span(entry)
+        let day = (edge == .start ? span.start : span.end).adding(days: active.days)
+        Task { await store.resize(entry, edge: edge, to: day) }
     }
 
     // MARK: Empty days

@@ -421,6 +421,9 @@ struct AuditSection: View {
     @State private var total: Int?
     @State private var page = 0
     @State private var loading = false
+    /// Which set of filters the entries are for. A load for an earlier set, still in flight when
+    /// they change, finds this moved on and leaves the entries, and the spinner, to the newer one.
+    @State private var generation = 0
     @State private var table: String?
     @State private var userId: UUID?
     @State private var from: Day?
@@ -527,24 +530,29 @@ struct AuditSection: View {
     }
 
     private func reload() async {
+        generation += 1
         entries = []
         total = nil
         page = 0
+        loading = false
         await loadMore()
     }
 
     private func loadMore() async {
         guard !loading, total.map({ entries.count < $0 }) ?? true else { return }
+        let started = generation
         loading = true
-        defer { loading = false }
+        defer { if generation == started { loading = false } }
         do {
             let result = try await session.api.audit(projectId, table: table, userId: userId, from: from?.date(),
                                                      to: to?.adding(days: 1).date(), page: page + 1, pageSize: Self.pageSize)
-            guard !Task.isCancelled else { return }
+            guard generation == started, !Task.isCancelled else { return }
             page = result.page
             total = result.totalCount
             entries += result.items.filter { new in !entries.contains { $0.id == new.id } }
         } catch {
+            // Cancelled, or overtaken by other filters: not a failure to report, and not "nothing matches".
+            guard generation == started, !Task.isCancelled else { return }
             total = total ?? 0
             session.toasts.error(error, fallback: "Couldn't load the audit trail.")
         }
@@ -624,9 +632,15 @@ struct ProjectSettingsSection: View {
         .onChange(of: focus) { _, value in
             if value == nil { Task { await save() } }
         }
-        .onChange(of: icon) { _, _ in Task { await save() } }
-        .onChange(of: imageId) { _, _ in Task { await save() } }
+        // One change, though a symbol picked in place of a picture is two: watched apart, each
+        // sent its own save at the same version, and the second came back a conflict.
+        .onChange(of: Picture(icon: icon, imageId: imageId)) { _, _ in Task { await save() } }
         .confirmation($confirmation)
+    }
+
+    private struct Picture: Equatable {
+        var icon: String?
+        var imageId: UUID?
     }
 
     private func seed() {

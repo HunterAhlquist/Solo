@@ -162,7 +162,9 @@ struct MarkdownDraft: Identifiable {
     var placeholder = "Write markdown…"
     /// The project the text belongs to, for the things an extension can link from it.
     var projectId: UUID?
-    var onSave: (String) async -> Void
+    /// Whether it saved. The editor stays open on what was written when it didn't, so a
+    /// dropped connection or a conflict costs the person a toast and not their words.
+    var onSave: (String) async -> Bool
 }
 
 /// Write and preview, with the formatting a phone keyboard makes awkward one
@@ -344,8 +346,10 @@ struct MarkdownEditorSheet: View {
     private func save() {
         saving = true
         Task {
-            await draft.onSave(text)
-            dismiss()
+            if await draft.onSave(text) {
+                dismiss()
+            }
+            saving = false
         }
     }
 }
