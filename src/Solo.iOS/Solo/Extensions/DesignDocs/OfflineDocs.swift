@@ -519,10 +519,16 @@ final class OfflineVaults {
         sendHeld()
     }
 
-    /// What is held for a document being opened, which the editor sends from now on.
+    /// What is held for a document being opened, which the editor sends from now on. It stays
+    /// on the device until the editor says the instance has it (`delivered`): an app quit with
+    /// the note open and out of reach would otherwise take it along.
     func takeHeld(_ documentId: UUID) -> [[UInt8]] {
-        defer { held[documentId] = nil }
-        return held[documentId]?.updates.map { [UInt8]($0.data) } ?? []
+        held[documentId]?.updates.map { [UInt8]($0.data) } ?? []
+    }
+
+    /// The instance acknowledged what an editor sent of a document's held edits.
+    func delivered(_ documentId: UUID) {
+        held[documentId] = nil
     }
 
     private func sendHeld() {
@@ -537,7 +543,8 @@ final class OfflineVaults {
     /// update from anyone who may write in the design doc, downloaded or not, and passes it on
     /// to whoever has the document open.
     private func payHeld() async {
-        for (documentId, write) in held where !write.refused {
+        // Not a document open in an editor, which sends what is held itself.
+        for (documentId, write) in held where !write.refused && editors[documentId]?.sync == nil {
             guard let vaultId = write.vaultId else { continue }
             let root = "api/ext/design-docs/projects/\(write.projectId.api)/vaults/\(vaultId.api)/offline/documents/\(documentId.api)"
             for update in write.updates {

@@ -131,7 +131,28 @@ final class Awareness {
     @ObservationIgnored var onLocalChange: (() -> Void)?
 
     /// Strokes in progress keep their samples between messages, which each carry only the newest.
-    @ObservationIgnored private var held: [UInt64: (id: String, points: [[Double]?])] = [:]
+    @ObservationIgnored private var held: [UInt64: HeldStroke] = [:]
+
+    /// A stroke in progress as far as it has arrived: the samples from its start with no gap,
+    /// which are what is drawn, and any that came from further on, by where they go. Only what
+    /// was sent is held, wherever it says it goes: a message can speak for hundreds of clients,
+    /// and holes counted out to each one's base were hundreds of megabytes from a few kilobytes.
+    private struct HeldStroke {
+        var id: String
+        var drawn: [[Double]] = []
+        var ahead: [Int: [Double]] = [:]
+
+        mutating func put(_ point: [Double], at index: Int) {
+            if index < drawn.count {
+                drawn[index] = point
+            } else if index > drawn.count {
+                ahead[index] = point
+            } else {
+                drawn.append(point)
+                while let next = ahead.removeValue(forKey: drawn.count) { drawn.append(next) }
+            }
+        }
+    }
 
     /// A state not repeated for this long has lost its owner.
     static let timeout: TimeInterval = 30
@@ -168,32 +189,27 @@ final class Awareness {
             return peer
         }
         // Where these samples go comes from another client, and the relay passes it on as sent.
-        // Held as an array, a base of 1e15 is that many places to allocate, and a base near
-        // Int.max overflows when the samples are counted on: past any stroke a pen draws, the
-        // stroke is taken for nothing. The web holds a sparse array, which has neither trouble.
+        // A base near Int.max overflows when the samples are counted on from it: past any
+        // stroke a pen draws, the stroke is taken for nothing.
         let count = stroke.op.points?.count ?? 0
         guard (stroke.base ?? 0) <= Self.strokePoints - count else {
             held[peer.client] = nil
             peer.stroke = nil
             return peer
         }
-        var points: [[Double]?] = []
-        if let base = stroke.base, base >= 0, let known = held[peer.client], known.id == stroke.op.id {
-            points = known.points
-            for (offset, point) in (stroke.op.points ?? []).enumerated() {
-                let index = base + offset
-                if index >= points.count { points.append(contentsOf: Array(repeating: nil, count: index - points.count + 1)) }
-                points[index] = point
-            }
-        } else {
-            // No base: a whole stroke, from a client that sends them whole. A base past zero for a
-            // stroke not seen before is one joined part-way: its start arrives in later messages.
-            let base = max(stroke.base ?? 0, 0)
-            points = Array(repeating: nil, count: base) + (stroke.op.points ?? []).map(Optional.some)
+        // No base: a whole stroke, from a client that sends them whole. A base past zero for a
+        // stroke not seen before is one joined part-way: its start arrives in later messages.
+        var known = HeldStroke(id: stroke.op.id)
+        if let base = stroke.base, base >= 0, let kept = held[peer.client], kept.id == stroke.op.id {
+            known = kept
         }
-        held[peer.client] = (stroke.op.id, points)
+        let base = max(stroke.base ?? 0, 0)
+        for (offset, point) in (stroke.op.points ?? []).enumerated() {
+            known.put(point, at: base + offset)
+        }
+        held[peer.client] = known
         // Only what has arrived without a gap can be drawn.
-        peer.stroke?.op.points = Array(points.prefix { $0 != nil }.compactMap { $0 })
+        peer.stroke?.op.points = known.drawn
         return peer
     }
 

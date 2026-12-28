@@ -314,6 +314,32 @@ import ZIPFoundation
     }
 }
 
+/// Edits to a document that isn't downloaded, written and not acknowledged when its editor
+/// closed: kept on the device for this person on this instance, until the instance has them.
+@Suite(.serialized) @MainActor struct HeldWriteTests {
+    @Test func heldEditsOutlastTheSessionAndAReopenUntilDelivered() {
+        // An instance of its own, so the device's store for it starts empty. No design doc id,
+        // so nothing is sent from the background while the test looks.
+        let api = APIClient(baseURL: URL(string: "https://held-\(UUID().api).invalid")!)
+        let person = UUID(), note = UUID(), project = UUID()
+        let first = OfflineVaults(api: api, userId: person)
+        first.hold(note, projectId: project, vaultId: nil, updates: [[1, 2, 3], [4]], isNote: true)
+
+        // Signed out, or turned to another instance, and back: a new session reads them.
+        let second = OfflineVaults(api: api, userId: person)
+        #expect(second.takeHeld(note) == [[1, 2, 3], [4]])
+        // Opened, the app killed before the instance acknowledged them: still on the device.
+        let third = OfflineVaults(api: api, userId: person)
+        #expect(third.takeHeld(note) == [[1, 2, 3], [4]])
+        // Another person signed in here has none of them.
+        #expect(OfflineVaults(api: api, userId: UUID()).takeHeld(note).isEmpty)
+
+        // Acknowledged, they are gone from the device too.
+        third.delivered(note)
+        #expect(OfflineVaults(api: api, userId: person).takeHeld(note).isEmpty)
+    }
+}
+
 @Suite struct DocSyncTests {
     private func packed(_ updates: [[UInt8]]) -> Data {
         func int(_ value: Int) -> [UInt8] { (0..<4).map { UInt8((value >> ($0 * 8)) & 0xff) } }
@@ -644,6 +670,40 @@ import ZIPFoundation
         piece(5, id: "u", base: 0, [[1, 1, 0]])
         piece(6, id: "u", base: Awareness.strokePoints - 1, [[2, 2, 0]])
         #expect(awareness.peers[9]?.stroke?.op.points?.count == 1)
+    }
+
+    /// A message speaking for hundreds of clients, each far into a stroke, holds what it sent
+    /// and no more: counted out to each one's base, it was hundreds of megabytes.
+    /// The process's footprint, compressed memory included: pages of nothing but holes are
+    /// compressed at once, and leave the resident size.
+    private static func residentBytes() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? Int(info.phys_footprint) : 0
+    }
+
+    @Test func manyClientsFarIntoTheirStrokesHoldOnlyWhatTheySent() {
+        let awareness = Awareness()
+        var writer = Lib0Writer()
+        writer.varUInt(400)
+        for client in 1...400 {
+            let stroke: [String: Any] = ["id": "s\(client)", "tool": "pen", "ink": "red", "level": 1, "seed": 5,
+                                         "base": Awareness.strokePoints - 1, "points": [[1, 1, 0]]]
+            writer.varUInt(UInt64(client))
+            writer.varUInt(1)
+            writer.string(state(["stroke": stroke]))
+        }
+        let before = Self.residentBytes()
+        awareness.apply(writer.bytes)
+        // Holes for each would be some 800 MB; what was sent is a few kilobytes.
+        #expect(Self.residentBytes() - before < 64 << 20)
+        #expect(awareness.peers.count == 400)
+        #expect(awareness.peers.values.allSatisfy { $0.stroke?.op.points?.isEmpty == true })
     }
 
     @Test func someoneWhoLeftTheDocumentIsForgotten() {

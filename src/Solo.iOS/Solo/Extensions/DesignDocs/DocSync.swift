@@ -149,6 +149,11 @@ final class DocSync {
     /// back by the session (`OfflineVaults.hold`): sent on top of what the instance has, once
     /// it has been read.
     @ObservationIgnored private var carried: [[UInt8]] = []
+    /// Whether the edits carried over were applied and wait for the packet that takes them.
+    @ObservationIgnored private var carriedAwaitPacket = false
+    /// The packet the carried edits went in. The device keeps them until it is acknowledged
+    /// (`OfflineVaults.delivered`): until then they are only in this editor's memory as well.
+    @ObservationIgnored private var carriedPacket: UUID?
     /// Whether the device says the document may be written in, as it said when the document
     /// was taken up from it or since: what stands while the instance says nothing.
     @ObservationIgnored private var keptCanWrite = false
@@ -420,7 +425,9 @@ final class DocSync {
     /// it: the instance still has the imported text, and the rest is nothing without the seed.
     private func holdUnsent() {
         guard !kept, !deleted, pending?.seedToken == nil else { return }
-        var updates = carried
+        // What was carried over is still kept on the device until its packet is acknowledged,
+        // so only what came after it is added.
+        var updates: [[UInt8]] = []
         if let pending, let data = Data(base64Encoded: pending.data) { updates.append([UInt8](data)) }
         if dirty, !sentVector.isEmpty {
             let rest = shared.update(since: sentVector)
@@ -522,6 +529,10 @@ final class DocSync {
         guard update.count > 2 else { return }
         let packet = Packet(data: Data(update).base64EncodedString(), seedToken: seedToken)
         pending = packet
+        if carriedAwaitPacket {
+            carriedAwaitPacket = false
+            carriedPacket = packet.id
+        }
         liveStatus = "Saving…"
         transmit(packet)
     }
@@ -652,6 +663,7 @@ final class DocSync {
                 let held = carried
                 carried = []
                 shared.apply(held)
+                carriedAwaitPacket = true
                 changedOutsideEditor()
             }
             if let packet = pending {
@@ -663,6 +675,10 @@ final class DocSync {
 
         case "ack":
             guard let id = payload["id"] as? String, id.lowercased() == pending?.id.api else { return }
+            if pending?.id == carriedPacket {
+                carriedPacket = nil
+                session.docsOffline.delivered(documentId)
+            }
             pending = nil
             resendTask?.cancel()
             seq = max(seq, Int64(payload["seq"] as? String ?? "") ?? 0)
