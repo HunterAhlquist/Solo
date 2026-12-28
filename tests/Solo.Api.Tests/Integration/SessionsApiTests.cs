@@ -238,6 +238,35 @@ public sealed class SessionsApiTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Forbidden, (await _admin.PostAsJsonAsync("/api/auth/sessions/hosted", new { })).StatusCode);
     }
 
+    /// <summary>
+    /// A super admin's page is still a page: what it holds can't administer the
+    /// instance, where nearly everything outlasts it. It still reaches the work.
+    /// </summary>
+    [SkippableFact]
+    public async Task HostedSession_OfASuperAdmin_DoesNotAdministerTheInstance()
+    {
+        postgres.SkipUnlessDockerAvailable();
+
+        var session = await CreateSessionAsync();
+        using var app = WithSessionToken(session.Token);
+        using var page = WithSessionToken((await HostedAsync(app)).Token);
+        var me = await app.GetJson<UserDto>("/api/users/me");
+
+        // The app's own session administers, so the person is a super admin...
+        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/api/admin/users")).StatusCode);
+
+        // ...and the page they are shown is not.
+        Assert.Equal(HttpStatusCode.Forbidden, (await page.GetAsync("/api/admin/users")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await page.PutAsJsonAsync($"/api/admin/users/{me.Id}/super-admin", new { isSuperAdmin = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await page.PostAsync($"/api/admin/users/{me.Id}/sign-out-everywhere", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await app.GetAsync("/api/users/me")).StatusCode);
+
+        // It still sees the projects the person can.
+        Assert.Equal(HttpStatusCode.OK, (await page.GetAsync("/api/projects")).StatusCode);
+    }
+
     [SkippableFact]
     public async Task HostedSession_EndsWhenItSays_HoweverMuchItIsUsed()
     {

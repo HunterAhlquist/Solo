@@ -13,10 +13,15 @@
 #   * Stable releases, always. And a stable release removes nothing: the
 #     prerelease that was newest stays until the next prerelease replaces it.
 #   * Drafts. Someone is still writing those.
-#   * Anything newer than <tag>. "Newer" is by when the tag was made — the
-#     release's `createdAt` — and not by when it was published, so that of two
-#     previews tagged minutes apart the later tag's is the one that survives,
-#     whichever workflow finished first.
+#   * Anything newer than <tag>. "Newer" is by the release's `createdAt`,
+#     which GitHub takes from the tagged commit, not from the tag: these tags
+#     are lightweight and carry no time of their own. It is not by when the
+#     release was published, so that of two previews tagged minutes apart the
+#     later one survives whichever workflow finished first: by publication, an
+#     earlier preview finishing last would take down the newer one. The cost is
+#     a preview tagged on an older commit than the newest: it counts as older,
+#     so it removes nothing newer and both stay until the next preview, which
+#     clears them away. One extra prerelease, never the wrong one deleted.
 #   * The tags. Only the release and its assets go; `git checkout preview-v…`
 #     still works, and the image a preview pushed to GHCR is not touched.
 #

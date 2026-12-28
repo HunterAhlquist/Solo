@@ -195,4 +195,11 @@ public sealed class ExtensionPolicyNamesTests
         Assert.Equal(Solo.Api.Auth.AuthConstants.ProjectOwnerPolicy, Solo.Extensibility.SoloPolicies.ProjectOwner);
         Assert.Equal(Solo.Api.Auth.AuthConstants.SuperAdminPolicy, Solo.Extensibility.SoloPolicies.SuperAdmin);
     }
+
+    [Fact]
+    public void CoreCredentialNames_MatchCore()
+    {
+        Assert.Equal(Solo.Api.Auth.AuthConstants.OidcAuthenticationType, Solo.Extensions.CoreCredentials.ProviderSignIn);
+        Assert.Equal(Solo.Api.Auth.AuthConstants.SessionScheme, Solo.Extensions.CoreCredentials.Session);
+    }
 }

@@ -40,6 +40,9 @@ public sealed class TestAuthHandler(
     /// <summary>Emits <c>nonce</c> with this value, as an ID token requested with one carries.</summary>
     public const string NonceHeader = "X-Test-Nonce";
 
+    /// <summary>Emits <c>picture</c> with this value, as Google's ID token carries one.</summary>
+    public const string PictureHeader = "X-Test-Picture";
+
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         var sub = Request.Headers[SubHeader].ToString();
@@ -65,6 +68,12 @@ public sealed class TestAuthHandler(
         if (!string.IsNullOrEmpty(nonce))
         {
             claims.Add(new Claim("nonce", nonce));
+        }
+
+        var picture = Request.Headers[PictureHeader].ToString();
+        if (!string.IsNullOrEmpty(picture))
+        {
+            claims.Add(new Claim("picture", picture));
         }
 
         var name = Request.Headers[NameHeader].ToString();

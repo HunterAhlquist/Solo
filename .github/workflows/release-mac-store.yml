@@ -72,6 +72,22 @@ jobs:
             *)  echo "app=preview" ;;
           esac >> "$GITHUB_OUTPUT"
 
+      # The store app takes only what has landed on main, as the release and the
+      # image do (ci.yml, release-desktop.yml): a version tag on an unmerged
+      # branch would put that branch in front of the store app's testers. Any
+      # version tag, a suffixed one too, since all of them go to the store app.
+      # A preview tag can test a branch, which is what previews are for.
+      - name: Verify a store build is on main
+        if: steps.channel.outputs.app == 'store'
+        working-directory: .
+        run: |
+          if git merge-base --is-ancestor HEAD origin/main; then
+            echo "Tag ${GITHUB_REF_NAME} is on main."
+          else
+            echo "::error::Tag ${GITHUB_REF_NAME} points at a commit that is not on main; refusing to upload it to the store app."
+            exit 1
+          fi
+
       # A Design Docs package preview (preview-v…-design-docs-<label>.N) ships
       # an extension zip, not the app. Otherwise build/testflight-gate.sh skips
       # a preview tag that leaves the app as testers already have it, which is

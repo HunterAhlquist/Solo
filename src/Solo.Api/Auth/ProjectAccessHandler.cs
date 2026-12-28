@@ -177,13 +177,26 @@ public sealed class SoloUserHandler(CurrentUserAccessor currentUser)
 
 public sealed class SuperAdminRequirement : IAuthorizationRequirement;
 
+/// <summary>
+/// Administering the instance: its users, settings, extensions and themes.
+/// </summary>
+/// <remarks>
+/// A page an app hosts is refused here even when its person is a super admin.
+/// What it holds sits in script-readable storage beside whatever the page runs,
+/// and nearly everything behind this policy outlasts the hour it is good for:
+/// an extension installed, another super admin made, everyone signed out. The
+/// app's own administration screens use the app's session, so no page it hosts
+/// needs this. Being a super admin still counts for the projects such a page
+/// shows (<see cref="CurrentUserAccessor.IsSuperAdmin"/>), which is reading and
+/// writing the same work the person could in the app around it.
+/// </remarks>
 public sealed class SuperAdminHandler(CurrentUserAccessor currentUser)
     : AuthorizationHandler<SuperAdminRequirement>
 {
     protected override Task HandleRequirementAsync(
         AuthorizationHandlerContext context, SuperAdminRequirement requirement)
     {
-        if (currentUser.IsSuperAdmin)
+        if (currentUser.IsSuperAdmin && !context.User.IsHostedSession())
         {
             context.Succeed(requirement);
         }

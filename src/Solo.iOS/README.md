@@ -2,7 +2,7 @@
 
 A SwiftUI client for a Solo instance. It talks to the same REST API and the same SignalR hub as the Blazor client in `src/Solo.Client`, so nothing on the server changes for it: point it at an instance and sign in.
 
-It is an experiment and lives on its own branch. It is not part of `Solo.slnx` — it builds and runs locally, from Xcode or `xcodebuild` — and of the release train it has one part: a preview tag uploads the iPhone and iPad app and the Mac app to TestFlight (see "TestFlight previews" below).
+It is an experiment, not yet published to the App Store. It is not part of `Solo.slnx` — it builds and runs locally, from Xcode or `xcodebuild` — and the release train builds it on every tag: a preview tag uploads the iPhone and iPad app and the Mac app to the preview app's TestFlight, a version tag uploads them to the store app's (see "TestFlight previews" below), and the release's Mac download is this app, signed with the Developer ID certificate and notarized.
 
 ## Running it
 

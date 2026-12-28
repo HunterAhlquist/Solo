@@ -67,7 +67,12 @@ public sealed class UserProvisioningService(SoloDbContext db, IConfiguration con
                 user.DisplayName = identity.DisplayName;
             }
 
-            if (identity.AvatarUrl is not null && user.AvatarUrl != identity.AvatarUrl)
+            // A picture kept here from the provider's UserInfo (ProviderPictures)
+            // is left to the import that follows the sign-in, which replaces it and
+            // removes the kept image in one save. Overwriting the reference here
+            // would leave that image behind with nothing pointing at it.
+            if (identity.AvatarUrl is not null && user.AvatarUrl != identity.AvatarUrl &&
+                ProviderPictures.StoredImageId(user.AvatarUrl) is null)
             {
                 user.AvatarUrl = identity.AvatarUrl;
             }

@@ -26,7 +26,10 @@ namespace Solo.Api.Auth;
 /// dies with that session: revoked, expired, or its person removed.</item>
 /// <item>The identity it gives is its own kind (<see cref="CredentialKind"/>),
 /// which the rules about minting and managing credentials don't admit. It
-/// can't buy a session, another of itself, or the right to revoke anything.</item>
+/// can't buy a session, another of itself, or the right to revoke anything,
+/// and it doesn't administer the instance, whoever it stands for
+/// (<see cref="SuperAdminHandler"/>). Nor can it grant an extension background
+/// access, which would outlive it (<c>ExtensionBackground.GrantAsync</c>).</item>
 /// <item>Using it doesn't count as using the session: a page left running
 /// doesn't keep an abandoned session alive.</item>
 /// </list>

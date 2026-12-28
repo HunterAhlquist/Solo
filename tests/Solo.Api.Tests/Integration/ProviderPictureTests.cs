@@ -5,9 +5,11 @@ using System.Net.Http.Json;
 using System.Text;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Solo.Api.Auth;
 using Solo.Api.Controllers;
+using Solo.Data;
 using Solo.Shared.Dtos;
 using Xunit;
 
@@ -115,6 +117,36 @@ public sealed class ProviderPictureTests(PostgresFixture postgres) : IAsyncLifet
         Assert.Equal(HttpStatusCode.OK, (await anon.GetAsync($"/api/users/{_userId}/avatar")).StatusCode);
         Assert.DoesNotContain(_provider.Requests, r => r.Host == "pictures.example.net" && r.Bearer is not null);
         Assert.Contains(_provider.Requests, r => r.Host == "pictures.example.net");
+    }
+
+    /// <summary>
+    /// A provider with a picture in its ID token as well as in UserInfo: the sign-in
+    /// leaves the kept picture to the import, so the import can remove it, and no
+    /// image is left behind with nothing pointing at it.
+    /// </summary>
+    [SkippableFact]
+    public async Task A_picture_in_the_ID_token_too_leaves_no_kept_image_behind()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        _provider.Picture = "https://login.example.com/v1.0/me/photo/$value";
+        await Import();
+        var kept = (await _admin.GetJson<UserDto>("/api/users/me")).AvatarUrl;
+        Assert.StartsWith(ProviderPictures.StoredPrefix, kept);
+
+        // Signed in again, now with a picture in the ID token: the kept one stands until the import.
+        using var again = _factory.As("admin", "admin@example.com", "Admin");
+        again.DefaultRequestHeaders.Add(TestAuthHandler.PictureHeader, "https://pictures.example.net/token.png");
+        Assert.Equal(kept, (await again.GetJson<UserDto>("/api/users/me")).AvatarUrl);
+
+        // The import puts the new picture in its place and takes the kept image with it.
+        _provider.Picture = "https://pictures.example.net/admin.png";
+        Assert.Equal(HttpStatusCode.OK,
+            (await again.PostAsJsonAsync("/api/users/me/avatar/provider", new { accessToken = GoodToken })).StatusCode);
+        Assert.Equal(_provider.Picture, (await _admin.GetJson<UserDto>("/api/users/me")).AvatarUrl);
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SoloDbContext>();
+        var keptId = ProviderPictures.StoredImageId(kept)!.Value;
+        Assert.False(await db.ImageAssets.AnyAsync(a => a.Id == keptId));
     }
 
     /// <summary>UserInfo for some other account is not this person's picture (OIDC Core 5.3.2).</summary>
