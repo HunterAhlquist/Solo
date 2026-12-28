@@ -57,6 +57,8 @@ struct TimelineView: View {
     @GestureState private var holding: UUID?
     /// The bar an end is being stretched of, kept the same way and for the same reason.
     @GestureState private var stretching: UUID?
+    /// The milestone being moved, likewise.
+    @GestureState private var flagInHand: UUID?
     /// The bar a hold was last lifted from, and when.
     @State private var lifted: (id: UUID, at: Date)?
     /// The box being swept out across empty days, and what was selected before it began.
@@ -188,6 +190,9 @@ struct TimelineView: View {
         }
         .onChange(of: stretching) { held, now in
             if now == nil, let held { letGo(held) }
+        }
+        .onChange(of: flagInHand) { held, now in
+            if now == nil, let held { setDown(held) }
         }
         .onChange(of: store.timeline?.id, initial: true) { _, id in
             // Opens on the oldest work in flight, a day's margin to its left.
@@ -739,14 +744,20 @@ struct TimelineView: View {
                     store.gesturing = true
                     milestoneDrag = (milestone.id, Int((movement.translation.width / Self.dayWidth).rounded()))
                 }
-                .onEnded { _ in
-                    let days = milestoneDrag?.days ?? 0
-                    milestoneDrag = nil
-                    store.gesturing = false
-                    guard days != 0 else { return }
-                    let day = min(max(milestone.day.adding(days: days), store.window.first), store.window.last)
-                    Task { await store.saveMilestone(milestone, name: milestone.name, day: day, color: milestone.color) }
-                })
+                .updating($flagInHand) { _, held, _ in held = milestone.id }
+                .onEnded { _ in setDown(milestone.id) })
+    }
+
+    /// Ends a milestone's move, saving it on the day it was taken to. As with `putDown`, the
+    /// gesture's end and the move going away both come here, and the second finds it done:
+    /// a move the system took away would otherwise leave live updates held for good.
+    private func setDown(_ id: UUID) {
+        guard let active = milestoneDrag, active.id == id else { return }
+        milestoneDrag = nil
+        store.gesturing = false
+        guard active.days != 0, let milestone = store.milestones.first(where: { $0.id == id }) else { return }
+        let day = min(max(milestone.day.adding(days: active.days), store.window.first), store.window.last)
+        Task { await store.saveMilestone(milestone, name: milestone.name, day: day, color: milestone.color) }
     }
 }
 

@@ -96,8 +96,9 @@ enum BackgroundSync {
     }
 
     private static func sync(_ instance: URL, token: String) async -> Bool {
+        let api = APIClient(baseURL: instance, token: token)
         do {
-            try await DeviceNotifications.sync(instance, api: APIClient(baseURL: instance, token: token))
+            try await DeviceNotifications.sync(instance, api: api)
             // Signed out while it was being read: nothing of it may be left behind.
             if Keychain.read(account: instance.absoluteString) != token {
                 DeviceNotifications.forget(instance)
@@ -105,8 +106,12 @@ enum BackgroundSync {
             return true
         } catch let error as APIError where error.isUnauthorized {
             // Only if it is still the session that was refused: one signed in to since is not.
+            // The cache too, which holds what that person could see, as signing out clears it
+            // (InstanceLibrary.forgetSession); the app marks the instance signed out when it
+            // next finds the session gone.
             if Keychain.read(account: instance.absoluteString) == token {
                 Keychain.delete(account: instance.absoluteString)
+                await api.clearCache()
             }
             DeviceNotifications.forget(instance)
             return true

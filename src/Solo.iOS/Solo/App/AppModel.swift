@@ -292,6 +292,10 @@ final class AppModel {
                                  askedAlready: askedAlready)
                     return
                 }
+            } else {
+                // No session here, though the list may still name someone: background sync
+                // drops one the instance refused, and can't reach the list to say so.
+                library.signedIn(url, as: nil)
             }
             phase = .signedOut
         } catch {
