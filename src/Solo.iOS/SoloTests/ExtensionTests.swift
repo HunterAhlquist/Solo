@@ -327,16 +327,23 @@ import ZIPFoundation
 
         // Signed out, or turned to another instance, and back: a new session reads them.
         let second = OfflineVaults(api: api, userId: person)
-        #expect(second.takeHeld(note) == [[1, 2, 3], [4]])
+        #expect(second.takeHeld(note).updates == [[1, 2, 3], [4]])
         // Opened, the app killed before the instance acknowledged them: still on the device.
         let third = OfflineVaults(api: api, userId: person)
-        #expect(third.takeHeld(note) == [[1, 2, 3], [4]])
+        let taken = third.takeHeld(note)
+        #expect(taken.updates == [[1, 2, 3], [4]])
         // Another person signed in here has none of them.
-        #expect(OfflineVaults(api: api, userId: UUID()).takeHeld(note).isEmpty)
+        #expect(OfflineVaults(api: api, userId: UUID()).takeHeld(note).updates.isEmpty)
+
+        // An editor of the note that closed just after it was opened again holds its last edits
+        // after they were taken: the acknowledgement of what was taken leaves those.
+        third.hold(note, projectId: project, vaultId: nil, updates: [[5, 6]], isNote: true)
+        third.delivered(note, ids: taken.ids)
+        #expect(OfflineVaults(api: api, userId: person).takeHeld(note).updates == [[5, 6]])
 
         // Acknowledged, they are gone from the device too.
-        third.delivered(note)
-        #expect(OfflineVaults(api: api, userId: person).takeHeld(note).isEmpty)
+        third.delivered(note, ids: third.takeHeld(note).ids)
+        #expect(OfflineVaults(api: api, userId: person).takeHeld(note).updates.isEmpty)
     }
 }
 

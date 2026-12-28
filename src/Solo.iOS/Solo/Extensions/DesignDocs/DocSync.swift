@@ -149,6 +149,8 @@ final class DocSync {
     /// back by the session (`OfflineVaults.hold`): sent on top of what the instance has, once
     /// it has been read.
     @ObservationIgnored private var carried: [[UInt8]] = []
+    /// The ids the device keeps those under, for it to let go of just them once they are in.
+    @ObservationIgnored private var carriedIds: [UUID] = []
     /// Whether the edits carried over were applied and wait for the packet that takes them.
     @ObservationIgnored private var carriedAwaitPacket = false
     /// The packet the carried edits went in. The device keeps them until it is acknowledged
@@ -202,7 +204,7 @@ final class DocSync {
         // instance has said anything, and whether or not it ever does.
         session.docsOffline.editing(self)
         keepOnDevice()
-        if !kept { carried = session.docsOffline.takeHeld(documentId) }
+        if !kept { (carriedIds, carried) = session.docsOffline.takeHeld(documentId) }
         await hub.subscribe(projectId: projectId, topic: topic)
         await hub.setTopicPresence(projectId: projectId, topic: topic, .viewing)
         connect()
@@ -677,7 +679,8 @@ final class DocSync {
             guard let id = payload["id"] as? String, id.lowercased() == pending?.id.api else { return }
             if pending?.id == carriedPacket {
                 carriedPacket = nil
-                session.docsOffline.delivered(documentId)
+                session.docsOffline.delivered(documentId, ids: carriedIds)
+                carriedIds = []
             }
             pending = nil
             resendTask?.cancel()

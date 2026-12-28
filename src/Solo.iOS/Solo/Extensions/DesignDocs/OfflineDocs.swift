@@ -522,13 +522,18 @@ final class OfflineVaults {
     /// What is held for a document being opened, which the editor sends from now on. It stays
     /// on the device until the editor says the instance has it (`delivered`): an app quit with
     /// the note open and out of reach would otherwise take it along.
-    func takeHeld(_ documentId: UUID) -> [[UInt8]] {
-        held[documentId]?.updates.map { [UInt8]($0.data) } ?? []
+    func takeHeld(_ documentId: UUID) -> (ids: [UUID], updates: [[UInt8]]) {
+        let updates = held[documentId]?.updates ?? []
+        return (updates.map(\.id), updates.map { [UInt8]($0.data) })
     }
 
-    /// The instance acknowledged what an editor sent of a document's held edits.
-    func delivered(_ documentId: UUID) {
-        held[documentId] = nil
+    /// The instance acknowledged what an editor sent of a document's held edits: those, by the
+    /// ids it took them under. Anything held since is still owed — an editor of the same note
+    /// that closed just after this one opened, its last edits held after they were taken.
+    func delivered(_ documentId: UUID, ids: [UUID]) {
+        let taken = Set(ids)
+        held[documentId]?.updates.removeAll { taken.contains($0.id) }
+        if held[documentId]?.updates.isEmpty == true { held[documentId] = nil }
     }
 
     private func sendHeld() {
