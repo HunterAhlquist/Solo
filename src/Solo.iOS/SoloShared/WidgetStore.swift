@@ -21,6 +21,15 @@ nonisolated struct WidgetInstance: Codable, Equatable, Sendable {
     var accentDark: String?
 }
 
+/// The instance a widget shows and the session it asks that instance with, kept as one
+/// keychain item. Written as two, a widget refreshing between the writes — the app turning
+/// from one instance to another — could send the first one's session to the second.
+nonisolated struct WidgetSignIn: Codable, Equatable, Sendable {
+    var instance: WidgetInstance
+    /// A copy of the app's session, or nil while nobody is signed in to the instance here.
+    var token: String?
+}
+
 nonisolated enum WidgetStore {
     private static let service = "com.hunterahlquist.solo.widget"
 
@@ -29,18 +38,39 @@ nonisolated enum WidgetStore {
 
     // MARK: What the app writes
 
-    static var instance: WidgetInstance? {
-        get { read("instance").flatMap { try? JSONDecoder().decode(WidgetInstance.self, from: $0) } }
-        set { write("instance", newValue.flatMap { try? JSONEncoder().encode($0) }) }
-    }
-
-    /// The session a widget asks the instance with: a copy of the app's, which goes when the app signs out.
-    static var token: String? {
-        get { read("token").map { String(decoding: $0, as: UTF8.self) } }
+    /// Read once for each refresh, so that the instance asked and the session it is asked
+    /// with are always the pair the app wrote.
+    static var signIn: WidgetSignIn? {
+        get { decode(record: read("signIn"), instance: read("instance"), token: read("token")) }
         set {
             // A summary belongs to the session it was fetched with.
-            if newValue != token { summary = nil }
-            write("token", newValue.map { Data($0.utf8) })
+            if newValue?.token != signIn?.token { summary = nil }
+            write("signIn", newValue.flatMap { try? JSONEncoder().encode($0) })
+            write("instance", nil)
+            write("token", nil)
+        }
+    }
+
+    /// The record as kept. An install from before the two were one item has them as two,
+    /// until the app next writes: read as they are meanwhile, so its widget still draws.
+    static func decode(record: Data?, instance: @autoclosure () -> Data?, token: @autoclosure () -> Data?) -> WidgetSignIn? {
+        if let record { return try? JSONDecoder().decode(WidgetSignIn.self, from: record) }
+        guard let instance = instance().flatMap({ try? JSONDecoder().decode(WidgetInstance.self, from: $0) }) else { return nil }
+        return WidgetSignIn(instance: instance, token: token().map { String(decoding: $0, as: UTF8.self) })
+    }
+
+    /// The instance a widget shows, as the app last described it.
+    static var instance: WidgetInstance? { signIn?.instance }
+
+    /// The session a widget asks the instance with: a copy of the app's, which goes when the
+    /// app signs out. Taken away alone, by the widget when the instance refuses it, or by the
+    /// app signing out while the instance stays the one shown.
+    static var token: String? {
+        get { signIn?.token }
+        set {
+            guard var record = signIn, record.token != newValue else { return }
+            record.token = newValue
+            signIn = record
         }
     }
 

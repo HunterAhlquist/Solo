@@ -3,10 +3,12 @@
 <plist version="1.0">
 <dict>
 	<!-- What the app and its widgets share: which instance, a copy of the session, the last
-	     summary drawn. A keychain group needs no registering; any profile for the team allows it. -->
+	     summary drawn. A keychain group needs no registering; any profile for the team allows it.
+	     Named after the app's bundle id, as in the app's entitlements, so that the widgets of
+	     the preview and of the store app, installed side by side, each read their own app's. -->
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)com.hunterahlquist.solo.native.shared</string>
+		<string>$(AppIdentifierPrefix)$(SOLO_BUNDLE_ID).shared</string>
 	</array>
 </dict>
 </plist>

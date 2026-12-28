@@ -71,6 +71,11 @@ final class HubClient {
     @ObservationIgnored private var retry: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var wanted = false
+    /// True once an attempt to connect has failed, until one succeeds. What was shown
+    /// meanwhile came from the cache, or is older than whatever happened while away, so the
+    /// connection that finally comes up is heard as a reconnect: a launch with the instance
+    /// out of reach never had a connection to lose, and its pages would otherwise not refetch.
+    @ObservationIgnored private var failedBefore = false
 
     @ObservationIgnored private var boardId: UUID?
     @ObservationIgnored private var presence: (entityType: String, entityId: UUID, mode: PresenceMode)?
@@ -126,7 +131,7 @@ final class HubClient {
         // Held before the call, so a connection that comes up later still subscribes it.
         topics[key] = (1, .none)
         guard await ensureStarted() else { return }
-        if await !invoke("SubscribeTopic", projectId.api, topic) {
+        if await invoke("SubscribeTopic", projectId.api, topic) == .refused {
             topics[key] = nil
         }
     }
@@ -158,7 +163,7 @@ final class HubClient {
         }
         userTopics[topic] = 1
         guard await ensureStarted() else { return }
-        if await !invoke("SubscribeUserTopic", topic) {
+        if await invoke("SubscribeUserTopic", topic) == .refused {
             userTopics[topic] = nil
         }
     }
@@ -199,6 +204,7 @@ final class HubClient {
         presence = nil
         topics = [:]
         userTopics = [:]
+        failedBefore = false
         let old = connection
         connection = nil
         api.connectionId = nil
@@ -288,13 +294,17 @@ final class HubClient {
 
             self.connection = connection
             api.connectionId = negotiation.connectionId
-            let wasReconnect = phase == .reconnecting
+            let wasReconnect = phase == .reconnecting || failedBefore
+            failedBefore = false
             phase = .connected
             await restore()
             if wasReconnect {
                 reconnected.send(())
             }
         } catch {
+            if mine == generation, wanted {
+                failedBefore = true
+            }
             if mine == generation, phase == .connecting {
                 phase = .idle
             }
@@ -345,25 +355,41 @@ final class HubClient {
             }
         }
         for (key, held) in topics {
-            // Access lost while away, say: that topic stays quiet, the rest carry on.
-            guard await invoke("SubscribeTopic", key.projectId.api, key.topic) else {
+            switch await invoke("SubscribeTopic", key.projectId.api, key.topic) {
+            case .done:
+                if held.mode != .none {
+                    await invoke("SetTopicPresence", key.projectId.api, key.topic, held.mode.rawValue)
+                }
+            case .refused:
+                // Access lost while away, say: that topic stays quiet, the rest carry on.
                 topics[key] = nil
+            case .failed:
+                // The connection went again under the call. The topic is still wanted, and
+                // the next connection restates it.
                 continue
-            }
-            if held.mode != .none {
-                await invoke("SetTopicPresence", key.projectId.api, key.topic, held.mode.rawValue)
             }
         }
         for topic in userTopics.keys {
-            if await !invoke("SubscribeUserTopic", topic) {
+            if await invoke("SubscribeUserTopic", topic) == .refused {
                 userTopics[topic] = nil
             }
         }
     }
 
+    /// How a call to the hub went. Only a refusal is the server's answer to the call — the
+    /// web client's HubException, which this library hands back as an invocation error;
+    /// anything else is the connection failing under it, and says nothing of what was asked.
+    nonisolated enum Outcome: Equatable {
+        case done, refused, failed
+
+        init(_ error: any Error) {
+            if case SignalRError.invocationError = error { self = .refused } else { self = .failed }
+        }
+    }
+
     @discardableResult
-    private func invoke(_ method: String, _ arguments: any Sendable...) async -> Bool {
-        guard let connection else { return false }
+    private func invoke(_ method: String, _ arguments: any Sendable...) async -> Outcome {
+        guard let connection else { return .failed }
         do {
             switch arguments.count {
             case 1: try await connection.invoke(method: method, arguments: arguments[0])
@@ -371,9 +397,9 @@ final class HubClient {
             case 3: try await connection.invoke(method: method, arguments: arguments[0], arguments[1], arguments[2])
             default: try await connection.invoke(method: method, arguments: arguments[0], arguments[1], arguments[2], arguments[3])
             }
-            return true
+            return .done
         } catch {
-            return false
+            return Outcome(error)
         }
     }
 }

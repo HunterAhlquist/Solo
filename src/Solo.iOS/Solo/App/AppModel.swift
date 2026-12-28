@@ -48,6 +48,9 @@ final class AppModel {
     /// The instance a connection has begun to, before it has answered: the window has it
     /// from the start, so that another window asked for it meanwhile doesn't take it too.
     @ObservationIgnored private var claimed: URL?
+    /// Counts the connections begun, and leaving: one that finds a newer number when its
+    /// answer comes has been overtaken, and leaves the window to the newer.
+    @ObservationIgnored private var connects = 0
     /// The instance the window shows or is on its way to.
     var showing: URL? { claimed ?? instanceURL }
     private(set) var config: AuthConfig?
@@ -107,7 +110,9 @@ final class AppModel {
     /// follow it with yet — a tap that launched the app — it is kept until there is one.
     func take(_ tap: DeviceNotifications.Tap) -> Bool {
         let instance = tap.instance
-        if instance == instanceURL {
+        // `showing`, not `instanceURL`: a tap that launched the app comes while the instance
+        // it is for is still being connected to, before it is the one shown.
+        if instance == showing {
             guard let session, phase == .signedIn else {
                 DeviceNotifications.shared.hold(tap)
                 return true
@@ -247,18 +252,22 @@ final class AppModel {
             return
         }
         claimed = url
+        connects += 1
+        let attempt = connects
         phase = .launching
         let api = APIClient(baseURL: url)
         // Its own theme from the last time it was shown, while it is asked for the one it has now.
         themes.use(url)
         do {
             let config = try await api.authConfig()
+            guard attempt == connects else { return }
             self.api = api
             self.config = config
             instanceURL = url
             UserDefaults.standard.set(url.absoluteString, forKey: Self.instanceKey)
             keep(url, name: config.siteName)
             await themes.load(from: api)
+            guard attempt == connects else { return }
 
             guard config.setupCompleted else {
                 phase = .setupRequired
@@ -267,14 +276,18 @@ final class AppModel {
             if let token = Keychain.read(account: url.absoluteString) {
                 api.token = token
                 do {
-                    try await begin(api: api, config: config, user: try await api.currentUser())
+                    let user = try await api.currentUser()
+                    guard attempt == connects else { return }
+                    try await begin(api: api, config: config, user: user)
                     return
                 } catch let error as APIError where error.isUnauthorized || error.isForbidden {
-                    Keychain.delete(account: url.absoluteString)
-                    api.token = nil
-                    signedIn(url, as: nil)
+                    guard attempt == connects else { return }
+                    // As much a session ended as a sign-out is, and it leaves as little behind.
+                    await library.forgetSession(url, api: api)
+                    guard attempt == connects else { return }
                     notice = "Your session ended. Sign in again."
                 } catch {
+                    guard attempt == connects else { return }
                     await failed(url, (error as? LocalizedError)?.errorDescription ?? "Couldn't reach the instance.",
                                  askedAlready: askedAlready)
                     return
@@ -282,6 +295,7 @@ final class AppModel {
             }
             phase = .signedOut
         } catch {
+            guard attempt == connects else { return }
             instanceURL = url
             await failed(url, (error as? LocalizedError)?.errorDescription ?? "Couldn't reach \(url.host() ?? "the instance").",
                          askedAlready: askedAlready)
@@ -293,11 +307,15 @@ final class AppModel {
     /// network at all. That failure isn't shown — the answer is waited for, and the connection
     /// made again. Only a refusal, or a failure that had nothing to do with the question, is.
     private func failed(_ url: URL, _ message: String, askedAlready: Bool) async {
+        let attempt = connects
         if !askedAlready, await LocalNetworkAccess.alertCameAndWent() {
+            guard attempt == connects else { return }
             await connect(to: url, askedAlready: true)
             return
         }
-        phase = await LocalNetworkAccess.isDenied(for: url) ? .localNetworkDenied : .unreachable(message)
+        let denied = await LocalNetworkAccess.isDenied(for: url)
+        guard attempt == connects else { return }
+        phase = denied ? .localNetworkDenied : .unreachable(message)
     }
 
     func retry() async {
@@ -359,14 +377,16 @@ final class AppModel {
         #if os(iOS)
         if let instanceURL, let token = api?.token, session != nil {
             let palette = themes.document
-            WidgetStore.instance = WidgetInstance(
-                url: instanceURL, name: config?.siteName ?? instanceURL.host() ?? "Solo",
-                accentLight: CSSColor(palette?.light?.primary ?? "")?.hex,
-                accentDark: CSSColor(palette?.dark?.primary ?? "")?.hex)
-            if WidgetStore.token != token { WidgetStore.token = token }
+            WidgetStore.signIn = WidgetSignIn(
+                instance: WidgetInstance(
+                    url: instanceURL, name: config?.siteName ?? instanceURL.host() ?? "Solo",
+                    accentLight: CSSColor(palette?.light?.primary ?? "")?.hex,
+                    accentDark: CSSColor(palette?.dark?.primary ?? "")?.hex),
+                token: token)
+        } else if instanceURL == nil {
+            WidgetStore.signIn = nil
         } else {
             WidgetStore.token = nil
-            if instanceURL == nil { WidgetStore.instance = nil }
         }
         WidgetCenter.shared.reloadAllTimelines()
         #endif
@@ -409,16 +429,10 @@ final class AppModel {
     }
 
     private func endSession(instanceURL: URL, api: APIClient) async {
-        Keychain.delete(account: instanceURL.absoluteString)
-        // Its reminders were this person's, and so was what the device had announced.
-        DeviceNotifications.forget(instanceURL)
-        api.token = nil
         api.onUnauthorized = nil
         session = nil
-        signedIn(instanceURL, as: nil)
         publishToWidgets()
-        // The cache holds what this person could see; the next one starts clean.
-        await api.clearCache()
+        await library.forgetSession(instanceURL, api: api)
     }
 
     // MARK: Instances
@@ -453,6 +467,8 @@ final class AppModel {
         config = nil
         notice = nil
         claimed = nil
+        // A connection still on its way is to somewhere this window has left.
+        connects += 1
     }
 
     /// Forgets an instance: its session is revoked there and dropped here, with everything
@@ -518,18 +534,17 @@ final class AppModel {
                 unreadElsewhere[instance.url] = nil
                 continue
             }
+            let api = APIClient(baseURL: instance.url, token: token)
             do {
                 // Asked of the instance itself: a count from the cache would be a guess. What
                 // is new there is announced on the device, and its reminders scheduled, as
                 // they would be with it showing: it has no live connection to hear over.
-                let inbox = try await DeviceNotifications.sync(instance.url, api: APIClient(baseURL: instance.url, token: token))
+                let inbox = try await DeviceNotifications.sync(instance.url, api: api)
                 unreadElsewhere[instance.url] = inbox.unreadCount
             } catch let error as APIError where error.isUnauthorized {
                 // Its session ended while it wasn't showing.
-                Keychain.delete(account: instance.url.absoluteString)
-                DeviceNotifications.forget(instance.url)
-                signedIn(instance.url, as: nil)
                 unreadElsewhere[instance.url] = nil
+                await library.forgetSession(instance.url, api: api)
             } catch {
                 // Out of reach: what was last known stands.
             }

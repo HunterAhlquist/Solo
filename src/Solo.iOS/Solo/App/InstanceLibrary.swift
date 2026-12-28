@@ -199,6 +199,18 @@ final class InstanceLibrary {
         save()
     }
 
+    /// Everything the device holds of a session that has ended, however it ended — signed out,
+    /// refused by the instance, the instance removed: the session itself, the reminders and
+    /// announcements made for that person, and the cache of what they could see. The next
+    /// person to sign in here starts clean, offline as well.
+    func forgetSession(_ url: URL, api: APIClient) async {
+        Keychain.delete(account: url.absoluteString)
+        DeviceNotifications.forget(url)
+        api.token = nil
+        signedIn(url, as: nil)
+        await api.clearCache()
+    }
+
     func signedIn(_ url: URL, as name: String?) {
         guard let index = instances.firstIndex(where: { $0.url == url }), instances[index].signedInAs != name else { return }
         instances[index].signedInAs = name
@@ -211,15 +223,14 @@ final class InstanceLibrary {
         for entry in models {
             if let model = entry.model, model.showing == url { await model.instanceRemoved(url) }
         }
-        if let token = Keychain.read(account: url.absoluteString) {
-            let api = APIClient(baseURL: url, token: token)
+        let api = APIClient(baseURL: url, token: Keychain.read(account: url.absoluteString))
+        if api.token != nil {
             try? await api.send("DELETE", "api/auth/sessions/current")
-            Keychain.delete(account: url.absoluteString)
-            await api.clearCache()
         }
+        // Signed out already or not, what was cached of it is still on the device.
+        await forgetSession(url, api: api)
         instances.removeAll { $0.url == url }
         save()
-        DeviceNotifications.forget(url)
         // Still offered when adding one: an instance removed by mistake is one tap from back.
         recentInstances = [url.absoluteString] + recentInstances.filter { $0 != url.absoluteString }.prefix(4)
         UserDefaults.standard.set(recentInstances, forKey: Self.recentsKey)

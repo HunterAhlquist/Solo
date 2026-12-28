@@ -268,11 +268,15 @@ final class Session {
         restarting = true
         defer { restarting = false }
         try? await Task.sleep(for: .seconds(3))
+        // Every two seconds, as the web client asks, for five minutes at the least: a server
+        // that is down refuses a connection at once, and without the pause the tries would
+        // all be spent before it had begun to start again.
         for _ in 0..<150 {
             if let version: InstanceVersion = try? await api.send("GET", "api/config/version") {
                 serverVersion = version
                 break
             }
+            try? await Task.sleep(for: .seconds(2))
         }
         await extensions.load()
         await projects.refreshProjects()

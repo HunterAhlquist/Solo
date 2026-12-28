@@ -9,7 +9,11 @@
 	</dict>
 	<!-- The keychain group the app shares with its widgets, with the team's prefix filled in. -->
 	<key>SoloKeychainGroup</key>
-	<string>$(AppIdentifierPrefix)com.hunterahlquist.solo.native.shared</string>
+	<string>$(AppIdentifierPrefix)$(SOLO_BUNDLE_ID).shared</string>
+	<!-- The scheme a widget's links are made with (WidgetLink): the app's bundle id, so that
+	     each of two Solo apps installed side by side is opened by its own. -->
+	<key>SoloLinkScheme</key>
+	<string>$(SOLO_BUNDLE_ID)</string>
 	<!-- An instance on the local network over plain http, as in the app. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>

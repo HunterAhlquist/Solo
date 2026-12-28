@@ -99,6 +99,10 @@ nonisolated enum WorkSummaryError: Error {
 }
 
 nonisolated enum WorkSummaryClient {
+    /// One for every refresh: a session keeps its delegate until it is invalidated, so one
+    /// made for each would never be let go.
+    private static let session = URLSession(configuration: .ephemeral, delegate: RedirectGuard(), delegateQueue: nil)
+
     static func fetch(_ instance: URL, token: String) async throws -> WorkSummary {
         var request = URLRequest(url: instance.appendingPathComponent("api/users/me/tasks"))
         request.timeoutInterval = 12
@@ -106,8 +110,7 @@ nonisolated enum WorkSummaryClient {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let data: Data, response: URLResponse
         do {
-            (data, response) = try await URLSession(configuration: .ephemeral, delegate: RedirectGuard(), delegateQueue: nil)
-                .data(for: request)
+            (data, response) = try await session.data(for: request)
         } catch {
             throw WorkSummaryError.unreachable
         }
@@ -120,9 +123,11 @@ nonisolated enum WorkSummaryClient {
     }
 }
 
-/// How a widget opens the app at a page: `com.hunterahlquist.solo.native://work`, or `…://task/SERIAL`.
+/// How a widget opens the app at a page: `<bundle id>://work`, or `…://task/SERIAL`.
 nonisolated enum WidgetLink {
-    static let scheme = "com.hunterahlquist.solo.native"
+    /// The app's bundle id, from Info.plist, so that the preview and the store app, side by
+    /// side, each answer to a scheme of their own; the project's own where Info.plist doesn't say.
+    static let scheme = Bundle.main.object(forInfoDictionaryKey: "SoloLinkScheme") as? String ?? "com.hunterahlquist.solo.native"
 
     enum Destination: Equatable {
         case yourTasks
