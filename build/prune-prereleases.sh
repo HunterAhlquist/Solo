@@ -22,7 +22,7 @@
 #     gets wrong is a preview tagged on an older commit than an earlier
 #     preview's: it counts as the older of the two, and can be the one taken
 #     down. GitHub keeps no time for a lightweight tag to order by instead, so
-#     tag a preview on the branch's newest commit, as the release steps do.
+#     tag a preview on the branch's newest commit.
 #   * The tags. Only the release and its assets go; `git checkout preview-v…`
 #     still works, and the image a preview pushed to GHCR is not touched.
 #
