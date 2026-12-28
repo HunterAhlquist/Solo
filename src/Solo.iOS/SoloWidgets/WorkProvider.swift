@@ -41,14 +41,19 @@ struct WorkProvider: AppIntentTimelineProvider {
     }
 
     private func entry(at date: Date) async -> WorkEntry {
-        guard let instance = WidgetStore.instance, let token = WidgetStore.token else {
-            return WorkEntry(date: date, instance: WidgetStore.instance, state: .signedOut)
+        // Read once, as the pair the app wrote: read apart, the app turning to another
+        // instance between the two reads would have this send one's session to the other.
+        let signIn = WidgetStore.signIn
+        guard let signIn, let token = signIn.token else {
+            return WorkEntry(date: date, instance: signIn?.instance, state: .signedOut)
         }
+        let instance = signIn.instance
         do {
             let summary = try await WorkSummaryClient.fetch(instance.url, token: token)
-            // The app may have signed out while this was in flight: an answer belongs to the
-            // session that asked, and is neither shown nor kept for another.
-            guard WidgetStore.token == token else { return await entry(at: date) }
+            // The app may have signed out, or turned to another instance, while this was in
+            // flight: an answer belongs to the session that asked, and is neither shown nor
+            // kept for another.
+            guard WidgetStore.signIn == signIn else { return await entry(at: date) }
             WidgetStore.summary = summary
             return WorkEntry(date: date, instance: instance, state: .work(summary))
         } catch WorkSummaryError.signedOut {
