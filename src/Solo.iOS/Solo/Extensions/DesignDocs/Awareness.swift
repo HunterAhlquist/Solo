@@ -157,11 +157,24 @@ final class Awareness {
         if changed { revision += 1 }
     }
 
+    /// The most samples a stroke in progress is held to, far past what a hand draws in one go.
+    static let strokePoints = 1 << 18
+
     /// Fits a stroke's newest samples onto the ones already held, at their own places in it.
     private func merged(_ peer: AwarenessPeer) -> AwarenessPeer {
         var peer = peer
         guard let stroke = peer.stroke else {
             held[peer.client] = nil
+            return peer
+        }
+        // Where these samples go comes from another client, and the relay passes it on as sent.
+        // Held as an array, a base of 1e15 is that many places to allocate, and a base near
+        // Int.max overflows when the samples are counted on: past any stroke a pen draws, the
+        // stroke is taken for nothing. The web holds a sparse array, which has neither trouble.
+        let count = stroke.op.points?.count ?? 0
+        guard (stroke.base ?? 0) <= Self.strokePoints - count else {
+            held[peer.client] = nil
+            peer.stroke = nil
             return peer
         }
         var points: [[Double]?] = []

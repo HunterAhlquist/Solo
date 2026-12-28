@@ -1067,6 +1067,7 @@ final class KitMountLifetime {
 /// views at all: it takes no room, and adds no gap, in whatever stack it is in.
 struct KitContributions<Header: View>: View {
     @Environment(Session.self) private var session
+    @Environment(\.theme) private var theme
     var seam: KitSeam
     var project: UUID?
     var board: UUID?
@@ -1077,6 +1078,9 @@ struct KitContributions<Header: View>: View {
     var revision: Int = 0
     /// Room above each section, where the stack around it leaves none.
     var gap: CGFloat = 0
+    /// A line under the sections, where there are any: what this place can't do that the
+    /// web's can.
+    var footnote: String? = nil
     /// How this place draws a section's title. Not called for a section that has none.
     @ViewBuilder var header: (String) -> Header
 
@@ -1085,7 +1089,8 @@ struct KitContributions<Header: View>: View {
     var body: some View {
         let _ = lifetime.keep(on: session.kit, seam, project: project, board: board, task: task, plugin: plugin,
                               revision: revision)
-        ForEach(session.kit.box(mount: lifetime.id).sections) { section in
+        let sections = session.kit.box(mount: lifetime.id).sections
+        ForEach(sections) { section in
             VStack(alignment: .leading, spacing: 6) {
                 if !section.title.isEmpty { header(section.title) }
                 ForEach(section.nodes) { KitNodeView(node: $0) }
@@ -1095,6 +1100,9 @@ struct KitContributions<Header: View>: View {
             .padding(.top, gap)
             // A part of someone else's screen: its buttons are the small ones.
             .controlSize(.small)
+        }
+        if let footnote, !sections.isEmpty {
+            Text(footnote).font(.caption).foregroundStyle(theme.textSecondary)
         }
     }
 }

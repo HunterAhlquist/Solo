@@ -533,6 +533,24 @@ import ZIPFoundation
     }
 }
 
+/// The bytes a Yjs update is read from, which say their own lengths.
+@Suite struct Lib0ReaderTests {
+    /// A length near Int.max would overflow added to where the reader is; it fails instead.
+    @Test func aLengthPastTheEndFailsRatherThanOverflowing() {
+        // A string's length as a varUInt of UInt64.max (clamped to Int.max), then two bytes.
+        var string = Lib0Reader([0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0x41, 0x42])
+        #expect(string.string() == "")
+        #expect(string.failed)
+        var skipping = Lib0Reader([0x01, 0x02, 0x03])
+        _ = skipping.byte()
+        skipping.skip(Int.max)
+        #expect(skipping.failed)
+        var fits = Lib0Reader([0x02, 0x41, 0x42])
+        #expect(fits.string() == "AB")
+        #expect(!fits.failed)
+    }
+}
+
 /// The presence channel: who is where, as Yjs's awareness protocol carries it.
 @Suite(.serialized) @MainActor struct AwarenessTests {
     private func state(_ fields: [String: Any]) -> String {
@@ -602,6 +620,30 @@ import ZIPFoundation
         #expect(awareness.peers[9]?.stroke?.op.points?.isEmpty == true)
         piece(5, id: "t", base: 0, [[1, 1, 0], [2, 2, 0], [3, 3, 0], [4, 4, 0]])
         #expect(awareness.peers[9]?.stroke?.op.points?.count == 5)
+    }
+
+    /// Where a piece goes is another client's say: one far past any stroke, or past where an
+    /// Int can count on from, is nothing to draw rather than memory or an overflow.
+    @Test func aPieceFromImpossiblyFarIntoAStrokeIsDropped() {
+        let awareness = Awareness()
+        func piece(_ clock: UInt64, id: String, base: Int, _ points: [[Double]]) {
+            let stroke: [String: Any] = ["id": id, "tool": "pen", "ink": "red", "level": 1, "seed": 5, "base": base, "points": points]
+            awareness.apply(AwarenessCodec.encode(client: 9, clock: clock, state: state(["stroke": stroke])))
+        }
+        // A stroke not seen before, and one in progress.
+        piece(1, id: "new", base: Int.max, [[1, 1, 0], [2, 2, 0]])
+        #expect(awareness.peers[9] != nil)
+        #expect(awareness.peers[9]?.stroke == nil)
+        piece(2, id: "s", base: 0, [[1, 1, 0]])
+        #expect(awareness.peers[9]?.stroke?.op.points?.count == 1)
+        piece(3, id: "s", base: Int.max - 1, [[2, 2, 0], [3, 3, 0]])
+        #expect(awareness.peers[9]?.stroke == nil)
+        piece(4, id: "s", base: 1_000_000_000_000_000, [[2, 2, 0]])
+        #expect(awareness.peers[9]?.stroke == nil)
+        // A long stroke still within reach is held.
+        piece(5, id: "u", base: 0, [[1, 1, 0]])
+        piece(6, id: "u", base: Awareness.strokePoints - 1, [[2, 2, 0]])
+        #expect(awareness.peers[9]?.stroke?.op.points?.count == 1)
     }
 
     @Test func someoneWhoLeftTheDocumentIsForgotten() {

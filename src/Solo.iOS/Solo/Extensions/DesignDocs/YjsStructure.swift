@@ -66,7 +66,9 @@ nonisolated struct Lib0Reader {
     }
 
     mutating func skip(_ count: Int) {
-        guard count >= 0, offset + count <= bytes.count else {
+        // Compared against what is left rather than added to the offset: a length read from the
+        // bytes can be anything, and offset + Int.max traps.
+        guard count >= 0, count <= bytes.count - offset else {
             failed = true
             return
         }
@@ -75,7 +77,7 @@ nonisolated struct Lib0Reader {
 
     mutating func string() -> String {
         let length = Int(clamping: varUInt())
-        guard !failed, offset + length <= bytes.count else {
+        guard !failed, length <= bytes.count - offset else {
             failed = true
             return ""
         }

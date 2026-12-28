@@ -817,7 +817,8 @@ public sealed class DigestService([FromKeyedServices("digest")] ISoloBackground 
 
 - **A grant can only come from the person.** `GrantAsync` takes no user id; it
   records the caller of the request it runs in, and refuses outside a request,
-  for an anonymous caller, and from background work.
+  for an anonymous caller, from background work, and from a hosted session (see
+  "What a client that draws the kit runs your code with").
 - **Core keeps the grants**, so core can revoke them: a super admin signing a
   user out everywhere deletes theirs along with their sessions, and the answer
   reports them against your extension. Purging the extension deletes its grants.
@@ -1114,7 +1115,7 @@ Declare `"soloClientVersion": ">=1.17 <2.0"` to use this section. It adds nothin
 
 A contribution to one of core's pages is ordinary Razor: MudBlazor, your own markup, your own stylesheet. That is the right tool for anything with a look of its own, and it has one limit — only a browser can draw it. **The kit** is for the contributions that don't need a look of their own: a badge on a card, a list of links under a project, a switch on a task. A kit component says what a piece *is* and leaves the drawing to the client. The web client draws it with the same components core uses for the same job, so it matches without any styling from you; a client that is not a browser can draw the same contribution with controls of its own.
 
-No client other than the web draws the kit yet. Building a small contribution from it now is what makes that contribution ready for one that does.
+The app for iPhone, iPad and Mac draws the kit with controls of its own; the web is the only other client that does.
 
 ```razor
 @attribute [ProjectCardSection("Sprints")]
@@ -1200,4 +1201,11 @@ A page that needs more than the kit has says so:
 - **A page drawn from the kit has no layout and no `PageTitle`.** The client titles it with the label of the `nav` entry that led to it, or your extension's name.
 - **While loading, render kit or nothing.** There is no kit spinner; a `MudProgressCircular` shown for a moment is something that is not the kit, and makes the page the web's.
 - **Dialogs and snackbars still work** from a kit page's handlers — `ISoloTaskPicker`, MudBlazor's `IDialogService` and `ISnackbar` — as they do from a contribution's.
+
+### What a client that draws the kit runs your code with
+
+Your code still runs in the web client. A client that draws the kit itself, as the app for iPhone, iPad and Mac does, keeps that web client in a page of its own, and signs the page in with a stand-in for its session: a hosted session (`POST api/auth/sessions/hosted`), which lasts an hour and is renewed by the app. It is the person, with two things a page could otherwise keep after the hour withheld:
+
+- **It doesn't administer the instance.** An endpoint behind `SoloPolicies.SuperAdmin` refuses it with 403, even when the person is a super admin. Their access to projects is unchanged. So an `[ExtensionSettings]` panel built from the kit that saves through such an endpoint works on the web, and its save is refused in the app; the app says under the panel that changes needing a super admin are made on the web. A panel that is ordinary Razor and not the kit isn't drawn in the app at all.
+- **It can't grant background access.** `ExtensionBackground.GrantAsync` throws `InvalidOperationException` for it, as it does for background work: a grant outlives the credential that made it. Ask for the grant from a page the web client shows in a browser.
 

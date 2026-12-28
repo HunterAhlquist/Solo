@@ -229,23 +229,32 @@ final class OfflineVaults {
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var subscriptions: [EventSubscription] = []
     /// What was written in documents that are not downloaded, and not acknowledged when their
-    /// editors closed (`hold`).
-    @ObservationIgnored private var held: [UUID: HeldWrite] = [:]
+    /// editors closed (`hold`). Kept on the device beside the downloads, as theirs is: this
+    /// session ends with a sign-out or a turn to another instance as well as with the app, and
+    /// the edits are this person's on this instance, to send when they are next signed in here.
+    @ObservationIgnored private var held: [UUID: HeldWrite] = [:] {
+        didSet { disk.save("held.json", held) }
+    }
     @ObservationIgnored private var sendingHeld: Task<Void, Never>?
 
     private struct Weak {
         weak var sync: DocSync?
     }
 
-    private struct HeldWrite {
+    private struct HeldWrite: Codable {
         var projectId: UUID
         var vaultId: UUID?
         var isNote: Bool
         /// Each under the id it is sent with, so that one sent again is answered as the first was.
-        var updates: [(id: UUID, data: [UInt8])] = []
+        var updates: [HeldUpdate] = []
         /// The instance refused them: they wait for the document to be opened again, and are
         /// not sent from here unasked.
         var refused = false
+    }
+
+    private struct HeldUpdate: Codable {
+        var id: UUID
+        var data: Data
     }
 
     /// What the instance refuses for good: asking again gets the same answer.
@@ -257,6 +266,7 @@ final class OfflineVaults {
         vaults = disk.load("vaults.json", as: [OfflineVault].self) ?? []
         documents = Dictionary((disk.load("documents.json", as: [OfflineDocument].self) ?? []).map { ($0.id, $0) }) { first, _ in first }
         commands = (disk.load("commands.json", as: [OfflineCommand].self) ?? []).sorted(by: OfflineCommand.order)
+        held = disk.load("held.json", as: [UUID: HeldWrite].self) ?? [:]
     }
 
     // MARK: Reading
@@ -497,12 +507,13 @@ final class OfflineVaults {
     // MARK: Written and not sent
 
     /// Updates to a document that is not downloaded, which the instance had not acknowledged
-    /// when its editor closed — out of reach, or not answering in time. They are kept for as
-    /// long as the app is signed in: sent from here once the instance can be reached, or by
-    /// the editor, if the document is opened again before that.
+    /// when its editor closed — out of reach, or not answering in time. They are kept on the
+    /// device for this person on this instance, through a quit, a sign-out or a turn to
+    /// another instance: sent from here once the instance can be reached with them signed in,
+    /// or by the editor, if the document is opened again before that.
     func hold(_ documentId: UUID, projectId: UUID, vaultId: UUID?, updates: [[UInt8]], isNote: Bool) {
         var write = held[documentId] ?? HeldWrite(projectId: projectId, vaultId: vaultId, isNote: isNote)
-        write.updates += updates.map { (id: UUID(), data: $0) }
+        write.updates += updates.map { HeldUpdate(id: UUID(), data: Data($0)) }
         write.refused = false
         held[documentId] = write
         sendHeld()
@@ -511,7 +522,7 @@ final class OfflineVaults {
     /// What is held for a document being opened, which the editor sends from now on.
     func takeHeld(_ documentId: UUID) -> [[UInt8]] {
         defer { held[documentId] = nil }
-        return held[documentId]?.updates.map(\.data) ?? []
+        return held[documentId]?.updates.map { [UInt8]($0.data) } ?? []
     }
 
     private func sendHeld() {
@@ -531,7 +542,7 @@ final class OfflineVaults {
             let root = "api/ext/design-docs/projects/\(write.projectId.api)/vaults/\(vaultId.api)/offline/documents/\(documentId.api)"
             for update in write.updates {
                 do {
-                    let _: OfflineWriteResult = try await api.send("POST", root, body: OfflineWrite(id: update.id, data: Data(update.data)))
+                    let _: OfflineWriteResult = try await api.send("POST", root, body: OfflineWrite(id: update.id, data: update.data))
                     held[documentId]?.updates.removeAll { $0.id == update.id }
                 } catch let error as APIError where Self.refusals.contains(error.status) {
                     held[documentId]?.refused = true

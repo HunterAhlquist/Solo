@@ -292,12 +292,20 @@ struct DetailView: View {
             name = live
             return
         }
+        // Refused, the field shows the name that won. Left showing what was typed, the next
+        // focus would take the winner as its start, see different text on leaving, and save
+        // it over theirs after all. Unless something new has been typed since, which is a
+        // change of its own.
+        let refused = {
+            await store.refresh()
+            if name == trimmed { name = task?.name ?? epic?.name ?? name }
+        }
         // Only a rename meanwhile is saved against the older version. Anything else changed
         // since is sent as it now is, so the rename doesn't conflict with a moved status.
         if var task {
             if task.name != start.name { task.version = start.version }
             Task {
-                if let saved = await session.save({ try await api.updateTask(task, name: trimmed) }, refresh: store.refresh) {
+                if let saved = await session.save({ try await api.updateTask(task, name: trimmed) }, refresh: refused) {
                     store.apply(saved)
                 }
             }
@@ -306,7 +314,7 @@ struct DetailView: View {
             Task {
                 if let saved = await session.save({
                     try await api.updateEpic(epic, name: trimmed, description: epic.description)
-                }, refresh: store.refresh) {
+                }, refresh: refused) {
                     store.apply(saved)
                 }
             }
