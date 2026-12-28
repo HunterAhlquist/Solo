@@ -533,6 +533,12 @@ namespace Solo.Data.Migrations
                     b.Property<int>("AuditRetentionDays")
                         .HasColumnType("integer");
 
+                    b.Property<Guid?>("BackgroundImageId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("BackgroundLightImageId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("DisplayName")
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)");

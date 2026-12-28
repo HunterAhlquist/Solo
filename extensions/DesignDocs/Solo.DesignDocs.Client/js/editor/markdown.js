@@ -31,6 +31,12 @@ export function isSafeUrl(url) {
 // A task's box, looked for in what follows a list mark on its line: `[ ]`, `[x]` or `[X]` with white space on both
 // sides, as GFM has it. Found by pattern because the editor's parser is CommonMark, which has no task node.
 // Offsets are into `rest`. An item indented far enough to be a code block matches too, so callers check inCode.
+// A line that is one dash and nothing else, under a line of text. CommonMark reads it as the underline of a
+// setext heading, since an empty list item can't interrupt a paragraph — but while a note is written it is a
+// bullet just begun, and the text above it flashed as a heading until the bullet had something in it. The
+// editors style it as the bullet it is about to be; `---` and longer still underline a heading.
+export const startedBullet=line=>/^ {0,3}-[ \t]*$/.test(line);
+
 export function taskBox(rest) {
     const match=/^([ \t]+)\[([ xX])\](?=[ \t])/.exec(rest);
     return match&&{from:match[1].length,to:match[0].length,checked:match[2]!==' '};

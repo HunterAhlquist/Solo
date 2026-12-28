@@ -1,4 +1,5 @@
 using Solo.Data.Entities;
+using Solo.Shared;
 using Solo.Shared.Dtos;
 
 namespace Solo.Api.Services;
@@ -7,7 +8,11 @@ namespace Solo.Api.Services;
 public static class DtoMapper
 {
     public static NotificationDto ToDto(this Notification n) =>
-        new(n.Id, n.Kind, n.Title, n.Body, n.ProjectId, n.BoardId, n.TaskId, n.EpicId, n.CreatedAt, n.ReadAt);
+        new(n.Id, n.Kind, n.Title, n.Body, n.ProjectId, n.BoardId, n.TaskId, n.EpicId, n.CreatedAt, n.ReadAt)
+        {
+            // A deadline entry's dedupe key is its reminder's key (DeadlineReminderService.Key).
+            Key = n.Kind is NotificationKind.DueInTwoWeeks or NotificationKind.DueThisWeek ? n.DedupeKey : null,
+        };
 
     public static NotificationPreferencesDto ToDto(this NotificationPreferences p) =>
         new(p.TimeZone, p.NotifyOnAssigned, p.NotifyOnDeadline, p.EmailOnAssigned, p.EmailOnDeadline,
@@ -58,5 +63,10 @@ public static class DtoMapper
         new(s.AuditRetentionDays, s.SetupCompleted, s.ThemeId, s.Version) {
             DisplayName = s.DisplayName,
             Tagline = s.Tagline,
+            Background = s.BackgroundImageId is { } dark ? ImageUrl(dark) : null,
+            BackgroundLight = s.BackgroundLightImageId is { } light ? ImageUrl(light) : null,
         };
+
+    /// <summary>Where an <see cref="ImageAsset"/> is read from, relative to the app.</summary>
+    public static string ImageUrl(Guid id) => $"api/images/{id}";
 }

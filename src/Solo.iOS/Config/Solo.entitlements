@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- What the app and its widgets share: which instance, a copy of the session, the last
+	     summary drawn. A keychain group needs no registering; any profile for the team allows it.
+	     Being the first group named, it is also where the app's own sign-in sessions go. It is
+	     named after the bundle id, so the preview and the store app, installed side by side,
+	     each keep theirs: with one group between them, signing out of an instance in one would
+	     sign the other out of it too, and each would overwrite the other's widget. -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(SOLO_BUNDLE_ID).shared</string>
+	</array>
+</dict>
+</plist>

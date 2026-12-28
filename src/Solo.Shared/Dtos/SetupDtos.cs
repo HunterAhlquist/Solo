@@ -13,6 +13,16 @@ public sealed record InstanceSettingsDto(
 
     /// <summary>The instance's own sign-in tagline, or null when it shows the default.</summary>
     public string? Tagline { get; init; }
+
+    /// <summary>
+    /// The picture the admin put behind the app for the dark scheme, as an
+    /// app-relative URL, or null when that scheme shows the theme's own.
+    /// Changed through <c>api/settings/background/dark</c>, not this record.
+    /// </summary>
+    public string? Background { get; init; }
+
+    /// <summary>The light scheme's, on the same terms as <see cref="Background"/>.</summary>
+    public string? BackgroundLight { get; init; }
 }
 
 public sealed class UpdateInstanceSettingsRequest

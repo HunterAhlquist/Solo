@@ -7,8 +7,8 @@ on:
     # and both attach to the one GitHub release for the tag. `preview-v*` is
     # the same train as a prerelease.
     tags: ["v*", "preview-v*"]
-  # Manual runs build the installers as workflow artifacts without touching
-  # a release — useful for testing the packaging on a branch.
+  # Manual runs build the installers, and the Mac app, as workflow artifacts
+  # without touching a release — useful for testing the packaging on a branch.
   workflow_dispatch:
 
 # Every job starts read-only. The few that publish (the image, the release)
@@ -21,7 +21,7 @@ env:
 
 jobs:
   # Gate for the whole run. A tag that changes nothing the installers are built
-  # from would package identical apps on three runners for several hundred MB
+  # from would package identical apps on two runners for several hundred MB
   # of upload, so it doesn't get built at all. Manual runs always fall through.
   changes:
     name: Check release inputs
@@ -109,43 +109,21 @@ jobs:
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
-    # A backstop, not a budget: before notarization had its own time limit a
-    # slow Apple queue held the runner for as long as Apple took. A healthy
-    # mac run is ~8 minutes plus however long notarization takes, which is
-    # capped below.
+    # A backstop, not a budget: packaging takes minutes.
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Not macos-latest: that's macOS 26 with Xcode 26.6 at newest, and
-          # actool 26.6 doesn't know the icon's `refractivity` feature, so
-          # stage-icon.mjs drops it and the app ships the macOS 26 rendering.
-          # `xcode-27` is the preview image (macOS 27 + Xcode 27), whose actool
-          # compiles the feature. It is a preview: thinner capacity, and its
-          # Xcode is a beta build that also signs and notarizes the release.
-          # Move back to macos-latest once macOS 27 is the GA image.
-          - os: xcode-27
-            # Architecture comes from package.json's mac target: Apple silicon
-            # only. Don't pass --x64/--arm64 here; an arch flag overrides the
-            # config and adds an Intel build back. --dir stops at the signed
-            # .app: it is notarized and stapled in its own step, and only then
-            # wrapped in the .dmg (see "Build disk image").
-            args: "--dir"
-          - os: windows-latest
-            args: ""
-          - os: ubuntu-latest
-            args: ""
+        # Windows and Linux. The shell is no longer built for macOS: a Mac is
+        # left to the native app (src/Solo.iOS), which the `mac` job below
+        # builds for this release and release-mac-store.yml for TestFlight.
+        # package.json keeps its mac target, so the shell still builds for one
+        # locally; and the release job below still hands the last macOS feed
+        # on, for the copies already installed.
+        os: [windows-latest, ubuntu-latest]
     defaults:
       run:
         working-directory: src/Solo.Desktop
-    # Lifted to the job because a step's `if:` can read the `env` context but
-    # not `secrets` — the signing and notarizing steps skip themselves when
-    # their secrets are absent.
-    env:
-      MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-      MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -161,36 +139,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Electron 44 stopped fetching its binary on install and fetches it on
-      # first launch instead — which would be the check below, whose
-      # five-second wait for the debugger the download alone outlasts. The
-      # packaging step brings its own copy, so only the mac runner needs it.
-      - name: Fetch the Electron binary
-        if: runner.os == 'macOS'
-        run: node node_modules/electron/install.js
-
-      - name: Verify glass loading view
-        if: runner.os == 'macOS'
-        run: npm run test:glass-loading
-
-      # mac.icon is an Icon Composer bundle, staged by the beforePack hook and
-      # compiled by electron-builder with actool, which only ships with Xcode
-      # 26+. The image's default Xcode selection can lag behind what's
-      # installed, and a newer actool means fewer icon features get dropped.
-      - name: Select Xcode 26+
-        if: runner.os == 'macOS'
-        run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_2[6-9]*.app | sort -V | tail -1)"
-          xcrun actool --version | grep short-bundle-version
-
       # The channel guard already validated this version; a failed stamp must
       # stop the build rather than publish mislabeled installers.
       - name: Stamp release identity
         env:
           RELEASE_VERSION: ${{ needs.changes.outputs.version || format('0.0.0-preview.{0}', github.run_number) }}
-        run: |
-          npm version "$RELEASE_VERSION" --no-git-tag-version --allow-same-version
-          node -e 'console.log("DESKTOP_PRODUCT_NAME=" + require("./electron-builder.config.cjs").productName)' >> "$GITHUB_ENV"
+        run: npm version "$RELEASE_VERSION" --no-git-tag-version --allow-same-version
         shell: bash
 
       - name: Verify desktop isolation
@@ -207,30 +161,154 @@ jobs:
       - name: Publish Blazor client into shell
         run: npm run build:client
 
-      # The macOS sign-in window (main/auth-sheet.js). Without it the app still
-      # works but signs in through a browser tab, so a build that can't
-      # compile or load it fails here rather than shipping that silently.
-      - name: Build the macOS sign-in window
-        if: runner.os == 'macOS'
-        run: |
-          npm run build:native
-          node -e "const m = require('./native/auth-session/build/Release/auth_session.node'); if (typeof m.start !== 'function') process.exit(1)"
+      - name: Package
+        run: npx electron-builder --config electron-builder.config.cjs --publish never
 
-      # electron-builder builds its own signing keychain when CSC_LINK is set,
-      # and that path is broken: it creates the keychain with a random password
-      # but then calls `security set-key-partition-list -k` with the *p12
-      # export* password (app-builder-lib importCerts). The two were never the
-      # same secret; it only worked because a just-created keychain is already
-      # unlocked, so the bogus password went unchecked. Since macos-latest
-      # moved to macOS 27 the unlock happens unconditionally and the build dies
-      # with "SecKeychainUnlock: The user name or passphrase you entered is not
-      # correct."
-      #
-      # So we own the keychain instead. With CSC_LINK unset electron-builder
-      # skips that code entirely and signs against CSC_KEYCHAIN.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ matrix.os }}
+          path: |
+            src/Solo.Desktop/dist/*.exe
+            src/Solo.Desktop/dist/*.AppImage
+            src/Solo.Desktop/dist/*.blockmap
+          if-no-files-found: error
+
+  # The Mac download: the native app (src/Solo.iOS), signed with the Developer
+  # ID certificate and notarized, in a disk image. It is the same target
+  # release-mac-store.yml uploads to TestFlight, signed differently: that
+  # build is the store's and opens only through it, and this one is for anyone
+  # who downloads it. It is built for every tag rather than only when the app
+  # changed: nothing points from one release at another's image, as the
+  # updater feeds do for the installers, so a release without one would have
+  # no Mac download at all.
+  #
+  # It is not the shell and is in none of the shell's feeds: an installed
+  # Electron copy reads latest-mac.yml, which goes on naming the last Electron
+  # build (see "Carry the last macOS feed forward"). The image is handed to the
+  # release job under its own artifact name and kept out of the folder the
+  # feeds are written from, where build/updater-feed.mjs would take any .dmg
+  # for the shell's.
+  mac:
+    name: Build the Mac app
+    needs: changes
+    # The Xcode 27 image, as for the TestFlight uploads: it is what the app is
+    # built and tested with. A release Xcode is picked below.
+    runs-on: xcode-27
+    # A backstop, not a budget: the build is a few minutes and each of the two
+    # notarizations is capped by the packaging script.
+    timeout-minutes: 90
+    outputs:
+      built: ${{ steps.gate.outputs.build }}
+    # No secret is set for the whole job. The archive step builds other
+    # people's packages, so the certificate and the notary's credentials — the
+    # ones the shell's Mac build was signed and notarized with — are handed
+    # only to the steps that use them, and the step that asks whether they are
+    # there is told yes or no, not what they are.
+    defaults:
+      run:
+        working-directory: src/Solo.iOS
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # All or nothing. Unsigned, or signed and not notarized, the app is one
+      # Gatekeeper turns away, and since macOS 15 there is no way past that
+      # short of System Settings: a release is better without a Mac download
+      # than with that one.
+      - name: Check the signing secrets
+        id: gate
+        working-directory: .
+        env:
+          HAVE_ALL: ${{ secrets.MAC_CSC_LINK != '' && secrets.MAC_CSC_KEY_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAVE_ALL" != true ]; then
+            echo "::notice::The Developer ID certificate or the notarization credentials aren't set; this release gets no Mac download."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The newest release (non-beta) Xcode 27 on the image, as for TestFlight:
+      # one toolchain builds every copy of the app that leaves here.
+      - name: Select Xcode 27
+        if: steps.gate.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | grep -v -i beta | sort -V | tail -1)"
+          xcodebuild -version
+
+      # Which app the build is made as, by the rule the installers go by
+      # (main/app-identity.js): a version with a prerelease suffix is the
+      # preview, and so is a manual run. The preview is the TestFlight
+      # preview's app — its bundle id, name and icon — so the two are one app
+      # that came by two roads, and share what they keep. The release is the
+      # project as it stands: its own bundle id, name and icon, with nothing
+      # said on the command line. `asset` has no space in it, which GitHub
+      # would rewrite to a dot.
+      - name: Choose the app
+        id: app
+        if: steps.gate.outputs.build == 'true'
+        working-directory: .
+        env:
+          VERSION: ${{ needs.changes.outputs.version || format('0.0.0-preview.{0}', github.run_number) }}
+          PRERELEASE: ${{ needs.changes.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [ "$PRERELEASE" = false ]; then
+            { echo "bundle_id="; echo "name="; echo "icon="; echo "installed=Solo"
+              echo "asset=Solo-$VERSION-mac.dmg"; } >> "$GITHUB_OUTPUT"
+          else
+            { echo "bundle_id=com.hunterahlquist.solo.preview"; echo "name=Solo (Preview)"; echo "icon=Solo Preview"
+              echo "installed=Solo (Preview)"; echo "asset=Solo-Preview-$VERSION-mac.dmg"; } >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      # The project keeps the release's icon (Solo/Solo.icon). The preview's is
+      # in Icons with the desktop's; the app's folder is one the project reads
+      # whole, so a file put in it is in the target without being listed.
+      - name: Stage the preview icon
+        if: steps.gate.outputs.build == 'true' && steps.app.outputs.icon != ''
+        run: cp -R "../../Icons/Solo Preview.icon" "Solo/Solo Preview.icon"
+
+      # Signed for nobody here, as for the store's build: the signature that
+      # matters is put on by build/package-mac-direct.sh, where an identity
+      # given on this command line would be handed to the packages too. The
+      # bundle id goes through SOLO_BUNDLE_ID (see release-ios.yml for why).
+      # The marketing version drops the prerelease suffix, which a bundle
+      # can't carry; the build number is the minute of the build, in UTC.
+      - name: Archive
+        if: steps.gate.outputs.build == 'true'
+        env:
+          VERSION: ${{ steps.app.outputs.version }}
+          BUNDLE_ID: ${{ steps.app.outputs.bundle_id }}
+          APP_NAME: ${{ steps.app.outputs.name }}
+          APP_ICON: ${{ steps.app.outputs.icon }}
+        run: |
+          set -euo pipefail
+          # Said only for the preview: the release's are the project's own.
+          identity=()
+          [ -z "$BUNDLE_ID" ] || identity+=("SOLO_BUNDLE_ID=$BUNDLE_ID")
+          [ -z "$APP_NAME" ] || identity+=("INFOPLIST_KEY_CFBundleDisplayName=$APP_NAME")
+          [ -z "$APP_ICON" ] || identity+=("ASSETCATALOG_COMPILER_APPICON_NAME=$APP_ICON")
+          xcodebuild archive \
+            -project Solo.xcodeproj -scheme Solo -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -archivePath "$RUNNER_TEMP/Solo.xcarchive" \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
+            MARKETING_VERSION="${VERSION%%-*}" \
+            CURRENT_PROJECT_VERSION="$(date -u +%Y%m%d%H%M)" \
+            ${identity[@]+"${identity[@]}"}
+
+      # A keychain of the job's own, so the identity is gone with it and
+      # nothing is left in the runner's login keychain.
       - name: Import signing certificate
         id: keychain
-        if: runner.os == 'macOS' && env.MAC_CSC_LINK != ''
+        if: steps.gate.outputs.build == 'true'
+        env:
+          # The Developer ID Application certificate, as a base64 .p12.
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           KEYCHAIN="${RUNNER_TEMP}/solo-signing.keychain-db"
@@ -241,13 +319,11 @@ jobs:
           echo "$MAC_CSC_LINK" | base64 --decode > "$CERT"
 
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          # No auto-lock: a locked keychain is what broke the build in the
-          # first place, and codesign runs unattended minutes later.
+          # No auto-lock: codesign runs unattended, and again after each wait
+          # on the notary service.
           security set-keychain-settings "$KEYCHAIN"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security import "$CERT" -k "$KEYCHAIN" -P "$MAC_CSC_KEY_PASSWORD" \
-            -T /usr/bin/codesign -T /usr/bin/productbuild
-          # The keychain password, which is the one this actually wants.
+          security import "$CERT" -k "$KEYCHAIN" -P "$MAC_CSC_KEY_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s \
             -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
           # codesign resolves the certificate chain through the search list,
@@ -264,102 +340,43 @@ jobs:
           else
             security list-keychains -d user -s "$KEYCHAIN"
           fi
-
           rm -f "$CERT"
-          # find-identity exits 0 even when it found nothing, so check the
-          # count here rather than discovering it as an unsigned .dmg.
-          security find-identity -v -p codesigning "$KEYCHAIN" \
-            | tee "${RUNNER_TEMP}/identities"
-          if grep -q "0 valid identities found" "${RUNNER_TEMP}/identities"; then
-            echo "::error::No codesigning identity in the keychain — check that" \
-                 "MAC_CSC_LINK is a base64 .p12 and MAC_CSC_KEY_PASSWORD matches it."
-            exit 1
-          fi
-          echo "CSC_KEYCHAIN=${KEYCHAIN}" >> "$GITHUB_ENV"
 
-      # Without the signing/notarization secrets, electron-builder logs a
-      # warning and ships unsigned builds. Gatekeeper then blocks the first
-      # launch on macOS, and since macOS 15 right-click → Open no longer gets
-      # past it: users have to find Open Anyway in System Settings → Privacy &
-      # Security. Add the secrets and the same workflow signs and notarizes
-      # with no other changes.
+          # find-identity exits 0 even when it found nothing, so the identity
+          # is looked for here rather than discovered as a failed signature.
+          security find-identity -v -p codesigning "$KEYCHAIN" | tee "${RUNNER_TEMP}/identities"
+          grep -q "Developer ID Application" "${RUNNER_TEMP}/identities" || {
+            echo "::error::MAC_CSC_LINK has no Developer ID Application identity — check that it is a base64 .p12 and that MAC_CSC_KEY_PASSWORD matches it."; exit 1; }
+
+      # Signs the archived app, has Apple notarize it, and wraps it in the
+      # image; then does the same for the image. Each wait on Apple is capped
+      # in the script, which says what Apple answered as it goes.
       - name: Package
-        run: npx electron-builder --config electron-builder.config.cjs --publish never ${{ matrix.args }}
-
-      # Not electron-builder's `mac.notarize`: that waits on Apple inside the
-      # Package step with no time limit and no output, so a slow notary queue
-      # looked like a hung codesign and held the runner as long as Apple took.
-      # Here the log carries the submission id and Apple's status as it goes,
-      # and the wait is capped. The verdict is the final `status:` line of
-      # submit's own output, not its exit status, which a timeout also
-      # produces. It isn't asked for again with `notarytool info`: that is one
-      # more authenticated call, able to fail a build Apple already accepted.
-      - name: Notarize
-        if: runner.os == 'macOS' && env.MAC_CSC_LINK != '' && env.APPLE_ID != ''
+        if: steps.gate.outputs.build == 'true'
+        working-directory: .
         env:
+          INSTALLED: ${{ steps.app.outputs.installed }}
+          ASSET: ${{ steps.app.outputs.asset }}
+          # What the script notarizes with.
+          APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          set -euo pipefail
-          APP="dist/mac-arm64/${DESKTOP_PRODUCT_NAME}.app"
-          ZIP="${RUNNER_TEMP}/Solo.zip"
-          LOG="${RUNNER_TEMP}/notarytool.log"
-          AUTH=(--apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID")
+        run: bash build/package-mac-direct.sh "$RUNNER_TEMP/Solo.xcarchive" "$RUNNER_TEMP/mac/$ASSET" "$INSTALLED"
 
-          ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
-          echo "Submitting $(du -h "$ZIP" | cut -f1) to the notary service."
-
-          # Apple carries on processing after --timeout; this only stops
-          # paying a runner to watch.
-          xcrun notarytool submit "$ZIP" "${AUTH[@]}" --wait --timeout 40m 2>&1 | tee "$LOG" || true
-
-          ID=$(awk '$1 == "id:" { print $2; exit }' "$LOG")
-          if [ -z "$ID" ]; then
-            echo "::error::The notary service returned no submission id; see notarytool's output above."
-            exit 1
-          fi
-          # "Processing complete" is followed by `status: <verdict>`; a timeout
-          # leaves no such line, or only "In Progress".
-          STATUS=$(awk '/^ *status: / { sub(/^ *status: /, ""); s = $0 } END { print s }' "$LOG")
-          case "$STATUS" in
-            Accepted) ;;
-            "" | "In Progress")
-              echo "::error::Apple was still processing submission $ID after 40 minutes. It was not abandoned, but this build can't wait for it; re-run the job to submit again."
-              exit 1 ;;
-            *)
-              xcrun notarytool log "$ID" "${AUTH[@]}" || true
-              echo "::error::Notarization of submission $ID ended as '$STATUS'; Apple's log is above."
-              exit 1 ;;
-          esac
-
-          xcrun stapler staple "$APP"
-          # Gatekeeper's own verdict, from the stapled ticket alone.
-          spctl -a -t exec -vv "$APP" 2>&1 | tee "${RUNNER_TEMP}/spctl.log"
-          grep -q "source=Notarized Developer ID" "${RUNNER_TEMP}/spctl.log"
-
-      # Wraps the finished, stapled app. --prepackaged skips packing and
-      # signing entirely, so nothing touches the app after its ticket is
-      # stapled; the afterAllArtifactBuild hook still re-encodes the image.
-      - name: Build disk image
-        if: runner.os == 'macOS'
-        run: npx electron-builder --config electron-builder.config.cjs --mac --prepackaged "dist/mac-arm64/${DESKTOP_PRODUCT_NAME}.app" --publish never
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.gate.outputs.build == 'true'
+        with:
+          # Not `desktop-…`: the release job takes those into the folder its
+          # updater feeds are written from.
+          name: native-mac
+          path: ${{ runner.temp }}/mac/*.dmg
+          if-no-files-found: error
 
       # The runner is ephemeral, but the keychain outlives the job on a
       # self-hosted one and leaving it on the search list breaks later builds.
       - name: Remove signing keychain
         if: always() && steps.keychain.outcome == 'success'
         run: security delete-keychain "${RUNNER_TEMP}/solo-signing.keychain-db"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: desktop-${{ matrix.os }}
-          path: |
-            src/Solo.Desktop/dist/*.dmg
-            src/Solo.Desktop/dist/*.exe
-            src/Solo.Desktop/dist/*.AppImage
-            src/Solo.Desktop/dist/*.zip
-            src/Solo.Desktop/dist/*.blockmap
-          if-no-files-found: error
 
   release:
     # ci.yml names the same group, so the two workflows never write this tag's
@@ -368,13 +385,15 @@ jobs:
       group: github-release-${{ github.ref }}
       cancel-in-progress: false
     name: Attach to the GitHub release
-    needs: [changes, build]
+    needs: [changes, build, mac]
     # Runs on every tag push, including one whose installers were deliberately
     # not rebuilt. electron-updater refuses to look past the newest release, so
     # that release has to carry a channel file whether or not this train built
     # one — otherwise an app checking for updates gets a 404 until the next
     # desktop change. A failed build carries the last good feed forward for the
-    # same reason; the run still reports the failure.
+    # same reason; the run still reports the failure. A failed Mac build is
+    # waited for and then done without: the release goes out with no Mac
+    # download, and that job is what reports it.
     if: always() && github.event_name == 'push' && needs.changes.outputs.version != ''
     runs-on: ubuntu-latest
     permissions:
@@ -396,8 +415,21 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.build.result == 'success'
         with:
+          # The installers only. The Mac app's image is not one of them, and in
+          # this folder the feed below would be written as if it were.
+          pattern: desktop-*
           path: artifacts
           merge-multiple: true
+
+      # The native Mac app's image, into a folder of its own: it is attached
+      # to the release and is in no feed. Asked for only when that job got as
+      # far as handing one over: it says it is building before it has built,
+      # and an image that isn't there would stop this job short of the release.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.mac.result == 'success' && needs.mac.outputs.built == 'true'
+        with:
+          name: native-mac
+          path: mac
 
       # The channel files electron-updater reads, pointing at the installers
       # this run is about to attach. Their URLs are absolute, which is why the
@@ -464,7 +496,7 @@ jobs:
           # undescribed by the manifest too, and a release must not offer an
           # installer nothing vouches for. Reachable only when the feed write
           # itself failed; a train that simply skipped the build has none.
-          undescribed=(artifacts/*.dmg artifacts/*.zip artifacts/*.exe artifacts/*.AppImage artifacts/*.blockmap)
+          undescribed=(artifacts/*.exe artifacts/*.AppImage artifacts/*.blockmap)
           if [ ${#undescribed[@]} -gt 0 ]; then
             echo "::warning::Discarding installers no updater feed describes: ${undescribed[*]}"
             rm -f "${undescribed[@]}"
@@ -493,6 +525,34 @@ jobs:
             exit 1
           fi
           echo "::warning::No updater feed on this release and no earlier desktop release to carry one forward from."
+
+      # macOS is no longer built here (see the build matrix), but the shell is
+      # installed on Macs that go on reading latest-mac.yml off the newest
+      # release, and to them a 404 is a broken update check, not "no update". So
+      # the last one written is handed from release to release: every URL in it
+      # is absolute and names the last macOS build, in the release that still
+      # holds it. A previous release whose assets can't be listed stops the job,
+      # as an unreadable baseline does; one that has no such file has nothing to
+      # hand on.
+      - name: Carry the last macOS feed forward
+        run: |
+          set -euo pipefail
+          if [ -f artifacts/latest-mac.yml ]; then
+            echo "Already here: carried forward with the rest of the feed."
+            exit 0
+          fi
+          if [ -z "$PREVIOUS" ]; then
+            echo "No earlier release to carry a macOS feed forward from."
+            exit 0
+          fi
+          assets=$(gh release view "$PREVIOUS" --json assets --jq '.assets[].name')
+          if ! grep -qxF latest-mac.yml <<< "$assets"; then
+            echo "$PREVIOUS has no latest-mac.yml to carry forward."
+            exit 0
+          fi
+          gh release download "$PREVIOUS" -p latest-mac.yml -D artifacts
+          echo "Carried forward from $PREVIOUS:"
+          cat artifacts/latest-mac.yml
 
       # The client bundled in the installers is what soloClientVersion is
       # checked against, so the contract version rides along with the desktop
@@ -552,12 +612,23 @@ jobs:
           files: |
             release-manifest.json
             artifacts/*
+            mac/*
           # A build that failed with no earlier feed to carry forward leaves
           # artifacts/ empty; the manifest still has to reach the release.
           fail_on_unmatched_files: false
           body_path: release-notes.md
           prerelease: ${{ needs.changes.outputs.prerelease == 'true' }}
           make_latest: ${{ needs.changes.outputs.prerelease == 'true' && 'false' || 'legacy' }}
+
+      # One prerelease at a time: the ones tagged before this one are taken off
+      # the releases page (build/prune-prereleases.sh). After the upload, so it
+      # is only done once this tag's release is there to take their place; in
+      # both workflows, since either may be the one that finishes; and never a
+      # failure of this job. A stable release removes nothing.
+      - name: Remove earlier prereleases
+        env:
+          PRERELEASE: ${{ needs.changes.outputs.prerelease }}
+        run: bash build/prune-prereleases.sh "$TAG" "$PRERELEASE"
 
       # The installers are hundreds of MB a build and now live on the release,
       # where they cost nothing; as workflow artifacts they were only a handoff
@@ -572,6 +643,17 @@ jobs:
             --jq '.artifacts[] | select(.name | startswith("desktop-")) | "\(.id)\t\(.name)"' |
           while IFS=$'\t' read -r id name; do
             echo "Deleting $name ($id)"
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/$id"
+          done
+
+      # The Mac app's image likewise, once it is on the release.
+      - name: Drop the Mac hand-off artifact
+        if: needs.mac.result == 'success' && needs.mac.outputs.built == 'true'
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" \
+            --jq '.artifacts[] | select(.name == "native-mac") | .id' |
+          while read -r id; do
+            echo "Deleting native-mac ($id)"
             gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/$id"
           done
 

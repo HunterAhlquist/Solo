@@ -128,6 +128,56 @@ public sealed class DesktopAuthApiTests(PostgresFixture postgres) : IAsyncLifeti
     }
 
     [SkippableFact]
+    public async Task AppFlow_ReturnsThroughTheAppSchemeAndMintsASession()
+    {
+        postgres.SkipUnlessDockerAvailable();
+
+        var flow = await _anon.PostJson<DesktopAuthFlowDto>("/api/auth/desktop/start-app", new
+        {
+            description = "Solo for iPad",
+            codeChallenge = Challenge,
+        });
+
+        var complete = await CompleteAsync(_admin, flow.State);
+        Assert.Equal(HttpStatusCode.OK, complete.StatusCode);
+        var (callback, code) = await CallbackAsync(complete);
+        Assert.StartsWith(DesktopSignInFlows.AppCallbackUri + "?", callback.OriginalString);
+        Assert.Equal(flow.State, QueryHelpers.ParseQuery(callback.Query)["state"].ToString());
+
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await RedeemAsync(flow.State, code, verifier: new string('x', 43))).StatusCode);
+
+        var redeemed = await RedeemAsync(flow.State, code);
+        Assert.Equal(HttpStatusCode.OK, redeemed.StatusCode);
+        var session = (await redeemed.Content.ReadFromJsonAsync<SessionDto>(TestClients.Json))!;
+        Assert.StartsWith("solo_", session.Token);
+    }
+
+    [SkippableTheory]
+    [InlineData("short")]
+    [InlineData("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw+cM")]
+    public async Task AppFlow_ValidatesThePkceChallenge(string challenge)
+    {
+        postgres.SkipUnlessDockerAvailable();
+
+        var response = await _anon.PostAsJsonAsync("/api/auth/desktop/start-app",
+            new { codeChallenge = challenge }, TestClients.Json);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public void AppFlow_CompletesToTheAppSchemeWithoutADatabase()
+    {
+        var flows = new DesktopSignInFlows();
+        var flow = flows.Start("Solo for iPad", Challenge, loopbackPort: null, "ip:test")!;
+
+        Assert.True(flows.TryComplete(flow.State, Guid.NewGuid(), out var completion));
+
+        Assert.StartsWith(DesktopSignInFlows.AppCallbackUri + "?code=", completion!.CallbackUri);
+        Assert.EndsWith("&state=" + flow.State, completion.CallbackUri);
+    }
+
+    [SkippableFact]
     public async Task CompletingAFlowCannotHandTheSessionToAnAnonymousPoller()
     {
         postgres.SkipUnlessDockerAvailable();
@@ -327,6 +377,60 @@ public sealed class DesktopAuthApiTests(PostgresFixture postgres) : IAsyncLifeti
         await CompleteAsync(_admin, flow.State);
         var completed = await _anon.GetAsync($"/desktop-auth?state={flow.State}");
         Assert.Equal(HttpStatusCode.NotFound, completed.StatusCode);
+    }
+
+    /// <summary>
+    /// A Microsoft or generic provider returns to the page with the code in the
+    /// query, beside the flow's state. The page trades the code itself; the
+    /// server serves it the same static page, never echoing the code, and
+    /// only while the flow is live.
+    /// </summary>
+    [SkippableFact]
+    public async Task SignInPage_ServesACodeFlowProvidersReturn()
+    {
+        postgres.SkipUnlessDockerAvailable();
+
+        var flow = await StartFlowAsync();
+        const string code = "provider-code-0123456789";
+        var back = await _anon.GetAsync(
+            $"/desktop-auth?code={code}&state={flow.State}&session_state=abc");
+        Assert.Equal(HttpStatusCode.OK, back.StatusCode);
+        Assert.Equal("no-store", back.Headers.CacheControl?.ToString());
+        var page = await back.Content.ReadAsStringAsync();
+        Assert.Contains("Continue only if you just started sign-in", page);
+        Assert.DoesNotContain(code, page);
+
+        // A refusal comes back the same way and gets the same page.
+        var refused = await _anon.GetAsync($"/desktop-auth?error=access_denied&state={flow.State}");
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+
+        var stale = await _anon.GetAsync($"/desktop-auth?code={code}&state=never-minted");
+        Assert.Equal(HttpStatusCode.NotFound, stale.StatusCode);
+    }
+
+    /// <summary>
+    /// The page runs the code flow for any provider but Google, and its copy
+    /// names no provider until it knows which one it is.
+    /// </summary>
+    [SkippableFact]
+    public async Task SignInPage_RunsTheCodeFlowForOtherProviders()
+    {
+        postgres.SkipUnlessDockerAvailable();
+
+        var script = await _anon.GetStringAsync("/desktop-auth.js");
+        Assert.Contains("response_type: 'code'", script);
+        Assert.Contains("code_challenge_method: 'S256'", script);
+        Assert.Contains("grant_type: 'authorization_code'", script);
+        Assert.Contains("nonce: state", script);
+        Assert.DoesNotContain("not configured for Google sign-in", script);
+        // It goes to the provider on a press, not as it loads: a provider that still has the
+        // person signed in would otherwise finish a sign-in nobody had to look at.
+        Assert.Contains("askToContinue(config, name);", script);
+        Assert.Equal(2, script.Split("redirectToProvider(config)").Length - 1);
+
+        var flow = await StartFlowAsync();
+        var page = await _anon.GetStringAsync($"/desktop-auth?state={flow.State}");
+        Assert.DoesNotContain("Google", page[page.IndexOf("<body", StringComparison.Ordinal)..]);
     }
 
     /// <summary>

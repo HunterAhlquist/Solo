@@ -146,17 +146,32 @@ public sealed record ThemeLayoutDto
 }
 
 /// <summary>
-/// A login background. <see cref="Image"/> is a package-relative path in
-/// <c>theme.json</c> and an app-relative URL by the time a client sees it.
+/// A background picture: the sign-in page's (<see cref="ThemeLoginDto.Background"/>)
+/// or the app's own (<see cref="ThemeDto.Background"/>). <see cref="Image"/> is a
+/// package-relative path in <c>theme.json</c> and an app-relative URL by the
+/// time a client sees it.
 /// </summary>
+/// <remarks>
+/// Behind the app, the picture is drawn over the palette's background colour,
+/// so one with transparency in it lets that colour through. No client draws
+/// it at full strength — the web at half, the native app at a quarter — on
+/// top of whatever <see cref="Scrim"/> asks for: headings and titles sit
+/// straight on the page, and a picture at full strength is read through
+/// rather than over.
+/// </remarks>
 public sealed record ThemeBackgroundDto
 {
-    /// <summary>Used for both schemes unless <see cref="ImageLight"/> overrides it.</summary>
+    /// <summary>
+    /// Used for both schemes unless <see cref="ImageLight"/> overrides it. As
+    /// served, empty means no picture in the dark scheme: an instance whose
+    /// admin put up a light picture only, over a theme with none.
+    /// </summary>
     public string? Image { get; init; }
 
     /// <summary>
     /// Optional light-scheme variant. A photo chosen to sit behind a dark card
-    /// usually fights a light one, so themes can ship both.
+    /// usually fights a light one, so themes can ship both. As served, empty
+    /// means no picture in the light scheme, where null would mean the dark one.
     /// </summary>
     public string? ImageLight { get; init; }
 
@@ -167,7 +182,8 @@ public sealed record ThemeBackgroundDto
 
     /// <summary>
     /// 0-1 opacity of a flat scrim laid over the image in the palette's
-    /// background colour. Keeps the sign-in card legible over a busy photo.
+    /// background colour. Keeps the sign-in card, or the app's own pages,
+    /// legible over a busy photo.
     /// </summary>
     public double Scrim { get; init; }
 

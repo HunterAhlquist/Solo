@@ -128,11 +128,13 @@ public sealed class ImagesController(SoloDbContext db, CurrentUserAccessor curre
     /// Cheap sniff that the bytes are the type they claim. PNG and JPEG have
     /// fixed signatures; SVG is XML, so require it to open like one.
     /// </summary>
-    private static bool LooksLike(string contentType, ReadOnlySpan<byte> bytes) =>
+    internal static bool LooksLike(string contentType, ReadOnlySpan<byte> bytes) =>
         contentType.ToLowerInvariant() switch
         {
             "image/png" => bytes.StartsWith(PngSignature),
             "image/jpeg" => bytes.StartsWith(JpegSignature),
+            // A RIFF container whose form is WEBP. Not an icon type; the backgrounds take it.
+            "image/webp" => bytes.Length >= 12 && bytes.StartsWith("RIFF"u8) && bytes[8..12].SequenceEqual("WEBP"u8),
             "image/svg+xml" => IsXml(bytes),
             _ => false,
         };

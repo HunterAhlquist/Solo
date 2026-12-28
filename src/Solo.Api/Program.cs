@@ -4,11 +4,13 @@ using System.Net.Sockets;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Solo.Api;
 using Solo.Api.Auth;
 using Solo.Api.Controllers;
@@ -86,6 +88,8 @@ authBuilder.AddScheme<AuthenticationSchemeOptions, BackgroundAuthenticationHandl
     AuthConstants.BackgroundScheme, null);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<HubTickets>();
+// What an app hands the web client it hosts, in place of its own session.
+builder.Services.AddSingleton<HostedSessions>();
 if (!string.IsNullOrEmpty(authority))
 {
     authBuilder.AddJwtBearer(AuthConstants.BearerScheme, options =>
@@ -104,8 +108,26 @@ if (!string.IsNullOrEmpty(authority))
     });
 }
 
+// The CSP completes itself from the provider's discovery document, read
+// through the bearer scheme's configuration manager (see ContentSecurityPolicies).
+builder.Services.AddSingleton(services => new ContentSecurityPolicies(
+    builder.Configuration["Auth:Provider"],
+    authority,
+    string.IsNullOrEmpty(authority)
+        ? null
+        : ct => services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
+            .Get(AuthConstants.BearerScheme).ConfigurationManager!.GetConfigurationAsync(ct),
+    services.GetRequiredService<TimeProvider>(),
+    services.GetRequiredService<ILogger<ContentSecurityPolicies>>()));
+
 builder.Services.AddSingleton<SetupAccount>();
 builder.Services.AddScoped<UserProvisioningService>();
+// A profile picture the ID token doesn't carry, from the provider's UserInfo (see ProviderPictures).
+builder.Services.AddSingleton(services => new ProviderDiscovery(string.IsNullOrEmpty(authority)
+    ? null
+    : async ct => (await services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
+        .Get(AuthConstants.BearerScheme).ConfigurationManager!.GetConfigurationAsync(ct)).UserInfoEndpoint));
+builder.Services.AddScoped<ProviderPictures>();
 // Desktop shell browser sign-in: pending PKCE loopback flows (see DesktopAuthController).
 builder.Services.AddSingleton<DesktopSignInFlows>();
 builder.Services.AddScoped<SoloDbContextRoleLookup>();

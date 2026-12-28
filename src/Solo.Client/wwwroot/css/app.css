@@ -19,10 +19,23 @@ html, body {
     height: 100%;
 }
 
-/* Carries past the app's own surfaces, so overscroll and the gap behind a short
-   page don't flash white on a dark theme. */
+/* The page's colour is the root's, and the body paints none of its own.
+   On the root it carries past the app's own surfaces, so overscroll and the gap
+   behind a short page don't flash white on a dark theme; it is the theme's
+   once MudBlazor has emitted the palette, and the boot colour until then.
+
+   MudBlazor gives the body the same colour. With one on the root already, the
+   body's doesn't reach the canvas: it fills the body's own box, which is one
+   screen tall whatever the page's length, and it is painted over anything
+   placed behind the page (.app-backdrop). A theme's picture was hidden for the
+   whole of the first screen and showed only below it, once the page was
+   scrolled. */
 html {
-    background: var(--solo-boot-bg);
+    background: var(--mud-palette-background, var(--solo-boot-bg));
+}
+
+body {
+    background-color: transparent;
 }
 
 /* MudBlazor's own `body` rule is `var(--mud-typography-default-family)`, and
@@ -1746,6 +1759,29 @@ html.solo-desktop .solo-titlebar {
 }
 
 /* ---------------------------------------------------------------------------
+   App backdrop — a theme's picture behind the app itself (ThemeDto.Background).
+
+   Behind everything in the page and in front of the page's own colour, which
+   is what a picture with transparency in it lets through. It is drawn at half
+   strength: the panels here are opaque and text sits straight on the page, so
+   a picture at full strength is read through rather than over. A theme's
+   stylesheet can say otherwise with --solo-backdrop-strength; its `scrim`
+   takes the picture down further.
+   --------------------------------------------------------------------------- */
+.app-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background-color: var(--backdrop-color, transparent);
+    background-image: var(--backdrop-image, none);
+    background-size: var(--backdrop-size, cover);
+    background-position: var(--backdrop-position, center);
+    background-repeat: no-repeat;
+    opacity: calc(var(--solo-backdrop-strength, 0.5) * (1 - var(--backdrop-scrim, 0)));
+}
+
+/* ---------------------------------------------------------------------------
    Sign-in backdrop — a theme's login background image.
 
    The image and its fit arrive as custom properties from the theme package
@@ -2100,6 +2136,87 @@ html.solo-desktop .solo-titlebar {
     border-top: 1px solid var(--mud-palette-divider);
 }
 
+/* The kit (Solo.Shared.Kit), as the web client draws it (Kit/KitView.razor).
+   A row is the one piece with no MudBlazor component of its own: a line of a
+   list, as a board's link on a project card is. */
+.solo-kit-row {
+    display: flex;
+    /* A row is as wide as the place it is in, whatever the stack around it does
+       with its other children: what follows the title belongs at the far end. */
+    align-self: stretch;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    padding: 4px 6px;
+    border-radius: var(--mud-default-borderradius);
+    color: inherit;
+    text-decoration: none;
+}
+
+.solo-kit-row--pressable {
+    cursor: pointer;
+}
+
+.solo-kit-row--pressable:hover,
+.solo-kit-row--pressable:focus-visible {
+    background-color: var(--mud-palette-action-default-hover);
+    outline: none;
+}
+
+.solo-kit-row--disabled {
+    opacity: 0.5;
+}
+
+.solo-kit-row__text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.solo-kit-row__subtitle {
+    color: var(--mud-palette-text-secondary);
+    font-size: 0.75rem;
+}
+
+/* A stack that runs down the page is as wide as its place, like a row; where
+   its children sit across it is its Align. One that runs across hugs them. */
+.solo-kit-stack.flex-column {
+    align-self: stretch;
+}
+
+/* A chip in a line of text sits on that line, not a row of its own. */
+.solo-kit-badge.mud-chip {
+    margin: 0;
+}
+
+/* Hosted by an app in a web view of its own (HostShell): the app draws the bars,
+   so there is no app bar to leave room for, here or in anything that pins
+   itself below one. */
+html.solo-hosted {
+    --mud-appbar-height: 0px;
+    --solo-appbar-bottom: 0px;
+}
+
+html.solo-hosted .mud-main-content {
+    padding-top: 0 !important;
+}
+
+/* The kit surface's mounts (Kit/KitSurfacePage) are for an app to read, not for anyone to
+   look at. When the app shows the page, it is for a dialog a contribution opened. */
+#solo-kit-surface {
+    display: none;
+}
+
+/* The page sits on the app's own background rather than painting one over it. */
+html.solo-hosted,
+html.solo-hosted body,
+html.solo-hosted #app,
+html.solo-hosted .mud-layout,
+html.solo-hosted .mud-main-content {
+    background-color: transparent !important;
+}
+
 /* A workspace owns the available content height; its editor supplies scrolling. */
 .workspace-content { height:100dvh; display:flex; flex-direction:column; }
 .workspace-container { flex:1; min-height:0; height:100%; padding:0; display:flex; flex-direction:column; }
@@ -2174,3 +2291,22 @@ html.solo-desktop .solo-titlebar {
     font-size: .75rem;
     color: var(--mud-palette-text-secondary);
 }
+
+/* Admin settings: the pictures behind the app, one for each mode. */
+.branding-backgrounds { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 1rem; }
+.branding-background-preview {
+    aspect-ratio: 16 / 10; border-radius: var(--mud-default-borderradius);
+    border: 1px solid var(--mud-palette-lines-default);
+    background: var(--mud-palette-background) center / cover no-repeat;
+    display: flex; align-items: center; justify-content: center;
+}
+.branding-background-preview.is-empty { border-style: dashed; }
+.branding-background-preview { position: relative; overflow: hidden; }
+.branding-background-preview.is-target { outline: 2px solid var(--mud-palette-primary); outline-offset: 2px; }
+/* Over a picture the line is a label on a band of the page colour, so it can be read. */
+.branding-background-hint { padding: 0 .5rem; text-align: center; border-radius: 4px; }
+.branding-background-preview:not(.is-empty) .branding-background-hint { background: color-mix(in srgb, var(--mud-palette-background) 70%, transparent); opacity: 0; transition: opacity .15s; }
+.branding-background-preview:not(.is-empty):hover .branding-background-hint,
+.branding-background-preview.is-target .branding-background-hint { opacity: 1; }
+/* The file input itself, laid over the preview to take a dropped file, and a click. */
+.branding-background-drop { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }

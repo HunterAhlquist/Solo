@@ -27,6 +27,7 @@ A variable name uses two underscores between its parts, for example `Auth__Clien
 | Variable | Default | Purpose |
 |---|---|---|
 | `Auth__SessionDays` | `30` | The number of days that a session lasts with no use. This applies to the desktop app and to browsers that sign in with Google. |
+| `Auth__HostedSessionMinutes` | `60` | The number of minutes that a page shown inside the app for iPhone, iPad and Mac stays signed in before the app gives it a new sign-in. |
 | `Auth__DesktopRedirect` | `false` | Google only. The desktop app goes directly to Google's sign-in, in one window. See [Desktop sign-in with Google](#desktop-sign-in-with-google). |
 | `Database__AutoMigrate` | `true` | Apply database migrations at startup. |
 | `Email__Smtp__Password` | None | The SMTP password. When you set it, Solo uses it instead of the password in [Admin settings](admin-settings.md#email). Set `Email__Smtp__Host` with it. |
@@ -64,6 +65,14 @@ One instance uses one identity provider.
 
 Solo identifies a person by the issuer and the subject of the token. A person can sign in only after a project owner invited the email address of the account. The super admin from the setup wizard is the exception.
 
+### Profile pictures
+
+Solo shows the profile picture from the `picture` claim. It reads the claim from the ID token. If the ID token does not have the claim, Solo reads it from the userinfo endpoint of the provider, with the access token of the sign-in. Solo uses the access token one time for this and does not keep it. Solo keeps a copy of a picture that only the access token can read, and serves that copy itself.
+
+Microsoft Entra ID does not put the picture in the ID token. Its picture is on Microsoft Graph, and Graph requires the `User.Read` permission. Solo asks for `User.Read` when it signs in with Microsoft. A new app registration in Entra ID has the delegated Microsoft Graph permission `User.Read` by default. If you removed it, add it again under **API permissions**. If your tenant does not let users consent to apps, grant admin consent for `User.Read`, or the sign-in stops at a consent screen.
+
+Some providers include the `picture` claim only after you configure it. For example, Keycloak needs a mapper for `picture`. A person whose provider has no picture is shown with initials.
+
 ### Desktop sign-in with Google
 
 The desktop app signs in to a Google instance on the page `https://<your address>/desktop-auth`. On macOS this page opens in a sign-in window above the app. On other systems it opens in the browser. The page uses the theme of the instance.
@@ -77,6 +86,17 @@ By default, the page shows Google's button, and the button opens the Google acco
 Do step 2 before step 3. If the redirect URI is not registered, Google refuses the desktop sign-in.
 
 Use an `https` address. With an `http` address, Safari shows a warning about a non-secure form when Google returns to the page.
+
+### App sign-in with other providers
+
+The desktop app and the iPad and iPhone app sign in to every instance on the page `https://<your address>/desktop-auth`. With Microsoft Entra ID or a different OIDC issuer, the page uses the authorization code flow with PKCE. It goes directly to the provider and does not need a client secret.
+
+1. Open the client of your instance at the provider.
+2. Add `https://<your address>/desktop-auth` as a redirect URI. Use the exact address: no slash at the end and no query. For Microsoft Entra ID, add it under the **Single-page application** platform, next to `https://<your address>/authentication/login-callback`.
+
+If the redirect URI is not registered, the provider refuses the app sign-in. The web sign-in does not use this address.
+
+Solo reads the discovery document of the provider when it starts. It allows the browser to connect to the origin of `Auth__Authority` and to the origins of the token, userinfo and key endpoints in the document. For silent renewal of the sign-in, it allows the app to frame the origin of the authorization endpoint, and it allows the app to frame its own page `/authentication/login-callback`, where the renewal returns. No other page of Solo can be framed. Solo allows no other origin of the provider. If Solo cannot read the document, it allows only the origin of `Auth__Authority` and tries again one minute later.
 
 ## Reverse proxy
 

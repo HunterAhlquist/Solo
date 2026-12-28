@@ -53,6 +53,14 @@ public sealed class ExtensionBackground(
             throw new InvalidOperationException("Background work can't grant itself; a grant has to come from the person.");
         }
 
+        // Nor can a credential made to be worth little turn into access that
+        // lasts: a page an app hosts holds one for an hour, beside whatever
+        // script the page runs, and a grant outlives it until it is revoked.
+        if (!CoreCredentials.IsPersonsOwn(context.User))
+        {
+            throw new InvalidOperationException("A background grant has to be made with the person's own sign-in.");
+        }
+
         RequireEnabled();
         var (caller, _) = await context.RequestServices.GetRequiredService<IExtensionCallerAccessor>()
             .CurrentAsync(context, ct);

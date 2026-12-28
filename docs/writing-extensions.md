@@ -817,7 +817,8 @@ public sealed class DigestService([FromKeyedServices("digest")] ISoloBackground 
 
 - **A grant can only come from the person.** `GrantAsync` takes no user id; it
   records the caller of the request it runs in, and refuses outside a request,
-  for an anonymous caller, and from background work.
+  for an anonymous caller, from background work, and from a hosted session (see
+  "What a client that draws the kit runs your code with").
 - **Core keeps the grants**, so core can revoke them: a super admin signing a
   user out everywhere deletes theirs along with their sessions, and the answer
   reports them against your extension. Purging the extension deletes its grants.
@@ -1107,3 +1108,104 @@ board's order. Closed boards are never in it, as they are never on the
 dashboard, so `IncludeClosedBoards` is ignored and the dialog has no switch for
 it. Everything else in `TaskPickerOptions` means what it does for `PickAsync`.
 Client-only: a package that calls it needs 1.14 in `soloClientVersion`.
+
+## Contract 1.17: the kit
+
+Declare `"soloClientVersion": ">=1.17 <2.0"` to use this section. It adds nothing on the server.
+
+A contribution to one of core's pages is ordinary Razor: MudBlazor, your own markup, your own stylesheet. That is the right tool for anything with a look of its own, and it has one limit — only a browser can draw it. **The kit** is for the contributions that don't need a look of their own: a badge on a card, a list of links under a project, a switch on a task. A kit component says what a piece *is* and leaves the drawing to the client. The web client draws it with the same components core uses for the same job, so it matches without any styling from you; a client that is not a browser can draw the same contribution with controls of its own.
+
+The app for iPhone, iPad and Mac draws the kit with controls of its own; the web is the only other client that does.
+
+```razor
+@attribute [ProjectCardSection("Sprints")]
+@using Solo.Shared.Kit
+@inject ISoloClientApi Api
+
+@if (_sprints is null)
+{
+    <SoloText Text="Loading…" Variant="SoloTextVariant.Caption" Tone="SoloTone.Muted" />
+}
+else
+{
+    <SoloStack Spacing="SoloSpacing.None">
+        @foreach (var sprint in _sprints)
+        {
+            <SoloRow @key="sprint.Id" Icon="Flag" Title="@sprint.Name" Href="@($"sprints/{Project.Alias}/{sprint.Id}")">
+                @if (sprint.Remaining > 0)
+                {
+                    <SoloBadge Text="@($"{sprint.Remaining} left")" Tone="SoloTone.Warning" />
+                }
+            </SoloRow>
+        }
+    </SoloStack>
+}
+
+@code {
+    private List<SprintDto>? _sprints;
+
+    [Parameter] public ProjectSummaryDto Project { get; set; } = null!;
+    [Parameter] public bool CanWrite { get; set; }
+
+    protected override async Task OnInitializedAsync() =>
+        _sprints = await Api.GetAsync<List<SprintDto>>($"api/ext/sprints/projects/{Project.Id}/sprints");
+}
+```
+
+Everything around the kit components is unchanged: the attribute that places the contribution, the parameters core hands it, `ISoloClientApi`, live topics, your own `@code`.
+
+| Component | What it is | Parameters |
+|---|---|---|
+| `SoloStack` | Arrangement: its children in a line, down or across. | `Direction` (`Vertical`, `Horizontal`), `Spacing` (`None`, `Small`, `Medium`, `Large`), `Align` (`Start`, `Center`, `End`, `Stretch`), `ChildContent` |
+| `SoloText` | A piece of text. | `Text`, `Variant` (`Body`, `Caption`, `Label`, `Heading`), `Tone` |
+| `SoloIcon` | An icon, by name. | `Name`, `Tone`, `Label` (what it means, when nothing beside it says) |
+| `SoloBadge` | A word or two in a pill. To read, not to press. | `Text`, `Icon`, `Tone` |
+| `SoloButton` | Something to press. | `Text`, `Icon`, `Variant` (`Primary`, `Secondary`, `Plain`), `Destructive`, `Disabled`, `OnClick`, `Href` |
+| `SoloRow` | One line of a list: icon, title, and what follows it. | `Title`, `Subtitle`, `Icon`, `Disabled`, `OnClick`, `Href`, `ChildContent` (the far end) |
+| `SoloProgress` | How far along something is. | `Value` (0 to 1), `Tone`, `Label` |
+| `SoloToggle` | A setting that is on or off. | `Label`, `Value`, `ValueChanged` (so `@bind-Value` works), `Disabled` |
+| `SoloTextField` | Somewhere to write: a line, or several. | `Label`, `Value`, `ValueChanged` (so `@bind-Value` works), `Placeholder`, `Multiline`, `Disabled` |
+| `SoloPicker` | One choice out of a few. | `Label`, `Value`, `ValueChanged` (so `@bind-Value` works), `Options` (a list of `SoloOption(Value, Label)`), `Placeholder`, `Disabled` |
+
+`Tone` is one of `Default`, `Muted`, `Primary`, `Success`, `Warning`, `Danger`.
+
+- **Text is text.** `Text`, `Title`, `Label` and the rest are strings and are shown as written. There is no markup inside a piece of kit text and no way to pass any.
+- **There is nothing to style.** No `Class`, no `Style`. A kit component takes its look from the client, which is what lets every client draw it. When you need a look of your own, write ordinary Razor instead.
+- **`Href` for somewhere to go, `OnClick` for something to do.** `Href` is a page of the app, relative to the instance: `projects/DMD/boards/main`, or one of your own routes. Prefer it over navigating from a handler — a client that has a screen of its own for that address can then open it. With both, the click is handled and then the client goes.
+- **A text field's value is yours.** `ValueChanged` is raised as the person writes, each time they pause, and when they leave the field — not once per key. What the field shows once they have left it is the `Value` you hand back, so a handler can tidy what was written (`value.Trim()`) or keep the old value to refuse it. Everything arrives as text: there is no kind of field for a number or a date, and saying what is wrong with what was written is yours to do, in a `SoloText` beside it.
+- **A picker is for a handful of options**, the number that fits in a menu. A `Value` that is none of the options is nothing picked, and the picker shows its `Placeholder`. Only an option's value is ever handed to `ValueChanged`.
+- **Icons are names**, the ones a manifest's `nav` entry takes: `Flag`, `Calendar`, `Chat`, `People`, `Dashboard`, `Book`, `Star`, `Bolt`, `Robot` and the rest of `SoloIcons` in `Solo.Client`. A name a client doesn't know is drawn as a neutral icon, never as a gap.
+- **Keep kit and other markup apart.** `SoloStack` and `SoloRow` take children, and those should be kit components. Anything else inside them is drawn on the web, and is simply not there for a client that draws the kit itself. A contribution is either built from the kit or it isn't; one that is half of each will look different from one client to the next.
+- **The kit is closed.** Its components are sealed and there is no base class to derive from: each one is a promise that every client can draw it. Nothing in it belongs to one platform, and nothing will be added that does. A new one is a contract change.
+- **In your own tests** there is no host to draw the kit, so each component draws itself as plain HTML — a real `<button>`, a real checkbox — marked `data-solo-kit="button"`, `"row"`, `"toggle"` and so on. Clicks and changes work, so a bUnit test can find a kit component and press it.
+
+### A whole page from the kit, and `[WebPage]`
+
+The kit is not only for contributions. A page of your own — a routable component your manifest's `nav` points at — can be built from it too, and then a client that draws the kit can draw the page as a screen of its own, while your code runs where it always does. Nothing marks such a page: it is what a page is by saying nothing.
+
+A page that needs more than the kit has says so:
+
+```razor
+@page "/burndown/{ProjectAlias}"
+@attribute [WebPage]
+@using Solo.Shared.Kit
+
+<MudChart ChartType="ChartType.Line" ... />
+```
+
+`[WebPage]` means the web client draws this page wherever it is shown. A client that is not a browser shows it from the web client, inside its own bars, without first trying to draw it. In a browser it changes nothing.
+
+- **A page is one or the other, whole.** There is no screen that is half native controls and half web. Mark the page if any part of it is not the kit.
+- **An unmarked page that is not all kit still works.** Such a client notices the first thing the page renders that is not a kit component — a word of text, an image, a MudBlazor control — and shows the page from the web from then on. Nothing is lost, but the person sees it change over; mark the page and it opens as what it is. This is also what happens to every page written before 1.17.
+- **Mark a page that reads its query string.** Route parameters reach a page however it is shown. A `[SupplyParameterFromQuery]` parameter, or anything read from `NavigationManager.Uri`, belongs to the address the browser is at, which only a page the web client is showing has; a page with such a parameter is treated as marked.
+- **A page drawn from the kit has no layout and no `PageTitle`.** The client titles it with the label of the `nav` entry that led to it, or your extension's name.
+- **While loading, render kit or nothing.** There is no kit spinner; a `MudProgressCircular` shown for a moment is something that is not the kit, and makes the page the web's.
+- **Dialogs and snackbars still work** from a kit page's handlers — `ISoloTaskPicker`, MudBlazor's `IDialogService` and `ISnackbar` — as they do from a contribution's.
+
+### What a client that draws the kit runs your code with
+
+Your code still runs in the web client. A client that draws the kit itself, as the app for iPhone, iPad and Mac does, keeps that web client in a page of its own, and signs the page in with a stand-in for its session: a hosted session (`POST api/auth/sessions/hosted`), which lasts an hour and is renewed by the app. It is the person, with two things a page could otherwise keep after the hour withheld:
+
+- **It doesn't administer the instance.** An endpoint behind `SoloPolicies.SuperAdmin` refuses it with 403, even when the person is a super admin. Their access to projects is unchanged. So an `[ExtensionSettings]` panel built from the kit that saves through such an endpoint works on the web, and its save is refused in the app; the app says under the panel that changes needing a super admin are made on the web. A panel that is ordinary Razor and not the kit isn't drawn in the app at all.
+- **It can't grant background access.** `ExtensionBackground.GrantAsync` throws `InvalidOperationException` for it, as it does for background work: a grant outlives the credential that made it. Ask for the grant from a page the web client shows in a browser.
+

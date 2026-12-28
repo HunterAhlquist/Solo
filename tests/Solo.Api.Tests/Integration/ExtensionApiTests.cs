@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -590,6 +591,31 @@ public sealed class ExtensionApiTests(PostgresFixture postgres) : IAsyncLifetime
             var response = await scope.Api.PostAsync("api/ext/fixture/api/tasks/background-grant", null, ct);
             Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         });
+    }
+
+    /// <summary>
+    /// A page an app hosts holds a credential good for an hour. A grant made with
+    /// it would be access that outlasts it.
+    /// </summary>
+    [SkippableFact]
+    public async Task Background_GrantNeedsThePersonsOwnSignIn_NotAPagesHostedSession()
+    {
+        postgres.SkipUnlessDockerAvailable();
+
+        var session = await _admin.PostJson<SessionDto>("/api/auth/sessions", new { description = "app" });
+        using var app = _factory.CreateClient();
+        app.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", session.Token);
+        var hosted = await app.PostJson<Solo.Api.Controllers.HostedSessionDto>("/api/auth/sessions/hosted", new { });
+        using var page = _factory.CreateClient();
+        page.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", hosted.Token);
+
+        var refused = await page.PostAsync("/api/ext/fixture/api/tasks/background-grant", null);
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.False(await Background.IsGrantedAsync(session.User.Id));
+
+        // The app's own session is the person's, and grants.
+        (await app.PostAsync("/api/ext/fixture/api/tasks/background-grant", null)).EnsureSuccessStatusCode();
+        Assert.True(await Background.IsGrantedAsync(session.User.Id));
     }
 
     [SkippableFact]

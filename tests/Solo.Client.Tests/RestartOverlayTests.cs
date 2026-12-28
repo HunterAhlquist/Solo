@@ -102,7 +102,9 @@ public class RestartOverlayTests : ComponentTestBase
         overlay.WaitForAssertion(() => Assert.Contains("no restart policy", overlay.Markup));
         Assert.False(Reloaded);
         overlay.FindAll("button").Single(b => b.TextContent.Trim() == "Reload now").Click();
-        Assert.True(Reloaded);
+        // MudButton hands the click on asynchronously, so the reload can land just after
+        // Click returns: on a busy runner it did, and an assertion made at once failed.
+        overlay.WaitForAssertion(() => Assert.True(Reloaded));
     }
 
     [Fact]

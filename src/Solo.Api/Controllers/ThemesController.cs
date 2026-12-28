@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Solo.Api.Auth;
+using Solo.Api.Services;
 using Solo.Api.Theming;
 using Solo.Data;
 using Solo.Data.Entities;
@@ -28,10 +29,11 @@ public sealed class ThemesController(ThemeCatalog catalog, SoloDbContext db) : A
     [AllowAnonymous]
     public async Task<ActionResult<ThemeDto>> GetActive(CancellationToken ct)
     {
-        var themeId = await db.InstanceSettings.AsNoTracking()
+        var settings = await db.InstanceSettings.AsNoTracking()
             .Where(s => s.Id == InstanceSettings.SingletonId)
-            .Select(s => s.ThemeId)
+            .Select(s => new { s.ThemeId, s.BackgroundImageId, s.BackgroundLightImageId })
             .FirstOrDefaultAsync(ct);
+        var themeId = settings?.ThemeId;
 
         // Deliberately not cached: switching the site theme should take effect on
         // the next load, and this is one small document on an already-required
@@ -49,7 +51,34 @@ public sealed class ThemesController(ThemeCatalog catalog, SoloDbContext db) : A
             dto = dto with { IsFallback = true, RequestedThemeId = themeId };
         }
 
+        if (settings is { BackgroundImageId: not null } or { BackgroundLightImageId: not null })
+        {
+            dto = dto with { Background = WithInstanceBackground(dto.Background, settings.BackgroundImageId, settings.BackgroundLightImageId) };
+        }
+
         return dto;
+    }
+
+    /// <summary>
+    /// The pictures the admin put behind the app, each in place of the theme's for its own
+    /// scheme: a scheme the admin left alone keeps the theme's, or none if the theme has none.
+    /// With the theme's scrim, which is there to keep the pages legible over whatever is
+    /// behind them.
+    /// </summary>
+    internal static ThemeBackgroundDto WithInstanceBackground(ThemeBackgroundDto? theme, Guid? dark, Guid? light)
+    {
+        var themeDark = theme?.Image;
+        var themeLight = theme?.ImageLight ?? theme?.Image;
+        return (theme ?? new ThemeBackgroundDto()) with
+        {
+            // Empty rather than null for none: a light picture left null is read as the dark one.
+            Image = dark is { } d ? DtoMapper.ImageUrl(d) : themeDark ?? string.Empty,
+            ImageLight = light is { } l ? DtoMapper.ImageUrl(l) : themeLight ?? string.Empty,
+            // A photo of the admin's own is meant to fill the window, whatever the theme's
+            // was laid out to do with its own.
+            Fit = ThemeBackgroundFit.Cover,
+            Position = "center",
+        };
     }
 
     /// <summary>The installed themes, for the admin picker.</summary>

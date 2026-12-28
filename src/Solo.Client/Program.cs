@@ -8,6 +8,7 @@ using MudBlazor.Services;
 using Solo.Client;
 using Solo.Client.Api;
 using Solo.Client.Auth;
+using Solo.Client.Hosting;
 using Solo.Client.Realtime;
 using Solo.Client.State;
 using Solo.Shared.Dtos;
@@ -28,10 +29,16 @@ var instance = new InstanceConnection(builder.HostEnvironment.BaseAddress);
 // configured from the API's environment rather than baked into the client.
 // ---------------------------------------------------------------------------
 AppConfig config;
+HostShell shell;
 using(var bootstrapServices=builder.Services.BuildServiceProvider())
 {
-    config=await LoadConfigAsync(instance,bootstrapServices.GetRequiredService<IJSRuntime>());
+    var bootstrapJs=bootstrapServices.GetRequiredService<IJSRuntime>();
+    config=await LoadConfigAsync(instance,bootstrapJs);
+    // Whether an app is showing this client in a web view of its own: asked
+    // here because which authentication is registered below depends on it.
+    shell=await HostShell.DetectAsync(bootstrapJs);
 }
+builder.Services.AddSingleton(shell);
 
 // ---------------------------------------------------------------------------
 // HTTP, realtime, state and the (empty) extension catalog — see
@@ -45,13 +52,22 @@ builder.Services.AddSoloClient(instance, config);
 
 // ---------------------------------------------------------------------------
 // Authentication. Every path ends in the same place — an ID token on the wire —
-// but Google can't reach it the same way as everyone else.
+// but Google can't reach it the same way as everyone else, and an app hosting
+// the page signs in for it whatever the provider.
 // ---------------------------------------------------------------------------
-if (config.IsGoogle)
+if (shell.IsHosted)
+{
+    // The app that hosts the client has already signed in and handed its
+    // session over, so no provider is involved, whichever the instance uses.
+    builder.Services.AddAuthorizationCore();
+    builder.Services.AddScoped<AuthenticationStateProvider, HostedAuthenticationStateProvider>();
+}
+else if (config.UsesSessionSignIn)
 {
     // Google's "Web application" clients require a client_secret at the token
     // endpoint even with PKCE, and a browser cannot hold a secret. Google Identity
     // Services skips the token endpoint entirely and returns the ID token itself.
+    // In an app, the app's own sign-in (/desktop-auth) delivers a Solo session.
     builder.Services.AddAuthorizationCore();
     builder.Services.AddScoped<AuthenticationStateProvider, GoogleAuthenticationStateProvider>();
 }
@@ -66,6 +82,10 @@ else if (config.UsesOidcRedirect)
         options.ProviderOptions.DefaultScopes.Add("openid");
         options.ProviderOptions.DefaultScopes.Add("profile");
         options.ProviderOptions.DefaultScopes.Add("email");
+        if (config.IsMicrosoft)
+        {
+            options.ProviderOptions.DefaultScopes.Add("User.Read");
+        }
         options.UserOptions.NameClaim = "name";
     });
 }
@@ -132,13 +152,36 @@ static async Task<AppConfig> LoadConfigAsync(InstanceConnection instance,IJSRunt
         var themeTask = LoadThemeAsync(api);
 
         var auth = await authTask;
-        return new AppConfig { Auth = auth, Theme = await themeTask, SetupCompleted = auth.SetupCompleted };
+        return new AppConfig
+        {
+            Auth = auth,
+            Theme = await themeTask,
+            SetupCompleted = auth.SetupCompleted,
+            InApp = await IsInAppAsync(js),
+        };
     }
     catch (Exception e) when (e is HttpRequestException or TaskCanceledException or ApiException)
     {
         // The instance is unreachable or still starting. App.razor renders a
         // dead-end error screen rather than a half-configured router.
         return new AppConfig { LoadError = e.Message };
+    }
+}
+
+/// <summary>
+/// Whether a desktop or mobile app hosts this page. Its bridge object is
+/// defined before the page's scripts run (the shell's preload, the app's
+/// document-start script), so it is already there at boot.
+/// </summary>
+static async Task<bool> IsInAppAsync(IJSRuntime js)
+{
+    try
+    {
+        return await js.InvokeAsync<bool>("solo.desktop.available");
+    }
+    catch (JSException)
+    {
+        return false;
     }
 }
 
