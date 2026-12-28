@@ -267,7 +267,9 @@ nonisolated struct SketchRaster: Sendable {
         let base = widths[min(max(level, 0), 4)]
         if pointerType == "mouse" { return base }
         let top = max(base, Self.peak(peak))
-        return Int((Double(base) + Double(top - base) * min(max(pressure, 0), 1) + 0.5).rounded(.down))
+        // A pressure that isn't a number would get past the clamp, and trap as an Int.
+        let pressure = pressure.isNaN ? 0 : min(max(pressure, 0), 1)
+        return Int((Double(base) + Double(top - base) * pressure + 0.5).rounded(.down))
     }
 
     /// The middle of the mark a stamp of this size leaves for a sample taken here, before the
@@ -287,8 +289,23 @@ nonisolated struct SketchRaster: Sendable {
         return (Int(unsigned % 3) - 1, Int((unsigned >> 8) % 3) - 1)
     }
 
-    /// JavaScript's Math.round: halves go up.
-    private static func round(_ value: Double) -> Int { Int((value + 0.5).rounded(.down)) }
+    /// JavaScript's Math.round: halves go up. A sketch holds whatever any client wrote, and an
+    /// Int can't hold a coordinate of 1e19, or infinity or NaN: converting one traps, and the
+    /// stroke is saved, so every open of the sketch would. Those are held well off any page
+    /// instead, as a Double, which is where the web's rasterizer leaves them too.
+    static func round(_ value: Double) -> Int {
+        let rounded = (value + 0.5).rounded(.down)
+        return rounded.isNaN ? -offPage : Int(min(max(rounded, -Double(offPage)), Double(offPage)))
+    }
+
+    private static let offPage = 1 << 30
+
+    /// How many steps a line this long is walked in: one a pixel, at least one, at most 4096.
+    /// Bounded before it is an Int, for the same reason as `round`.
+    static func steps(_ length: Double) -> Int {
+        let up = length.rounded(.up)
+        return up >= 4096 ? 4096 : up >= 1 ? Int(up) : 1
+    }
 
     private mutating func stamp(_ x: Double, _ y: Double, size: Int, ink: UInt8, owner: Int32) {
         let first = -(size / 2)
@@ -318,14 +335,18 @@ nonisolated struct SketchRaster: Sendable {
         var index = 0
         var previous: (Double, Double)?
         var budget = 1 << 22
+        // The web's `paintBudget`: a crafted stroke whose points are far apart is thousands of
+        // stamps a sample, and would otherwise keep the page from ever being drawn.
+        var stamps = budget * 4
 
         for i in points.indices {
             let a = points[max(0, i - 1)], b = points[i]
             guard a.count >= 3, b.count >= 3, (a + b).allSatisfy(\.isFinite) else { continue }
-            let steps = min(4096, max(1, Int((hypot(b[0] - a[0], b[1] - a[1])).rounded(.up))))
+            let steps = Self.steps(hypot(b[0] - a[0], b[1] - a[1]))
             var n = i == 0 ? 0 : 1
             while n <= steps, budget > 0 {
                 budget -= 1
+                guard stamps > 0 else { return }
                 let t = Double(n) / Double(steps)
                 let x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t, pressure = a[2] + (b[2] - a[2]) * t
                 let (jx, jy) = Self.jitter(seed: seed, index: index, frame: frame)
@@ -333,8 +354,9 @@ nonisolated struct SketchRaster: Sendable {
                 let size = Self.pressureWidth(level: level, pressure: pressure, pointerType: stroke.pointerType, peak: stroke.peak)
                 let target = (x + Double(jx), y + Double(jy))
                 let start = previous ?? target
-                let stampSteps = min(4096, max(1, Int(hypot(target.0 - start.0, target.1 - start.1).rounded(.up))))
-                for s in 0...stampSteps {
+                let stampSteps = Self.steps(hypot(target.0 - start.0, target.1 - start.1))
+                for s in 0...stampSteps where stamps > 0 {
+                    stamps -= 1
                     let f = Double(s) / Double(stampSteps)
                     stamp(start.0 + (target.0 - start.0) * f, start.1 + (target.1 - start.1) * f, size: size, ink: ink, owner: owner)
                 }
@@ -422,6 +444,9 @@ final class SketchModel: Identifiable {
     @ObservationIgnored private var lingering: [SketchOp] = []
     /// The strokes the page as rendered already has.
     @ObservationIgnored private var drawn: Set<String> = []
+    /// Strokes finished here since the page was last sent to be drawn: on the frames shown,
+    /// and not on the ones being drawn, which replace them.
+    @ObservationIgnored private var committedSince: [SketchOp] = []
     /// How much of the stroke in hand the others have been sent.
     @ObservationIgnored private var delivered: (id: String?, count: Int) = (nil, 0)
     /// What the select tools hold, if anything (`SketchSelection.swift`).
@@ -483,6 +508,7 @@ final class SketchModel: Identifiable {
             self.page = page
         }
         renderTask?.cancel()
+        committedSince = []
         let count = boils ? SketchRaster.boilFrames : 1
         renderTask = Task { [weak self] in
             let rasters = await withTaskGroup(of: (Int, SketchRaster).self) { group in
@@ -494,9 +520,18 @@ final class SketchModel: Identifiable {
                 return (0..<count).compactMap { rendered[$0] }
             }
             guard !Task.isCancelled, let self, rasters.count == count else { return }
-            self.frames = rasters
-            self.strokeCount = strokes.count
-            self.drawn = Set(strokes.map(\.id))
+            // A pen lifted while these were drawn left its stroke on the frames they replace:
+            // laid over them too, or it would be gone from the page until the next redraw.
+            let late = self.committedSince
+            self.committedSince = []
+            self.renderTask = nil
+            var frames = rasters
+            for stroke in late {
+                for number in frames.indices { frames[number].paint(stroke, frame: number) }
+            }
+            self.frames = frames
+            self.strokeCount = strokes.count + late.count
+            self.drawn = Set((strokes + late).map(\.id))
             self.lingering.removeAll { self.drawn.contains($0.id) }
             self.compose()
         }
@@ -546,6 +581,7 @@ final class SketchModel: Identifiable {
     func commit(_ stroke: SketchOp) {
         held = nil
         for number in frames.indices { frames[number].paint(stroke, frame: number) }
+        if renderTask != nil { committedSince.append(stroke) }
         compose()
         sync.shared.appendSketchOp(stroke)
         strokeCount += 1
@@ -1170,6 +1206,9 @@ final class SketchPageView: UIView {
     }
     /// The box or the lasso: a touch selects and carries what is selected, and draws nothing.
     var selecting: Bool { tool == "select" || tool == "lasso" }
+    /// Whether the pen's cursor stands in for the pointer over the page. The select tools have
+    /// no cursor of their own, so they keep the pointer.
+    var hidesPointer: Bool { canDraw && !selecting }
     let selectionTool = SketchSelectionTool()
     var ink: SketchInk = .theme
     var level = 1 {

@@ -178,8 +178,10 @@ struct SketchCanvas: UIViewRepresentable {
         view.onMoved = onMoved
         let page = view.pageView
         page.layer.contents = image
+        let hidden = page.hidesPointer
         page.canDraw = canDraw
         page.tool = tool
+        if page.hidesPointer != hidden { view.pointerChanged() }
         page.ink = ink
         page.level = level
         page.peak = peak
@@ -226,6 +228,7 @@ final class SketchViewport: UIView, UIPencilInteractionDelegate, UIGestureRecogn
     private var hoverSpot: CGPoint? {
         didSet { placeHover() }
     }
+    private lazy var pointerHiding = UIPointerInteraction(delegate: self)
 
     init(page: CGSize) {
         pageView = SketchPageView(frame: CGRect(origin: .zero, size: page))
@@ -259,7 +262,7 @@ final class SketchViewport: UIView, UIPencilInteractionDelegate, UIGestureRecogn
             recognizer.delegate = self
             addGestureRecognizer(recognizer)
         }
-        addInteraction(UIPointerInteraction(delegate: self))
+        addInteraction(pointerHiding)
         #if DEBUG || PERF
         // A Pencil held over the page, for a simulator, which has none: "x,y" in the page's pixels.
         if let held = ProcessInfo.processInfo.environment["SOLO_SKETCH_HOVER"]?.split(separator: ",").compactMap({ Double($0) }),
@@ -363,8 +366,13 @@ final class SketchViewport: UIView, UIPencilInteractionDelegate, UIGestureRecogn
     /// true at the page's edge however the page is turned.
     func pointerInteraction(_ interaction: UIPointerInteraction, regionFor request: UIPointerRegionRequest,
                             defaultRegion: UIPointerRegion) -> UIPointerRegion? {
-        guard pageView.canDraw, pageView.bounds.contains(view.pagePoint(request.location)) else { return nil }
+        guard pageView.hidesPointer, pageView.bounds.contains(view.pagePoint(request.location)) else { return nil }
         return UIPointerRegion(rect: CGRect(x: request.location.x - 4, y: request.location.y - 4, width: 8, height: 8))
+    }
+
+    /// The pointer is put away, or not, as of now: the region it is in was answered before.
+    func pointerChanged() {
+        pointerHiding.invalidate()
     }
 
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {

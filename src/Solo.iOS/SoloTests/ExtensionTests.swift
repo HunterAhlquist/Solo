@@ -893,6 +893,30 @@ import ZIPFoundation
         #expect(raster.pixels.count == page.width * page.height)
     }
 
+    /// A sketch holds whatever any client wrote, and opening one is drawing every stroke in it:
+    /// a coordinate no Int holds, or one that isn't a number, has to draw nothing rather than
+    /// trap, here and wherever a selection walks the stroke.
+    @Test func aStrokeWithCoordinatesNoIntHoldsIsHarmless() {
+        let far = SketchOp(id: "far", tool: "pen", ink: "theme", level: 0, seed: 1, pointerType: "mouse",
+                           points: [[0, 0, 0.5], [1e19, 1e19, 0.5]])
+        let nan = SketchOp(id: "nan", tool: "pen", ink: "theme", level: 0, seed: 1, pointerType: "mouse",
+                           points: [[100, 100, 0.5], [.nan, 100, 0.5], [200, .nan, .nan]])
+        let raster = SketchSelect.ownerRaster([far, nan], page: page)
+        // What is on the page is drawn; the rest is nothing.
+        let near = (98...102).flatMap { y in (98...102).map { y * raster.width + $0 } }
+        #expect(near.contains { raster.pixels[$0] != 0 })
+        var mask = [UInt8](repeating: 0, count: raster.pixels.count)
+        mask[0] = 1
+        let parts = SketchSelect.split(far, mask: mask, width: raster.width, height: raster.height) { $0 }
+        #expect(!parts.moved.isEmpty)
+        _ = SketchSelect.split(nan, mask: mask, width: raster.width, height: raster.height) { $0 }
+        #expect(SketchRaster.pressureWidth(level: 2, pressure: .nan, pointerType: "pen") == 3)
+        for value in [1e19, -1e19, .infinity, -.infinity, .nan] {
+            _ = SketchRaster.markCentre(CGPoint(x: value, y: value), size: 4)
+            #expect(SketchRaster.steps(value) >= 1 && SketchRaster.steps(value) <= 4096)
+        }
+    }
+
     /// The Yjs binding traps when a value won't decode, and a sketch holds
     /// whatever any client wrote: nothing in it may be able to fail.
     @Test func nothingInASketchCanFailToDecode() throws {

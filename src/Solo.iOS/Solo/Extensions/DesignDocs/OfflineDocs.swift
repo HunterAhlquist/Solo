@@ -174,17 +174,20 @@ nonisolated private struct OfflineDisk: Sendable {
     private func image(_ id: UUID) -> URL { root.appending(path: "images/\(id.api)") }
     private func data(_ id: UUID) -> URL { root.appending(path: "commands/\(id.api).data") }
 
+    // A write that fails says so, and what records it is left as it was: a document said to be
+    // kept, or to have an update waiting, with nothing on the device behind it, was shown as
+    // saved and opened as it had been, or stopped being sent at all.
     func read(_ id: UUID, _ part: Part) -> [UInt8]? { (try? Data(contentsOf: file(id, part))).map { [UInt8]($0) } }
-    func write(_ id: UUID, _ part: Part, _ bytes: [UInt8]) { try? Data(bytes).write(to: file(id, part), options: .atomic) }
+    func write(_ id: UUID, _ part: Part, _ bytes: [UInt8]) throws { try Data(bytes).write(to: file(id, part), options: .atomic) }
     func remove(_ id: UUID, _ part: Part) { try? FileManager.default.removeItem(at: file(id, part)) }
     func removeDocument(_ id: UUID) { [Part.local, .server, .outbox].forEach { remove(id, $0) } }
 
     func readImage(_ id: UUID) -> Data? { try? Data(contentsOf: image(id)) }
-    func writeImage(_ id: UUID, _ data: Data) { try? data.write(to: image(id), options: .atomic) }
+    func writeImage(_ id: UUID, _ data: Data) throws { try data.write(to: image(id), options: .atomic) }
     func removeImage(_ id: UUID) { try? FileManager.default.removeItem(at: image(id)) }
 
     func readCommandData(_ id: UUID) -> Data? { try? Data(contentsOf: data(id)) }
-    func writeCommandData(_ id: UUID, _ bytes: Data) { try? bytes.write(to: data(id), options: .atomic) }
+    func writeCommandData(_ id: UUID, _ bytes: Data) throws { try bytes.write(to: data(id), options: .atomic) }
     func removeCommandData(_ id: UUID) { try? FileManager.default.removeItem(at: data(id)) }
 
     func load<T: Decodable>(_ name: String, as type: T.Type) -> T? {
@@ -225,9 +228,24 @@ final class OfflineVaults {
     @ObservationIgnored private var wanted = false
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var subscriptions: [EventSubscription] = []
+    /// What was written in documents that are not downloaded, and not acknowledged when their
+    /// editors closed (`hold`).
+    @ObservationIgnored private var held: [UUID: HeldWrite] = [:]
+    @ObservationIgnored private var sendingHeld: Task<Void, Never>?
 
     private struct Weak {
         weak var sync: DocSync?
+    }
+
+    private struct HeldWrite {
+        var projectId: UUID
+        var vaultId: UUID?
+        var isNote: Bool
+        /// Each under the id it is sent with, so that one sent again is answered as the first was.
+        var updates: [(id: UUID, data: [UInt8])] = []
+        /// The instance refused them: they wait for the document to be opened again, and are
+        /// not sent from here unasked.
+        var refused = false
     }
 
     /// What the instance refuses for good: asking again gets the same answer.
@@ -374,13 +392,19 @@ final class OfflineVaults {
 
     func start(hub: HubClient) {
         guard subscriptions.isEmpty else { return }
-        subscriptions = [hub.reconnected.subscribe { [weak self] in self?.sync() }]
+        subscriptions = [hub.reconnected.subscribe { [weak self] in
+            self?.sync()
+            self?.sendHeld()
+        }]
         // Every ten seconds, as the web's does while its page is showing. A Mac's window is
         // showing whether or not it is the one in front; an iPhone's app that is not in
         // front is not running, and is asked again when it comes back.
         timer = Task { [weak self] in
             while !Task.isCancelled {
-                if Platform.isMac || Platform.isActive { self?.sync() }
+                if Platform.isMac || Platform.isActive {
+                    self?.sync()
+                    self?.sendHeld()
+                }
                 try? await Task.sleep(for: .seconds(10))
             }
         }
@@ -390,6 +414,7 @@ final class OfflineVaults {
         subscriptions = []
         timer?.cancel()
         running?.cancel()
+        sendingHeld?.cancel()
     }
 
     // MARK: Downloading
@@ -469,10 +494,70 @@ final class OfflineVaults {
         editors[sync.documentId] = Weak(sync: sync)
     }
 
-    /// A change made in an editor: the document as it now stands is kept, and is owed.
-    func changed(_ documentId: UUID, state: [UInt8]) {
+    // MARK: Written and not sent
+
+    /// Updates to a document that is not downloaded, which the instance had not acknowledged
+    /// when its editor closed — out of reach, or not answering in time. They are kept for as
+    /// long as the app is signed in: sent from here once the instance can be reached, or by
+    /// the editor, if the document is opened again before that.
+    func hold(_ documentId: UUID, projectId: UUID, vaultId: UUID?, updates: [[UInt8]], isNote: Bool) {
+        var write = held[documentId] ?? HeldWrite(projectId: projectId, vaultId: vaultId, isNote: isNote)
+        write.updates += updates.map { (id: UUID(), data: $0) }
+        write.refused = false
+        held[documentId] = write
+        sendHeld()
+    }
+
+    /// What is held for a document being opened, which the editor sends from now on.
+    func takeHeld(_ documentId: UUID) -> [[UInt8]] {
+        defer { held[documentId] = nil }
+        return held[documentId]?.updates.map(\.data) ?? []
+    }
+
+    private func sendHeld() {
+        guard sendingHeld == nil, held.values.contains(where: { !$0.refused && $0.vaultId != nil }) else { return }
+        sendingHeld = Task { [weak self] in
+            await self?.payHeld()
+            self?.sendingHeld = nil
+        }
+    }
+
+    /// Sends what is held over the endpoint the download writes through, which takes a Yjs
+    /// update from anyone who may write in the design doc, downloaded or not, and passes it on
+    /// to whoever has the document open.
+    private func payHeld() async {
+        for (documentId, write) in held where !write.refused {
+            guard let vaultId = write.vaultId else { continue }
+            let root = "api/ext/design-docs/projects/\(write.projectId.api)/vaults/\(vaultId.api)/offline/documents/\(documentId.api)"
+            for update in write.updates {
+                do {
+                    let _: OfflineWriteResult = try await api.send("POST", root, body: OfflineWrite(id: update.id, data: Data(update.data)))
+                    held[documentId]?.updates.removeAll { $0.id == update.id }
+                } catch let error as APIError where Self.refusals.contains(error.status) {
+                    held[documentId]?.refused = true
+                    break
+                } catch {
+                    // Out of reach, or the instance's trouble of the moment: tried again later.
+                    return
+                }
+            }
+            guard held[documentId]?.updates.isEmpty == true else { continue }
+            held[documentId] = nil
+            // A note's saved copy, which the tree and links read, follows its text, as the
+            // editor would have seen to: read whole, since others may have written since.
+            if write.isNote, let read: OfflineRead = try? await api.send("GET", "\(root)?after=0"), read.seedMarkdown == nil {
+                let markdown = YStates.markdown(YStates.merged(read.updates.map { [UInt8]($0) }))
+                try? await api.saveDocCopy(write.projectId, vaultId, documentId, markdown: markdown, seq: read.seq)
+                viewChanged.send(vaultId)
+            }
+        }
+    }
+
+    /// A change made in an editor: the document as it now stands is kept, and is owed. Throws
+    /// when the device wouldn't keep it, for the editor to keep it owed.
+    func changed(_ documentId: UUID, state: [UInt8]) throws {
         guard documents[documentId] != nil else { return }
-        disk.write(documentId, .local, state)
+        try disk.write(documentId, .local, state)
         documents[documentId]?.dirty = true
         derived[documentId] = nil
         saveDocuments()
@@ -483,8 +568,10 @@ final class OfflineVaults {
     /// Changes that came over the live connection: the instance has those, and now so does this.
     func received(_ documentId: UUID, updates: [[UInt8]], state: [UInt8]) {
         guard documents[documentId] != nil else { return }
-        disk.write(documentId, .server, YStates.merged([disk.read(documentId, .server) ?? []] + updates))
-        disk.write(documentId, .local, state)
+        // Neither is bookkept: a server copy short of these only makes the next update larger,
+        // and the next change here keeps the whole document again.
+        try? disk.write(documentId, .server, YStates.merged([disk.read(documentId, .server) ?? []] + updates))
+        try? disk.write(documentId, .local, state)
         derived[documentId] = nil
     }
 
@@ -512,10 +599,10 @@ final class OfflineVaults {
     }
 
     /// A note or a sketch made here starts as an empty document, which it is until written in.
-    private func startDocument(_ id: UUID, in vaultId: UUID) {
+    private func startDocument(_ id: UUID, in vaultId: UUID) throws {
         let empty = YStates.merged([])
-        disk.write(id, .local, empty)
-        disk.write(id, .server, empty)
+        try disk.write(id, .local, empty)
+        try disk.write(id, .server, empty)
         documents[id] = OfflineDocument(id: id, vaultId: vaultId)
         saveDocuments()
     }
@@ -544,7 +631,7 @@ final class OfflineVaults {
         guard OfflineTree.validName(name) else { throw OfflineRefusal.badName }
         guard !view.tree.notes.contains(where: { $0.name == name && $0.folderId == parent }) else { throw OfflineRefusal.nameTaken }
         let id = UUID()
-        startDocument(id, in: vaultId)
+        try startDocument(id, in: vaultId)
         enqueue(OfflineCommand(vaultId: vaultId, entity: .note, action: .create, targetId: id, name: name, parentId: parent))
         return DocNote(id: id, vaultId: vaultId, folderId: parent, name: name, markdown: "", seq: "0", headings: [],
                        lastEditedBy: nil, lastEditedAt: nil, version: 0)
@@ -634,7 +721,7 @@ final class OfflineVaults {
         // Where the instance will store it, unless someone has made one of that name there
         // meanwhile; then it says where, and the notes that embed it are put right.
         let path = DocMarkdown.attachmentPath(noteId: noteId, name: name + ".sketch")
-        startDocument(id, in: vaultId)
+        try startDocument(id, in: vaultId)
         enqueue(OfflineCommand(vaultId: vaultId, entity: .sketch, action: .create, targetId: id, name: name, noteId: noteId, path: path))
         return DocSketch(id: id, noteId: noteId, name: name, pageSize: "A4", orientation: "portrait", pattern: "empty",
                          lastEditedBy: nil, lastEditedAt: nil, version: 0, path: path)
@@ -672,10 +759,20 @@ final class OfflineVaults {
         var command = OfflineCommand(vaultId: vaultId, entity: .image, action: .create, targetId: id, name: name, noteId: noteId)
         command.image = image
         command.hasData = true
-        disk.writeImage(id, data)
-        disk.writeCommandData(command.id, data)
+        try keepImage(id, data, for: command)
         enqueue(command)
         return image
+    }
+
+    /// A picture's bytes, to show and to send. Neither is kept without the other.
+    private func keepImage(_ id: UUID, _ data: Data, for command: OfflineCommand) throws {
+        try disk.writeCommandData(command.id, data)
+        do {
+            try disk.writeImage(id, data)
+        } catch {
+            disk.removeCommandData(command.id)
+            throw error
+        }
     }
 
     func replaceImage(_ vaultId: UUID, _ id: UUID, data: Data, contentType: String) throws -> DocImage {
@@ -687,8 +784,7 @@ final class OfflineVaults {
         image.bytes = data.count
         command.image = image
         command.hasData = true
-        disk.writeImage(id, data)
-        disk.writeCommandData(command.id, data)
+        try keepImage(id, data, for: command)
         enqueue(command)
         return image
     }
@@ -790,15 +886,15 @@ final class OfflineVaults {
         do {
             let read: OfflineRead = try await api.send("GET", "\(path(vault))/documents/\(documentId.api)?after=0")
             let state = YStates.merged(read.updates.map { [UInt8]($0) })
-            disk.write(documentId, .server, state)
-            disk.write(documentId, .local, state)
+            try disk.write(documentId, .server, state)
+            try disk.write(documentId, .local, state)
             documents[documentId] = OfflineDocument(id: documentId, vaultId: vault.id, seq: read.seq)
         } catch let error as APIError where error.isNotFound {
             disk.removeDocument(documentId)
             documents[documentId] = nil
         } catch {
             // Out of reach: what the instance has is what was last read of it.
-            if let server = disk.read(documentId, .server) { disk.write(documentId, .local, server) }
+            if let server = disk.read(documentId, .server) { try? disk.write(documentId, .local, server) }
             documents[documentId]?.outbox = nil
             documents[documentId]?.dirty = false
         }
@@ -960,16 +1056,17 @@ final class OfflineVaults {
             if kept?.readonlySeed == true, !readonlySeed {
                 // What was shown was made from the text: the real document takes its place.
                 let state = YStates.merged(updates)
-                disk.write(id, .server, state)
-                disk.write(id, .local, state)
+                try disk.write(id, .server, state)
+                try disk.write(id, .local, state)
                 open[id]?.sync?.discardedHere()
             } else if !updates.isEmpty || !held {
-                disk.write(id, .server, YStates.merged([disk.read(id, .server) ?? []] + updates))
+                // Not kept, it is not read: the document stays as far as it was, to be read again.
+                try disk.write(id, .server, YStates.merged([disk.read(id, .server) ?? []] + updates))
                 if let editor = open[id]?.sync {
                     editor.absorb(updates)
-                    disk.write(id, .local, editor.shared.fullState())
+                    try disk.write(id, .local, editor.shared.fullState())
                 } else {
-                    disk.write(id, .local, YStates.merged([disk.read(id, .local) ?? []] + updates))
+                    try disk.write(id, .local, YStates.merged([disk.read(id, .local) ?? []] + updates))
                 }
             }
             derived[id] = nil
@@ -988,8 +1085,8 @@ final class OfflineVaults {
             if owes(document) {
                 documents[id]?.deletedOnline = true
                 documents[id]?.dirty = false
-                if documents[id]?.outbox == nil, let local = disk.read(id, .local) {
-                    disk.write(id, .outbox, YStates.missing(from: disk.read(id, .server) ?? [], in: local))
+                if documents[id]?.outbox == nil, let local = disk.read(id, .local),
+                   (try? disk.write(id, .outbox, YStates.missing(from: disk.read(id, .server) ?? [], in: local))) != nil {
                     documents[id]?.outbox = .init(id: UUID())
                 }
                 documents[id]?.outbox?.error = "It was deleted on the instance. What was written here is kept until you discard it."
@@ -1007,7 +1104,7 @@ final class OfflineVaults {
         var images = vault.images
         let changing = Set(queued.filter { $0.entity == .image }.map(\.targetId))
         for image in manifest.images where images[image.id.api] != image.version && !changing.contains(image.id) {
-            disk.writeImage(image.id, try await api.docImageData(vault.projectId, vault.id, image.id))
+            try disk.writeImage(image.id, try await api.docImageData(vault.projectId, vault.id, image.id))
             images[image.id.api] = image.version
         }
         let current = Set(manifest.images.map(\.id.api))
@@ -1087,12 +1184,13 @@ final class OfflineVaults {
             if document.outbox == nil {
                 guard document.dirty, let local = disk.read(id, .local) else { continue }
                 let data = YStates.missing(from: disk.read(id, .server) ?? [], in: local)
-                documents[id]?.dirty = false
                 // An update of two bytes says nothing.
                 if data.count > 2 {
-                    disk.write(id, .outbox, data)
+                    // Still owed, and made up again next time, if it can't be kept to send.
+                    guard (try? disk.write(id, .outbox, data)) != nil else { continue }
                     documents[id]?.outbox = .init(id: UUID())
                 }
+                documents[id]?.dirty = false
                 saveDocuments()
             }
             guard let box = documents[id]?.outbox, let data = disk.read(id, .outbox) else { continue }
@@ -1100,7 +1198,8 @@ final class OfflineVaults {
                 let result: OfflineWriteResult = try await api.send(
                     "POST", "\(path(vault))/documents/\(id.api)", body: OfflineWrite(id: box.id, data: Data(data)))
                 sent = true
-                disk.write(id, .server, YStates.merged([disk.read(id, .server) ?? [], data]))
+                // Short of this, the server copy only makes the next update larger.
+                try? disk.write(id, .server, YStates.merged([disk.read(id, .server) ?? [], data]))
                 disk.remove(id, .outbox)
                 documents[id]?.outbox = nil
                 // Only when nothing else was written in between has everything up to it been read.
@@ -1249,7 +1348,7 @@ final class OfflineVaults {
                 let edits = OfflineTree.embedEdits(in: doc.string(), from: old, to: new)
                 guard !edits.isEmpty else { continue }
                 edits.forEach { doc.replaceText(start: $0.start, length: $0.length, with: $0.text) }
-                disk.write(id, .local, doc.fullState())
+                guard (try? disk.write(id, .local, doc.fullState())) != nil else { continue }
                 documents[id]?.dirty = true
                 derived[id] = nil
             }

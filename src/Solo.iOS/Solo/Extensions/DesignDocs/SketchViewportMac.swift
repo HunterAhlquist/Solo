@@ -82,11 +82,10 @@ struct SketchCanvas: NSViewRepresentable {
         view.onMoved = onMoved
         let page = view.page
         page.show(image)
-        if page.canDraw != canDraw {
-            page.canDraw = canDraw
-            view.window?.invalidateCursorRects(for: view)
-        }
+        let hidden = page.hidesPointer
+        page.canDraw = canDraw
         page.tool = tool
+        if page.hidesPointer != hidden { view.window?.invalidateCursorRects(for: view) }
         page.ink = ink
         page.level = level
         page.peak = peak
@@ -169,7 +168,7 @@ final class SketchViewport: NSView, NSUserInterfaceValidations {
     /// circle the size of the mark, as a paint program has it. The rectangle is the one the
     /// page fits in as it is turned, which is a little more than the page when it is.
     override func resetCursorRects() {
-        guard page.canDraw else { return }
+        guard page.hidesPointer else { return }
         let corners = [CGPoint.zero, CGPoint(x: page.size.width, y: 0), CGPoint(x: 0, y: page.size.height),
                        CGPoint(x: page.size.width, y: page.size.height)].map(view.viewPoint)
         let xs = corners.map(\.x), ys = corners.map(\.y)
@@ -397,6 +396,9 @@ final class SketchPageLayer {
     let selectionTool = SketchSelectionTool()
     /// The box or the lasso: a press selects and carries what is selected, and draws nothing.
     var selecting: Bool { tool == "select" || tool == "lasso" }
+    /// Whether the pen's cursor stands in for the system's pointer over the page. The select
+    /// tools have no cursor of their own, so they keep the pointer.
+    var hidesPointer: Bool { canDraw && !selecting }
     /// A press of the select tools is under way, and where it last was.
     private var choosing = false
     private var chosenAt = CGPoint.zero

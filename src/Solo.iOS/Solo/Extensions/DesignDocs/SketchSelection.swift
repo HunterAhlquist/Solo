@@ -34,7 +34,7 @@ nonisolated enum SketchSelect {
         for i in points.indices where budget > 0 {
             let a = points[max(0, i - 1)], b = points[i]
             guard a.count >= 3, b.count >= 3, (a.prefix(3) + b.prefix(3)).allSatisfy(\.isFinite) else { continue }
-            let steps = min(4096, max(1, Int(hypot(b[0] - a[0], b[1] - a[1]).rounded(.up))))
+            let steps = SketchRaster.steps(hypot(b[0] - a[0], b[1] - a[1]))
             var n = i == 0 ? 0 : 1
             while n <= steps, budget > 0 {
                 budget -= 1
@@ -173,7 +173,7 @@ nonisolated enum SketchSelect {
             let size = SketchRaster.pressureWidth(level: stroke.level ?? 0, pressure: point[2], pointerType: stroke.pointerType,
                                                   peak: stroke.peak)
             let radius = Int((Double(size) / 2).rounded(.up)) + 2
-            let cx = Int((point[0] + 0.5).rounded(.down)), cy = Int((point[1] + 0.5).rounded(.down))
+            let cx = SketchRaster.round(point[0]), cy = SketchRaster.round(point[1])
             var hit = false
             search: for oy in -radius...radius {
                 for ox in -radius...radius {

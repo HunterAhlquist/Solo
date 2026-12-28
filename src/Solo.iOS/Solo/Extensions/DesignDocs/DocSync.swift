@@ -78,7 +78,8 @@ struct NoteCaret: Equatable {
 final class DocSync {
     /// What to say of where the document's changes have got to.
     var statusText: String {
-        kept ? session.docsOffline.status(of: documentId, unsaved: unsaved) : liveStatus
+        guard kept else { return liveStatus }
+        return keepFailed ? "Not saved on this device · trying again…" : session.docsOffline.status(of: documentId, unsaved: unsaved)
     }
 
     private var liveStatus = "Connecting…"
@@ -89,6 +90,8 @@ final class DocSync {
     private(set) var kept = false
     /// Changed here and not yet kept on the device: for the status, which a view reads.
     private var unsaved = false
+    /// The device refused the last attempt to keep what was written (a full disk, say).
+    private var keepFailed = false
     private(set) var canWrite = false
     private(set) var synced = false
     private(set) var deleted = false
@@ -142,6 +145,13 @@ final class DocSync {
     /// The text's structure, read out of the document the last time it was asked for after a change.
     @ObservationIgnored private var structure: (version: Int, value: YjsTextStructure?)?
     @ObservationIgnored private var documentVersion = 0
+    /// What was written the last time the document was open and never acknowledged, handed
+    /// back by the session (`OfflineVaults.hold`): sent on top of what the instance has, once
+    /// it has been read.
+    @ObservationIgnored private var carried: [[UInt8]] = []
+    /// Whether the device says the document may be written in, as it said when the document
+    /// was taken up from it or since: what stands while the instance says nothing.
+    @ObservationIgnored private var keptCanWrite = false
 
     private struct Packet {
         var id = UUID()
@@ -161,7 +171,7 @@ final class DocSync {
     }
 
     var hasPending: Bool {
-        kept ? dirty || session.docsOffline.isPending(documentId) : pending != nil || dirty
+        kept ? dirty || session.docsOffline.isPending(documentId) : pending != nil || dirty || !carried.isEmpty
     }
 
     // MARK: Lifecycle
@@ -187,6 +197,7 @@ final class DocSync {
         // instance has said anything, and whether or not it ever does.
         session.docsOffline.editing(self)
         keepOnDevice()
+        if !kept { carried = session.docsOffline.takeHeld(documentId) }
         await hub.subscribe(projectId: projectId, topic: topic)
         await hub.setTopicPresence(projectId: projectId, topic: topic, .viewing)
         connect()
@@ -320,6 +331,7 @@ final class DocSync {
         seq = max(seq, here.seq)
         checkpoint = max(checkpoint, here.seq)
         synced = true
+        keptCanWrite = here.canWrite
         // In reach, it is the instance that says whether this may be written in. It says
         // nothing at all about a document made here that it has yet to be sent, so until it
         // has been (`reachedInstance`) the device's word stands, as it does out of reach.
@@ -341,7 +353,9 @@ final class DocSync {
 
     /// The download says whether the design doc may be written in, having asked the instance.
     func setKeptWritable(_ value: Bool) {
-        guard kept, !session.hub.isConnected || !value else { return }
+        guard kept else { return }
+        keptCanWrite = value
+        guard !session.hub.isConnected || !value else { return }
         setWritable(value)
     }
 
@@ -377,6 +391,7 @@ final class DocSync {
             try? await Task.sleep(for: .milliseconds(100))
             waited += 1
         }
+        holdUnsent()
         copyTask?.cancel()
         // A downloaded design doc's copies are the download's to save, once it has sent the text.
         if copyWanted, !kept, !hasPending, canWrite {
@@ -397,6 +412,23 @@ final class DocSync {
         awarenessTask = nil
         await session.hub.setTopicPresence(projectId: projectId, topic: topic, .none)
         await session.hub.unsubscribe(projectId: projectId, topic: topic)
+    }
+
+    /// What the instance has not acknowledged goes to the session as this editor closes, or
+    /// it would go with the editor: left while out of reach, a note's last edits were lost
+    /// though the status said they were retained. A seed is not kept, nor what was written on
+    /// it: the instance still has the imported text, and the rest is nothing without the seed.
+    private func holdUnsent() {
+        guard !kept, !deleted, pending?.seedToken == nil else { return }
+        var updates = carried
+        if let pending, let data = Data(base64Encoded: pending.data) { updates.append([UInt8](data)) }
+        if dirty, !sentVector.isEmpty {
+            let rest = shared.update(since: sentVector)
+            if rest.count > 2 { updates.append(rest) }
+        }
+        guard !updates.isEmpty else { return }
+        carried = []
+        session.docsOffline.hold(documentId, projectId: projectId, vaultId: vaultId, updates: updates, isNote: onSavedCopy != nil)
     }
 
     func report(editing: Bool) {
@@ -464,10 +496,23 @@ final class DocSync {
         if kept {
             // Kept, not sent: the download sends it, now or whenever the instance is next in reach.
             guard dirty else { return }
+            do {
+                try session.docsOffline.changed(documentId, state: shared.fullState())
+            } catch {
+                // Not on the device, so still owed to it, and not said to be saved: tried
+                // again in a moment, as well as with the next change.
+                keepFailed = true
+                flushTask = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(2))
+                    guard !Task.isCancelled else { return }
+                    self?.flushNow()
+                }
+                return
+            }
+            keepFailed = false
             sentVector = shared.stateVector()
             dirty = false
             unsaved = false
-            session.docsOffline.changed(documentId, state: shared.fullState())
             return
         }
         guard dirty, pending == nil, synced, canWrite else { return }
@@ -481,8 +526,11 @@ final class DocSync {
         transmit(packet)
     }
 
-    private func transmit(_ packet: Packet) {
-        Task {
+    /// Sends a packet, a part at a time if it is large. Returns the sending, for what has to
+    /// follow the last part rather than overtake it.
+    @discardableResult
+    private func transmit(_ packet: Packet) -> Task<Void, Never> {
+        let sending = Task {
             var base: [String: Any] = ["id": packet.id.api]
             if let token = packet.seedToken { base["seedToken"] = token.api }
             let parts = stride(from: 0, to: packet.data.count, by: Self.chunkLength).map { offset -> String in
@@ -510,6 +558,7 @@ final class DocSync {
             guard !Task.isCancelled, let self, self.pending?.id == packet.id, self.synced else { return }
             self.transmit(packet)
         }
+        return sending
     }
 
     @discardableResult
@@ -527,6 +576,9 @@ final class DocSync {
         keepOnDevice()
         if kept {
             // Nothing is lost by it: the document is on the device. A reconnect asks again.
+            // Until the instance answers, the device's word stands — which `keepOnDevice` left
+            // to the instance, when the document was opened before the connection was seen to go.
+            setWritable(keptCanWrite)
             return
         }
         setWritable(false)
@@ -594,6 +646,14 @@ final class DocSync {
             synced = true
             setWritable(payload["canWrite"] as? Bool ?? false)
             if !dirty { sentVector = shared.stateVector() }
+            if !carried.isEmpty, canWrite {
+                // Written the last time it was open, and never acknowledged: on top of what the
+                // instance has now, it goes as this person's change.
+                let held = carried
+                carried = []
+                shared.apply(held)
+                changedOutsideEditor()
+            }
             if let packet = pending {
                 transmit(packet)
             } else {
@@ -624,8 +684,13 @@ final class DocSync {
             sentVector = shared.stateVector()
             dirty = false
             pending = packet
-            transmit(packet)
-            Task { await send("sync", ["afterSeq": "0", "batch": true, "syncId": syncId.api]) }
+            // After the seed's last part, not alongside it: asked first, the instance answers
+            // "seed" again, and the whole note is uploaded once more under another id.
+            let seeding = transmit(packet)
+            Task {
+                await seeding.value
+                await send("sync", ["afterSeq": "0", "batch": true, "syncId": syncId.api])
+            }
 
         case "seeding":
             retryTask?.cancel()
