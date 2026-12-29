@@ -270,6 +270,9 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.DoesNotContain(link, _model.Asked[^1].ToJsonString());
     }
 
+    // Not all of it: JSON writes its plus as \u002B, and a test for the whole would never find it.
+    private static readonly string PixelStart = McpReadingTests.Pixel[..40];
+
     private async Task<string> DrawingAsync(ProjectDto project, string text = "![[map.png]]")
     {
         Skip.IfNot(McpReadingTests.HasDesignDocs, "Design Docs is not in this checkout.");
@@ -298,7 +301,7 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         // A tool's result has room for text alone there, so the picture comes after it, and in turn.
         var sent = _model.Asked[^1]["messages"]!.AsArray();
         Assert.Equal(["system", "user", "assistant", "tool", "assistant", "tool", "assistant", "user"], sent.Select(m => Value(m!, "role")));
-        Assert.DoesNotContain(McpReadingTests.Pixel, sent[5]!.ToJsonString());
+        Assert.DoesNotContain(PixelStart, sent[5]!.ToJsonString());
         Assert.Equal("data:image/png;base64," + McpReadingTests.Pixel, sent[7]!["content"]!.AsArray().Single(c => Value(c!, "type") == "image_url")!["image_url"]!["url"]!.GetValue<string>());
 
         // The next question goes out over exactly what the last one did, or no provider could keep it.
@@ -309,19 +312,22 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         // It was tried once, and that is remembered.
         Assert.Equal(1, _model.Shown);
         // What someone is shown of it has no picture in it.
-        Assert.DoesNotContain(McpReadingTests.Pixel, await _member.GetStringAsync($"{Assistant}/conversations/{Value(events[0].Data, "conversationId")}"));
+        Assert.DoesNotContain(PixelStart, await _member.GetStringAsync($"{Assistant}/conversations/{Value(events[0].Data, "conversationId")}"));
     }
 
     [SkippableTheory]
     [InlineData("refuse: this model does not support image input", 1)]
     [InlineData("I can't see any picture.", 1)]
+    [InlineData("refuse: Only text content is supported", 1)]
     // Not an answer: it may be the server's trouble and not the model's.
     [InlineData("refuse: try again later", 2)]
-    public async Task A_model_that_does_not_see_is_not_told_of_pictures(string sight, int shown)
+    [InlineData("refuse: Failed to load model lab/small-vision: insufficient memory", 2, "lab/small-vision")]
+    [InlineData("refuse: Failed to load model small-vision: insufficient memory", 2, "lab/small-vision")]
+    public async Task A_model_that_does_not_see_is_not_told_of_pictures(string sight, int shown, string model = "small")
     {
         postgres.SkipUnlessDockerAvailable();
         var link = await DrawingAsync(_project);
-        await SetUpAsync();
+        await SetUpAsync(model: model);
         _model.Sight = sight;
         _model.Calls("view_design_doc_picture", new { note = link, name = "map.png" }).Says("I can't look at it.").Says("No.");
         var events = await AskAsync(_member, "What is on the map?");
@@ -329,7 +335,7 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.Null(Tool("view_design_doc_picture"));
         Assert.Contains("can't be seen here", Value(Tool("read_design_doc"), "description"));
         Assert.DoesNotContain("view_design_doc_picture", Value(Tool("read_design_doc"), "description"));
-        Assert.DoesNotContain(McpReadingTests.Pixel, _model.Asked[^1].ToJsonString());
+        Assert.DoesNotContain(PixelStart, _model.Asked[^1].ToJsonString());
         await AskAsync(_member, "Really?");
         Assert.Equal(shown, _model.Shown);
     }
@@ -344,8 +350,110 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         _model.Calls("view_design_doc_picture", new { note = link, name = "map.png" }).Calls("view_design_doc_picture", new { note = link, name = "other.png" }).Says("No.");
         var events = await AskAsync(_admin, "What is on it?");
         Assert.All(events.Where(e => e.Type == "tool" && e.Data["done"]!.GetValue<bool>()), e => Assert.True(e.Data["failed"]!.GetValue<bool>()));
-        Assert.DoesNotContain(McpReadingTests.Pixel, _model.Asked[^1].ToJsonString());
+        Assert.DoesNotContain(PixelStart, _model.Asked[^1].ToJsonString());
         Assert.DoesNotContain("Hush", _model.Asked[^1].ToJsonString());
+    }
+
+    [SkippableFact]
+    public async Task What_a_refusal_named_goes_with_its_project_when_that_is_excluded()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var link = await DrawingAsync(_secret, "![[Hush.sketch]]");
+        await SetUpAsync();
+        _model.Sight = "4729";
+        _model.Calls("view_design_doc_picture", new { note = link, name = "other.png" }).Says("There is none.").Says("Hello.");
+        var id = Value((await AskAsync(_admin, "What is on it?"))[0].Data, "conversationId");
+        Assert.Contains("Hush", _model.Asked[^1].ToJsonString());
+        await SetUpAsync(excluded: [_secret.Id]);
+        await AskAsync(_admin, "Hello", id);
+        Assert.DoesNotContain("Hush", _model.Asked[^1].ToJsonString());
+    }
+
+    [SkippableTheory]
+    [InlineData(400)]
+    [InlineData(500)]
+    public async Task A_picture_the_provider_refuses_is_left_out_and_the_chat_goes_on(int status)
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var link = await DrawingAsync(_project);
+        await SetUpAsync();
+        _model.Sight = "4729";
+        _model.NoPictures = status;
+        _model.Calls("view_design_doc_picture", new { note = link, name = "map.png" }).Says("I couldn't look at it.").Says("Hello.");
+        var events = await AskAsync(_member, "What is on the map?");
+        Assert.Equal(("done", "I couldn't look at it."), (events[^1].Type, Words(events)));
+        Assert.Contains(PixelStart, _model.Asked[^2].ToJsonString());
+        var sent = _model.Asked[^1]["messages"]!.AsArray();
+        Assert.DoesNotContain(PixelStart, sent.ToJsonString());
+        Assert.Contains("refused it", sent.ToJsonString());
+
+        await AskAsync(_member, "Hello", Value(events[0].Data, "conversationId"));
+        Assert.Equal(sent.Select(m => m!.ToJsonString()), _model.Asked[^1]["messages"]!.AsArray().Take(sent.Count).Select(m => m!.ToJsonString()));
+    }
+
+    [SkippableFact]
+    public async Task A_refused_picture_is_left_out_also_when_something_was_said_meanwhile()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var link = await DrawingAsync(_project);
+        await SetUpAsync();
+        _model.Sight = "4729";
+        var hold = new TaskCompletionSource();
+        _model.Calls("view_design_doc_picture", new { note = link, name = "map.png" }, hold.Task).Refuses(400, "cannot decode it").Says("I couldn't.").Says("Hello.");
+        var (asking, started, _) = Begin(_member, "What is on the map?");
+        var id = await started;
+        Assert.Equal(HttpStatusCode.Accepted, (await _member.PostAsJsonAsync($"{Assistant}/steer", new { conversationId = id, text = "Only the north" })).StatusCode);
+        hold.SetResult();
+        Assert.Equal("done", (await asking)[^1].Type);
+        await AskAsync(_member, "Hello", id);
+        Assert.DoesNotContain(PixelStart, _model.Asked[^1].ToJsonString());
+        Assert.Contains("refused it", _model.Asked[^1].ToJsonString());
+    }
+
+    [SkippableFact]
+    public async Task A_chat_whose_picture_nobody_answered_to_begins_again_from_its_text_when_that_is_refused()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var link = await DrawingAsync(_project);
+        await SetUpAsync();
+        _model.Sight = "4729";
+        // Busy says nothing of the picture, so it is kept. It is the next question that finds out.
+        _model.Calls("view_design_doc_picture", new { note = link, name = "map.png" });
+        _model.NoPictures = 429;
+        var events = await AskAsync(_member, "What is on the map?");
+        Assert.Equal("error", events[^1].Type);
+        _model.NoPictures = 400;
+        _model.Says("Hello.").Says("Hello again.");
+        var id = Value(events[0].Data, "conversationId");
+        Assert.Equal("Hello.", Words(await AskAsync(_member, "Hello", id)));
+        Assert.Contains(PixelStart, _model.Asked[^2].ToJsonString());
+        Assert.DoesNotContain(PixelStart, _model.Asked[^1].ToJsonString());
+        Assert.Equal("Hello again.", Words(await AskAsync(_member, "And?", id)));
+        Assert.DoesNotContain(PixelStart, _model.Asked[^1].ToJsonString());
+    }
+
+    [SkippableFact]
+    public async Task Two_who_ask_a_new_model_at_once_show_it_one_picture_and_a_chat_deleted_meanwhile_lets_go()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await DrawingAsync(_project);
+        await SetUpAsync();
+        _model.Sight = "refuse: try again later";
+        _model.Says("Hello.").Says("Hello.").Says("Hello.").Says("Hello.");
+        var id = Value((await AskAsync(_member, "Hello"))[0].Data, "conversationId");
+        var hold = new TaskCompletionSource();
+        (_model.Sight, _model.SightHold) = ("4729", hold.Task);
+        var before = _model.Shown;
+        var (first, second) = (AskAsync(_admin, "Hello"), AskAsync(_member, "Again", id));
+        await Task.Delay(1000);
+        Assert.Equal(HttpStatusCode.NoContent, (await _member.DeleteAsync($"{Assistant}/conversations/{id}")).StatusCode);
+        Assert.Equal("deleted", Value((await second.WaitAsync(TimeSpan.FromSeconds(3)))[^1].Data, "code"));
+        second = AskAsync(_member, "Hello");
+        await Task.Delay(500);
+        hold.SetResult();
+        Assert.Equal(["done", "done"], new[] { (await first)[^1].Type, (await second)[^1].Type });
+        Assert.Equal(before + 1, _model.Shown);
+        Assert.NotNull(Tool("view_design_doc_picture"));
     }
 
     [SkippableFact]
@@ -370,7 +478,7 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
             Assert.Equal(question == 2 ? 10 : 0, events.Count(e => e.Type == "tool" && e.Data["failed"]?.GetValue<bool>() == true));
         }
 
-        Assert.Equal(20, _model.Asked[^1].ToJsonString().Split(McpReadingTests.Pixel[..40]).Length - 1);
+        Assert.Equal(20, _model.Asked[^1].ToJsonString().Split(PixelStart).Length - 1);
         Assert.Contains("a new chat can look at others", _model.Asked[^1].ToJsonString());
     }
 
@@ -638,12 +746,12 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
 
     // -----------------------------------------------------------------------
 
-    private async Task<JsonObject> SetUpAsync(int daily = 1_000_000, Guid[]? excluded = null, string? key = null, string? address = null)
+    private async Task<JsonObject> SetUpAsync(int daily = 1_000_000, Guid[]? excluded = null, string? key = null, string? address = null, string model = "small")
     {
         var now = await _admin.GetJson<JsonObject>($"{Assistant}/settings");
         return await _admin.PutJson<JsonObject>($"{Assistant}/settings", new
         {
-            provider = "Compatible", address = address ?? _model.Address, key, model = "small", contextTokens = 100_000, dailyTokens = daily,
+            provider = "Compatible", address = address ?? _model.Address, key, model, contextTokens = 100_000, dailyTokens = daily,
             excludedProjectIds = excluded ?? [], version = now["version"]!.GetValue<uint>(),
         });
     }

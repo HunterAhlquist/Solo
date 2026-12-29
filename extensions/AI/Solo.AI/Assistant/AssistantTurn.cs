@@ -40,6 +40,8 @@ public sealed class AssistantTurn(
     /// <summary>Characters to a token, for where nobody counts: fewer than English has, so that it errs toward too many.</summary>
     private const double PerToken = 3.5;
 
+    private const string Deleted = "This chat was deleted somewhere else.";
+
     private static readonly JsonSerializerOptions PartsJson = new(JsonSerializerDefaults.Web) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private static readonly string Prompt = ReadPrompt();
@@ -56,8 +58,18 @@ public sealed class AssistantTurn(
         var scope = await context.ScopeAsync(settings, gone);
         var links = new SerialLinks(scope.Projects.Select(p => p.Alias));
         var instructions = designDocs.Available ? Prompt + McpToolCatalog.DesignDocsInstructions : Prompt;
-        // Asked of a model once, and only where there is something to see.
-        var sees = designDocs.Pictures && await sight.SeesAsync(settings, gone);
+        bool sees;
+        try
+        {
+            // Asked of a model once, and only where there is something to see.
+            sees = designDocs.Pictures && await sight.SeesAsync(settings, time.Token);
+        }
+        catch (OperationCanceledException) when (running.Deleting.IsCancellationRequested && !gone.IsCancellationRequested)
+        {
+            await events.WriteAsync(new("error", new { code = "deleted", message = Deleted }), gone);
+            return;
+        }
+
         var declared = tools.Declarations(sees);
 
         var readable = Readable(earlier, scope);
@@ -83,7 +95,7 @@ public sealed class AssistantTurn(
         try
         {
             using var client = models.Create(settings);
-            await LoopAsync(client, settings, ModelClients.Options(settings, instructions, declared), history, scope, pictures, run,
+            await LoopAsync(client, settings, ModelClients.Options(settings, instructions, declared), history, scope, pictures, run, Plainly,
                 () => SteerAsync(running, run, scope, settings, conversation, time.Token), running, caller.UserId, time.Token);
             run.Answer.State = AssistantMessageState.Complete;
         }
@@ -93,7 +105,7 @@ public sealed class AssistantTurn(
         }
         catch (OperationCanceledException) when (running.Deleting.IsCancellationRequested)
         {
-            run.Fail("deleted", "This chat was deleted somewhere else.");
+            run.Fail("deleted", Deleted);
         }
         catch (OperationCanceledException) when (time.IsCancellationRequested)
         {
@@ -128,6 +140,15 @@ public sealed class AssistantTurn(
         await events.WriteAsync(run.Problem is { } failed
             ? new("error", new { code = failed.Code, message = failed.Message, messageId = answer.Id })
             : new("done", new { messageId = answer.Id, note = answer.Note }), CancellationToken.None);
+
+        // Begins the conversation again from its text alone, as when the model is changed.
+        void Plainly()
+        {
+            conversation.SequenceStart = next;
+            history.Clear();
+            history.AddRange(History(settings, conversation, readable, earlier, instructions, declared));
+            Say(history, asked);
+        }
     }
 
     private static AssistantMessage Answer(AssistantConversation conversation, AssistantSettings settings, int order) => new()
@@ -191,9 +212,11 @@ public sealed class AssistantTurn(
 
     private async Task LoopAsync(
         IChatClient client, AssistantSettings settings, ChatOptions options, List<ChatMessage> sent, AssistantScope scope, AssistantPictures? pictures, Run run,
-        Func<Task<IReadOnlyList<string>>> steer, AssistantRun running, Guid user, CancellationToken ct)
+        Action plainly, Func<Task<IReadOnlyList<string>>> steer, AssistantRun running, Guid user, CancellationToken ct)
     {
         var steps = 0;
+        // What a model has answered to. Pictures after it have never been accepted by anyone.
+        var accepted = sent.Count;
         var room = ModelClients.ContextOf(settings);
         var limit = Math.Min(MaxResult, (int)(room / 4 * PerToken));
         while (true)
@@ -221,8 +244,22 @@ public sealed class AssistantTurn(
             run.Calls++;
             steps++;
             await run.Events.WriteAsync(new("thinking"), ct);
-            var reply = await CallAsync(client, options, sent, run, size, user, ct);
+            ChatResponse reply;
+            var said = run.Said;
+            try
+            {
+                reply = await CallAsync(client, options, sent, run, size, user, ct);
+            }
+            catch (Exception error) when (error is not OperationCanceledException && run.Said == said && WithoutPictures(error))
+            {
+                // Kept as it was, a picture that is refused would be refused with every question after it.
+                run.Calls--;
+                steps--;
+                continue;
+            }
+
             sent.AddRange(reply.Messages);
+            accepted = sent.Count;
             run.Added.AddRange(reply.Messages);
 
             var calls = reply.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().ToList();
@@ -279,6 +316,27 @@ public sealed class AssistantTurn(
                 // things that may be looked up go on counting.
                 steps = 0;
             }
+        }
+
+        bool WithoutPictures(Exception error)
+        {
+            var shown = sent.Skip(accepted).ToList();
+            if (AssistantPictures.Any(shown) && ModelErrors.MayBeForPictures(error, settings))
+            {
+                AssistantPictures.TakeOut(shown);
+                run.Rewrite();
+                return true;
+            }
+
+            // From an answer that was stopped, say, before anybody had seen the picture it had looked up.
+            if (accepted == sent.Count && run.Added.Count == 0 && AssistantPictures.Any(sent) && ModelErrors.MayBeForPictures(error) && !ModelErrors.TooLong(error))
+            {
+                plainly();
+                accepted = sent.Count;
+                return true;
+            }
+
+            return false;
         }
     }
 
@@ -565,6 +623,12 @@ public sealed class AssistantTurn(
         public ChannelWriter<AssistantEvent> Events => events;
         public List<ChatMessage> Added { get; } = [];
         public AssistantProblem? Problem { get; private set; }
+
+        /// <summary>How much has been said, to tell whether a call that failed had said anything.</summary>
+        public int Said { get; private set; }
+
+        // The answer before this one, kept when something was said in the middle.
+        private (AssistantMessage Answer, List<ChatMessage> Added)? _before;
         public int Calls;
         public int ToolCount;
         public long Input, Cached, Output;
@@ -575,10 +639,20 @@ public sealed class AssistantTurn(
         /// <summary>Another answer, after something was said in the middle of the one before.</summary>
         public void Begin(AssistantMessage next)
         {
+            _before = (Answer, [.. Added]);
             Answer = next;
             _parts.Clear();
             Added.Clear();
             _apart = false;
+        }
+
+        /// <summary>Keeps the answer before this one again, after something in it was changed.</summary>
+        public void Rewrite()
+        {
+            if (_before is var (answer, added) && added.Count > 0)
+            {
+                answer.Content = Write(added);
+            }
         }
 
         public async Task SayAsync(string piece, CancellationToken ct) => await SendAsync(links.Next(piece), ct);
@@ -599,6 +673,7 @@ public sealed class AssistantTurn(
 
             // Kept before it is sent: if it can't be, it was still said.
             _words.Append(text);
+            Said += text.Length;
             await events.WriteAsync(new("text", new { text, apart = _apart }), ct);
             _apart = false;
         }

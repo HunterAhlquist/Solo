@@ -28,6 +28,15 @@ public sealed class ModelServer : IAsyncDisposable
     public string Sight { get; set; } = "refuse: this model does not support image input";
     public int Shown { get; private set; }
 
+    /// <summary>What it waits for before it says what it sees.</summary>
+    public Task? SightHold { get; set; }
+
+    /// <summary>
+    /// What it refuses everything with a picture in it with, however often it is asked: the library asks again
+    /// by itself after some of these, and a server that can't take a picture can't the second time either.
+    /// </summary>
+    public int? NoPictures { get; set; }
+
     private ModelServer(WebApplication app) => _app = app;
 
     public static async Task<ModelServer> StartAsync()
@@ -43,6 +52,11 @@ public sealed class ModelServer : IAsyncDisposable
             if (asked["tools"] is null && asked.ToJsonString().Contains("image_url", StringComparison.Ordinal))
             {
                 server.Shown++;
+                if (server.SightHold is { } hold)
+                {
+                    await hold.WaitAsync(context.RequestAborted);
+                }
+
                 if (server.Sight.StartsWith("refuse: ", StringComparison.Ordinal))
                 {
                     context.Response.StatusCode = 400;
@@ -61,7 +75,12 @@ public sealed class ModelServer : IAsyncDisposable
                 server.Keys.Add(context.Request.Headers.Authorization.ToString());
             }
 
-            if (server._replies.TryDequeue(out var reply))
+            if (server.NoPictures is { } status && asked.ToJsonString().Contains("image_url", StringComparison.Ordinal))
+            {
+                context.Response.StatusCode = status;
+                await context.Response.WriteAsJsonAsync(new { error = new { message = "cannot decode it" } });
+            }
+            else if (server._replies.TryDequeue(out var reply))
             {
                 await reply(asked, context);
             }
