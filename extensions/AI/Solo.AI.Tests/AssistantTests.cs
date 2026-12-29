@@ -52,6 +52,14 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         }
     }
 
+    // It is logged, and a line break would let it pass for another entry.
+    [SkippableFact]
+    public async Task A_models_name_is_one_line()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        Assert.Equal("smallwarn: made up", (await SetUpAsync(model: " small\r\nwarn: made up\n"))["model"]!.GetValue<string>());
+    }
+
     [SkippableFact]
     public async Task It_is_nowhere_until_it_is_set_up_and_then_answers_from_the_board()
     {
