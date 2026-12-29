@@ -302,10 +302,11 @@ export async function saveArt(id,name){
 export async function artFiles(vaultId){
     const vault=await device?.session.store.get('vaults',vaultId);if(!vault?.ready)return globalThis.solo?.files;
     const limit=vault.base.art?.maxFileBytes,online=device.files();let direct=false;
+    // Each upload says whether it is `local`: without room, one isn't.
     return {local:true,
         upload:async(blob,options)=>{
             if(limit&&blob.size>limit)throw new Error(`Files can be up to ${Math.floor(limit/1048576)} MB on this instance.`);
-            if(!direct)try{return {id:await device.store.keep(vaultId,blob,options)};}
+            if(!direct)try{return {id:await device.store.keep(vaultId,blob,options),local:true};}
             // What this device has no room for can still go straight to the instance.
             catch(error){if(!error.full||!device.session.network||!online)throw error;direct=true;}
             return online.upload(blob,options);

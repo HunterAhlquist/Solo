@@ -83,12 +83,12 @@ export class ArtEdits {
         return save.done;
     }
     async send(edit,signal) {
-        let tag=tagOf(edit),files,file,preview,source=null,picture=null,posting=false,unheard=false;const {hash,size}=edit.changed,started=new Map(),pending=new Set();
+        let tag=tagOf(edit),files,file,preview,source=null,kept=false,picture=null,posting=false,unheard=false;const {hash,size}=edit.changed,started=new Map(),pending=new Set();
         const ui=artRow(tag.title??edit.name),say=(text,share)=>{ui.state.textContent=text;if(share===undefined)ui.bar.removeAttribute('value');else ui.bar.value=share;};
         ui.cancel.hidden=true;signal.addEventListener('abort',()=>ui.row.remove(),{once:true});
         const store=async(blob,name,progress)=>{
             const stored=await files.upload(blob,{projectId:tag.projectId,extensionId:'design-docs',name,signal,resume:started.get(blob),onStarted:id=>{started.set(blob,id);pending.add(id);},onProgress:progress});
-            pending.delete(started.get(blob));return stored.id;
+            pending.delete(started.get(blob));if(blob===file)kept=!!stored.local;return stored.id;
         };
         try{
             for(;;){
@@ -110,7 +110,8 @@ export class ArtEdits {
                     // more says what became of it; what this one is made from isn't known before that.
                     if(tag.trying&&tag.trying.file!==source){
                         let answer=null;
-                        if(!files.local)try{answer=await post(tag.trying);}catch(error){if(error.status!==400)throw error;}
+                        // A save that can be kept on this device doesn't wait for a connection to find out.
+                        try{answer=await post(tag.trying);}catch(error){if(error.status!==400&&!files.local)throw error;}
                         tag=await this.landed(edit,tag,answer,tag.trying);art=answer??art;signal.throwIfAborted();
                     }
                     source??=await store(file,edit.name,files.local?undefined:(done,total)=>done?say(`${fileSize(done)} of ${fileSize(total)}`,done/total):say(`Uploading ${fileSize(size)}…`));
@@ -119,8 +120,8 @@ export class ArtEdits {
                     if(preview)picture??=await store(preview,'preview.'+(preview.type.split('/')[1]??'png'));else picture=from.previewFileId??null;
                     say('Finishing…');signal.throwIfAborted();
                     const attempt=tag.trying??{file:source,preview:picture,basis,again:!!tag.since&&(tag.beside||Date.now()-tag.since<SITTING)};
-                    // What is kept on this device first is never in doubt.
-                    if(!tag.trying&&!files.local){tag={...tag,trying:attempt};await this.native.tag(edit.id,JSON.stringify(tag));}
+                    // What is kept on this device first is never in doubt. For want of room it may have gone straight to the instance after all.
+                    if(!tag.trying&&!kept){tag={...tag,trying:attempt};await this.native.tag(edit.id,JSON.stringify(tag));}
                     posting=true;const result=await post(attempt);posting=false;
                     await this.landed(edit,tag,result,attempt,hash);
                     if(!preview&&picture&&!this.told.has(edit.id)){this.told.add(edit.id);await this.bridge.invokeMethodAsync('EditNotice',`“${result.title}” is saved. Its picture in the note stays as it was, because Solo can’t read one from this type of file.`);}
