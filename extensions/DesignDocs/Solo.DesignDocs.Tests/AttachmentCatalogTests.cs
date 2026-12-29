@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Solo.DesignDocs.Client;
 using Solo.DesignDocs.Contracts;
 namespace Solo.DesignDocs.Tests;
@@ -18,13 +19,38 @@ public sealed class AttachmentCatalogTests
     }
     [Fact]
     public void Link_targets_are_names_without_heading_or_alias_and_no_embeds()=>
-        Assert.Equal(["Plot","b/Map.md","c"],AttachmentPaths.LinkTargets("[[Plot]] ![[a.png]] [[b/Map.md#Top|the map]] ![[d|3]][[c|]] [[]]"));
-    [Theory]
-    [InlineData("![](<")][InlineData("![[")][InlineData("![](a \"")][InlineData("[[")][InlineData("[[a#")][InlineData("[[a#b|")][InlineData("```\n")]
-    public async Task A_note_written_to_be_slow_is_read_at_once(string part)
+        Assert.Equal(["Plot","b/Map.md","c","Plot"],NoteMarks.Links("[[Plot]] ![[a.png]] [[b/Map.md#Top|the map]] ![[d|3]][[c|]] [[]] ![[unfinished\nsee [[Plot]]"));
+
+    // The patterns say what the editor reads as an embed or a link, and are too slow for a note made to be.
+    private static readonly Regex Embed=new(@"!\[\[([^\]]+)\]\]|!\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+""[^""]*"")?\)");
+    private static readonly Regex Link=new(@"(?<!!)\[\[([^\]#|]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]");
+    [Fact]
+    public void Marks_are_what_the_patterns_find()
     {
-        var markdown=string.Concat(Enumerable.Repeat(part,1_000_000/part.Length));
-        await Task.Run(()=>{Assert.Empty(AttachmentPaths.EmbedTargets(markdown));Assert.Empty(AttachmentPaths.LinkTargets(markdown));}).WaitAsync(TimeSpan.FromSeconds(20));
+        string[] parts=["!","[","]","(",")","<",">","\"","#","|"," ","\n","a","![[","]]","![","](","[["];
+        var random=new Random(4);
+        for(var i=0;i<300_000;i++){
+            var text=string.Concat(Enumerable.Range(0,random.Next(1,16)).Select(_=>parts[random.Next(parts.Length)]));
+            var embeds=Embed.Matches(text).Select(m=>m.Groups[1].Success?m.Groups[1].Value:m.Groups[2].Success?m.Groups[2].Value:m.Groups[3].Value);
+            Assert.True(embeds.SequenceEqual(NoteMarks.Embeds(text)),$"embeds of {text}");
+            Assert.True(Link.Matches(text).Select(m=>m.Groups[1].Value).SequenceEqual(NoteMarks.Links(text)),$"links of {text}");
+        }
+    }
+
+    // Every short text of these marks, over and over: some match everywhere, and some look as if they were about to.
+    [Fact]
+    public void No_note_is_slow_to_read()
+    {
+        string[] parts=["![","[[","](","<",">","]"," ",")","\"","a","#","|","`","\n```","\n~~~","\n"];
+        var random=new Random(5);
+        string[] known=["![](<a)","![a](|)![a](<a","![](<","![[","![](a \"","[[","[[a#","[[a#b|","```\n","`a","![](<a> ","[[a]"];
+        var units=known.Concat(Enumerable.Range(0,400).Select(_=>string.Concat(Enumerable.Range(0,random.Next(2,9)).Select(_=>parts[random.Next(parts.Length)]))));
+        Parallel.ForEach(units,unit=>{
+            var note=string.Concat(Enumerable.Repeat(unit,1_000_000/unit.Length));
+            var time=System.Diagnostics.Stopwatch.StartNew();
+            var found=AttachmentPaths.EmbedTargets(note).Length+NoteMarks.Links(note).Count();
+            Assert.True(time.Elapsed<TimeSpan.FromSeconds(5),$"{unit} took {time.Elapsed}, for {found}");
+        });
     }
     [Fact]
     public void Owners_come_from_attachment_paths_only()
