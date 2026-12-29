@@ -6,10 +6,7 @@ import SwiftUI
 /// it up to a few lines, and scrolling from there.
 ///
 /// A `TextField` is written in with an editor the whole window shares, which is taken out of it as
-/// soon as something else has the keyboard. The panel that looks a word up does, so the word lost
-/// its selection as the panel came, and the panel went with the view it was pointing at. That
-/// editor doesn't check spelling either, and turning it on there would do so in every field of the
-/// window, addresses and names of projects among them.
+/// soon as something else has the keyboard, and the selection goes with it. This one keeps its own.
 struct WritingBox: View {
     @Environment(\.theme) private var theme
 
@@ -64,7 +61,7 @@ private struct WritingView: NSViewRepresentable {
         view.isRichText = false
         view.importsGraphics = false
         view.allowsUndo = true
-        view.isContinuousSpellCheckingEnabled = true
+        FieldSpelling.check(view)
         // As the system's settings have it, which a text view made in code doesn't ask.
         view.isAutomaticSpellingCorrectionEnabled = NSSpellChecker.isAutomaticSpellingCorrectionEnabled
         view.font = font

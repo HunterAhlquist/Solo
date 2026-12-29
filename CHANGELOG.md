@@ -47,7 +47,7 @@ Update the server first, and then its extensions. The database is upgraded on th
 
 ### Desktop
 - The app for iPhone, iPad and Mac has the Assistant of the Solo AI extension, once your instance has a model for it. On an iPhone it is a tab, and the inbox moves to a bell at the top of the page. On an iPad and a Mac, select the face in the bar, and the chat opens over the page.
-- In the app for Mac, the Assistant's message box and the comment box check your spelling, and the panel that looks a word up (a force click, or Control-Command-D) stays open. It used to close again at once.
+- In the app for Mac, every field you write in checks your spelling, as on iPhone and iPad: names, descriptions, comments, design docs, the Assistant's message box and the pages of extensions. Code, links' addresses and embeds in a design doc are left out, and so are fields for addresses and codes. The panel that looks a word up (a force click, or Control-Command-D) stays open over any of them. It used to close again at once.
 - In the app for iPhone, iPad and Mac, a comment is sent once however often you press Return, and you can go on typing while it is on its way. One that couldn't be sent comes back to its own task's comment box. What is in the box stays there while you look at something else or the instance is out of reach, until you quit the app or sign out.
 - Tables in the app for iPhone, iPad and Mac have room around their text, and a heading row that stands out.
 - Notifications from your instance show as system notifications while the app is open.

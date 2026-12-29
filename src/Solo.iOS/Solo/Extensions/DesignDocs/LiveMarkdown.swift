@@ -218,6 +218,13 @@ nonisolated struct LiveMarkdown {
     /// A task item's marker: the list's own, then the box.
     nonisolated(unsafe) private static let task = regex(#"^(?:[-*+]|\d{1,9}[.)])[ \t]+(\[[ xX]\])(?=[ \t])"#)
 
+    /// An address written out, with nothing around it to make it a link, or the one that a
+    /// `[reference]: ` leads to.
+    nonisolated(unsafe) private static let address = regex(
+        #"(?i)\b(?:[a-z][a-z0-9+.-]{0,30}://|www\.|mailto:)[^\s<>|]+|(?<![^\s<>()\[\]|,;:])[^\s<>()\[\]|,;:@]+@[^\s<>()\[\]|,;:@]+|(?m:^ {0,3}\[[^\]\n]+\]:)[ \t]*\S+"#)
+    /// Code, and where a link leads, in a table: its cells are text here, and not looked into.
+    nonisolated(unsafe) private static let inCell = regex(#"(?<!`)(`++)(?!`)[^\n]*?(?<!`)\1(?!`)|\]\([^()\n]*\)"#)
+
     /// Whether a place in the note is in a block of code, where what is typed is not Markdown.
     func isCode(at offset: Int) -> Bool {
         var found = false
@@ -233,9 +240,35 @@ nonisolated struct LiveMarkdown {
         return found
     }
 
+    /// What in the note isn't words, and has no spelling to be wrong: code, the names of
+    /// embeds, addresses, and what else is only there as Markdown.
+    func unspelled() -> [NSRange] {
+        // With all of it selected all its syntax is on show, and an embed is its text and not a row.
+        let full = NSRange(location: 0, length: source.length)
+        let (spans, code) = read(selection: full)
+        var out = code
+        for span in spans {
+            switch span.kind {
+            case .syntax, .embed: out.append(span.range)
+            case .table: out += Self.inCell.matches(in: string, range: span.range).map(\.range)
+            default: break
+            }
+        }
+        for match in Self.address.matches(in: string, range: full) {
+            // Of a reference only where it leads: what it is called is words.
+            let named = source.range(of: "]:", options: [], range: match.range)
+            let reference = named.location != NSNotFound && source.substring(with: match.range).drop(while: { $0 == " " }).first == "["
+            let start = reference ? NSMaxRange(named) : match.range.location
+            out.append(NSRange(location: start, length: NSMaxRange(match.range) - start))
+        }
+        return out
+    }
+
     /// The spans for the whole note. `selection` is the caret or the selected
     /// range; nil — a note that isn't being typed in — leaves all syntax hidden.
-    func spans(selection: NSRange?) -> [LiveSpan] {
+    func spans(selection: NSRange?) -> [LiveSpan] { read(selection: selection).spans }
+
+    private func read(selection: NSRange?) -> (spans: [LiveSpan], code: [NSRange]) {
         var out: [LiveSpan] = []
         var code: [NSRange] = []
         var embeds: [(range: NSRange, target: String)] = []
@@ -497,6 +530,6 @@ nonisolated struct LiveMarkdown {
             marker(NSRange(location: NSMaxRange(match.range) - 2, length: 2), shown: shown)
         }
 
-        return out.filter { $0.range.length > 0 && NSMaxRange($0.range) <= source.length }
+        return (out.filter { $0.range.length > 0 && NSMaxRange($0.range) <= source.length }, code)
     }
 }

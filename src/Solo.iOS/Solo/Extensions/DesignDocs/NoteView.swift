@@ -525,6 +525,7 @@ private struct NoteTitle: View {
                 }
                 #if os(macOS)
                 .onExitCommand {
+                    if LookUpPanel.close() { return }
                     draft = name
                     focused = false
                 }
