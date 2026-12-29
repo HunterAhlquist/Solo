@@ -72,7 +72,7 @@ export function exportArt(markdown,files,notePath=''){
     for(const {raw,from,to} of embeds(markdown).reverse()){
         const path=mediaType(raw)==='art'?resolvePath(paths,raw,notePath):null;if(!path)continue;
         const text=markdown.slice(from,to),old=raw.split('|')[0],wiki=text.startsWith('![['),file=files.get(path);
-        const target=wiki?file:text.includes(`<${raw}>`)?up+file:encodeURI(up+file).replace('#','%23').replace(/[()]/g,c=>c==='('?'%28':'%29');
+        const target=wiki?file:text.includes(`<${raw}>`)?up+file:encodeURI(up+file).replace(/#/g,'%23').replace(/[()]/g,c=>c==='('?'%28':'%29');
         const at=text.indexOf(old,wiki?3:text.indexOf(']('));
         markdown=markdown.slice(0,from)+text.slice(0,at)+target+text.slice(at+old.length)+markdown.slice(to);
     }

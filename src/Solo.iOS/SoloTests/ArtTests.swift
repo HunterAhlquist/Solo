@@ -48,6 +48,21 @@ import ZIPFoundation
         #expect(made.width == 30 && made.height == 20)
     }
 
+    /// An archive says how large each entry is, and it may say anything.
+    @Test func anArchiveThatHoldsMoreThanItSaysIsLeftAlone() async throws {
+        let archive = try Archive(accessMode: .create), data = try png(400, 300)
+        try archive.addEntry(with: "mergedimage.png", type: .file, uncompressedSize: Int64(data.count), compressionMethod: .deflate) { position, count in
+            data[Int(position)..<Int(position) + count]
+        }
+        var bytes = try #require(archive.data)
+        // The size in the central directory, 24 bytes into the entry: what the check beforehand goes by.
+        let directory = try #require(bytes.range(of: Data([0x50, 0x4B, 1, 2]), options: .backwards)?.lowerBound)
+        bytes.replaceSubrange(directory + 24..<directory + 28, with: Data([1, 0, 0, 0]))
+        let small = try await file(bytes, "Boss.kra")
+        #expect(ArtPreview.archived(small, limit: data.count - 1) == nil)
+        #expect(ArtPreview.archived(small, limit: data.count) != nil)
+    }
+
     @Test func anAffinityFileGivesTheLastPictureInIt() async throws {
         let data = Data([0, 0xFF, 0x4B, 0x41, 9, 9, 9, 9]) + (try png(5, 5)) + Data(repeating: 7, count: 50) + (try png(12, 6)) + Data(repeating: 3, count: 40)
         let made = try size(await ArtPreview.make(from: try await file(data, "Boss.af")))
@@ -232,6 +247,74 @@ import ZIPFoundation
         var read = Data()
         _ = try archive.extract(try #require(archive["Concept art/Ogre.psd"])) { read.append($0) }
         #expect(try read == Data(contentsOf: one) && archive["Note.md"] != nil)
+    }
+}
+
+/// The files of art that is still to be sent, and the list that says what they are.
+@Suite(.serialized) @MainActor struct KeptArtTests {
+    private let api = APIClient(baseURL: URL(string: "https://kept-\(UUID().api).invalid")!), person = UUID()
+    private let art = DocArt(id: UUID(), noteId: UUID(), title: "Boss", path: "attachments/n/Boss.art",
+                             current: DocArtVersion(id: UUID(), fileId: UUID(), name: "Boss.psd", size: 4, createdBy: UUID(), createdAt: .now),
+                             conflicts: [], version: 1, fileName: "Boss.psd")
+
+    private func made() throws -> (vaults: OfflineVaults, folder: URL) {
+        let vaults = OfflineVaults(api: api, userId: person)
+        return (vaults, URL.applicationSupportDirectory.appending(path: "OfflineDocs/\(vaults.art.scope)/art"))
+    }
+
+    private func replace(_ vaults: OfflineVaults, with file: URL) throws {
+        _ = try vaults.art.replace(art, with: file, name: "Boss.psd", size: 4, preview: nil, kept: nil, shared: true, in: UUID(), of: UUID())
+    }
+
+    private func files(_ folder: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { UUID(uuidString: $0) != nil }
+    }
+
+    @Test func aFileThatCannotBeKeptIsGivenBack() async throws {
+        let (vaults, folder) = try made(), record = folder.appending(path: "changes.json")
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        // Nothing can be written where a folder with something in it stands.
+        try FileManager.default.createDirectory(at: record.appending(path: "x"), withIntermediateDirectories: true)
+        let file = try await ArtFiles.write(Data("work".utf8), as: "Boss.psd")
+        #expect(throws: (any Error).self) { try replace(vaults, with: file) }
+        #expect(try Data(contentsOf: file) == Data("work".utf8))
+        #expect(vaults.art.changes.isEmpty)
+        #expect(try files(folder).isEmpty)
+
+        try FileManager.default.removeItem(at: record)
+        try replace(vaults, with: file)
+        #expect(OfflineVaults(api: api, userId: person).art.changes.count == 1)
+    }
+
+    enum Trouble: CaseIterable { case damaged, lockedList, lockedFolder }
+
+    @Test(arguments: Trouble.allCases) func aListThatCannotBeReadCostsNoFiles(_ trouble: Trouble) async throws {
+        let (first, folder) = try made(), record = folder.appending(path: "changes.json")
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        try replace(first, with: try await ArtFiles.write(Data("work".utf8), as: "Boss.psd"))
+        first.art.stop()
+        let kept = try #require(first.art.changes.first)
+        let locked = trouble == .lockedFolder ? folder : record
+        if trouble == .damaged {
+            try Data("[{".utf8).write(to: record)
+        } else {
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+        }
+
+        let second = OfflineVaults(api: api, userId: person)
+        #expect(second.art.changes.isEmpty)
+        second.art.tidy()
+        if trouble != .damaged {
+            // Readable again, as after the device was unlocked, it goes on from what was there.
+            try FileManager.default.setAttributes([.posixPermissions: trouble == .lockedFolder ? 0o700 : 0o600], ofItemAtPath: locked.path)
+        }
+        #expect(try files(folder).count == 1)
+        try replace(second, with: try await ArtFiles.write(Data("more".utf8), as: "Boss.psd"))
+        #expect(second.art.changes.count == (trouble == .damaged ? 1 : 2))
+        #expect(second.art.file(kept.fileId) != nil)
+        second.art.tidy()
+        #expect(try files(folder).count == 2)
+        second.art.stop()
     }
 }
 

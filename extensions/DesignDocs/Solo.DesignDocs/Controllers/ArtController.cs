@@ -103,7 +103,7 @@ public sealed class ArtController(DesignDocsDbContext db,ISoloQuery query,ISoloL
         if(await Lock(projectId,vaultId,ct) is {} refused)return refused;
         var art=await db.ConceptArt.SingleOrDefaultAsync(a=>a.Id==id&&a.VaultId==vaultId,ct);
         var version=await db.ConceptArtVersions.SingleOrDefaultAsync(v=>v.Id==versionId&&v.ArtId==id,ct);if(art is null||version is null)return NotFound();
-        version.IsConflict=false;
+        version.IsConflict=false;version.LeftAt=DateTimeOffset.UtcNow;
         return await Changed(projectId,art,tx,ct);
     }
     [HttpPut("{id:guid}"),Authorize(Policy=SoloPolicies.ProjectWrite)]
@@ -160,8 +160,10 @@ public sealed class ArtController(DesignDocsDbContext db,ISoloQuery query,ISoloL
         // A conflict touches only its own row. Writing this one as well moves its Version, so
         // nobody deletes the art without having seen that a second version arrived.
         if(db.Entry(art).State==EntityState.Unchanged)db.Entry(art).Property(a=>a.Title).IsModified=true;
+        var left=db.Entry(art) is {State:EntityState.Modified} entry?entry.Property(a=>a.CurrentVersionId).OriginalValue:art.CurrentVersionId;
         await db.SaveChangesAsync(ct);
-        var old=await db.ConceptArtVersions.Where(v=>v.ArtId==art.Id&&v.Id!=art.CurrentVersionId&&!v.IsConflict).OrderByDescending(v=>v.CreatedAt).Skip(Previous).Select(v=>v.Id).ToListAsync(ct);
+        if(left!=art.CurrentVersionId)await db.ConceptArtVersions.Where(v=>v.Id==left).ExecuteUpdateAsync(v=>v.SetProperty(x=>x.LeftAt,DateTimeOffset.UtcNow),ct);
+        var old=await db.ConceptArtVersions.Where(v=>v.ArtId==art.Id&&v.Id!=art.CurrentVersionId&&!v.IsConflict).OrderByDescending(v=>v.LeftAt??v.CreatedAt).ThenByDescending(v=>v.CreatedAt).Skip(Previous).Select(v=>v.Id).ToListAsync(ct);
         if(old.Count>0)await db.ConceptArtVersions.Where(v=>old.Contains(v.Id)).ExecuteDeleteAsync(ct);
         await tx.CommitAsync(ct);await Publish(projectId,art,ct);
         return (await ListAsync(db,art.VaultId,ct,art.Id)).Single();

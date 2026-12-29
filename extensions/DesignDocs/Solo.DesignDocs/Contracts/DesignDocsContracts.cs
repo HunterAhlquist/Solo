@@ -7,6 +7,11 @@ public static class DocTopics
     public static string Vault(Guid id) => $"design-docs:vault:{id:N}";
     public static string Doc(Guid id) => $"design-docs:doc:{id:N}";
 }
+public static class DocProblems
+{
+    // The title of the 409 for a version that is no longer the current one, as opposed to other refusals.
+    public const string ContentChanged = "Content changed";
+}
 public sealed record VaultDto(Guid Id, string Name, bool IsClosed, DateTimeOffset? ClosedAt, uint Version);
 public sealed record VaultListDto(bool CanManage, IReadOnlyList<VaultDto> Vaults);
 public sealed record FolderDto(Guid Id, Guid? ParentId, string Name, uint Version);

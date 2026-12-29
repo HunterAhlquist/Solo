@@ -105,6 +105,67 @@ try {
     fs.writeFileSync(boss.file, 'fifth version');
     assert.equal((await next()).changed.hash, hash('fifth version'));
 
+    await edits.sent('one', boss.id, hash('fifth version'), 'tag 2');
+
+    // The page asks what is open just as the app saves: that finds the change first, and is no reason not to tell of it.
+    fs.writeFileSync(boss.file, 'sixth version');
+    assert.equal((await edits.list('one')).find(edit => edit.id === boss.id).changed.hash, hash('sixth version'));
+    assert.equal((await next()).changed.hash, hash('sixth version'));
+    await wait(200);
+    edits.checkAll();
+    await wait(100);
+    assert.ok(!events.some(event => event.kind === 'changed'), 'and it is told once');
+
+    // Out of reach, as Windows says of a file another program holds: that is no word on what is in it.
+    const opened = async () => { const edit = (await edits.list('one')).find(edit => edit.id === boss.id); return [edit.changed?.hash, edit.busy]; };
+    const reach = async (code, check) => {
+        const { stat } = fs.promises;
+        fs.promises.stat = async (file, ...rest) => { if (file === boss.file) throw Object.assign(new Error(code), { code }); return stat(file, ...rest); };
+        try { await check(); } finally { fs.promises.stat = stat; }
+    };
+    await reach('EBUSY', async () => {
+        assert.deepEqual(await opened(), [hash('sixth version'), true], 'The copy taken before is not forgotten');
+        assert.ok((await edits.unsent('one')).includes('Boss.psd'));
+    });
+    await edits.sent('one', boss.id, hash('sixth version'), 'tag 2');
+    assert.deepEqual(await opened(), [undefined, false]);
+    for (const code of ['EBUSY', 'EPERM', 'EACCES']) {
+        await reach(code, async () => {
+            assert.deepEqual(await opened(), [undefined, true], code);
+            assert.ok((await edits.unsent('one')).includes('Boss.psd'), code);
+        });
+    }
+    // A folder that can't be read is that file's trouble, and none of the others'.
+    const { readdirSync } = fs;
+    fs.readdirSync = (target, ...rest) => { if (target === path.dirname(boss.file)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return readdirSync(target, ...rest); };
+    try {
+        const all = await edits.list('one');
+        assert.deepEqual(all.map(edit => [edit.name, edit.busy]).sort(), [['Boss.psd', true], ['Other.psd', false]]);
+        assert.deepEqual(await edits.unsent('one'), ['Boss.psd']);
+        const again = start();
+        assert.equal((await again.list('one')).length, 2, 'nor in the way of starting');
+        again.close();
+    } finally {
+        fs.readdirSync = readdirSync;
+    }
+    // Moved out of the way for the new one to take its place, and then really deleted.
+    fs.renameSync(boss.file, path.join(path.dirname(boss.file), '.Boss.psd.saving'));
+    assert.deepEqual(await opened(), [undefined, true]);
+    fs.rmSync(path.join(path.dirname(boss.file), '.Boss.psd.saving'));
+    assert.deepEqual(await opened(), [undefined, false]);
+    fs.writeFileSync(boss.file, 'seventh version');
+    assert.equal((await next()).changed.hash, hash('seventh version'));
+
+    await edits.sent('one', boss.id, hash('seventh version'), 'tag 2');
+    // Undone while the change was on its way: by the time that arrives, what is in the file is the change.
+    fs.writeFileSync(boss.file, 'eighth version');
+    change = await next();
+    fs.writeFileSync(boss.file, 'seventh version');
+    await wait(300);
+    assert.ok(!events.some(event => event.kind === 'changed'));
+    await edits.sent('one', boss.id, change.changed.hash, 'tag 2');
+    assert.equal((await next()).changed.hash, hash('seventh version'));
+
     // An app that only saves its own format, beside. Exports and backups are the artist's own business.
     const folder = path.dirname(boss.file);
     fs.writeFileSync(path.join(folder, 'Boss.png'), 'export');
@@ -112,12 +173,27 @@ try {
     fs.writeFileSync(path.join(folder, 'Boss.af'), 'affinity');
     assert.equal((await next('beside')).other, 'Boss.af');
     events = [];
+    // None of it was sent, so whoever is about to delete the folder hears of it.
+    assert.deepEqual((await edits.list('one')).find(edit => edit.id === boss.id).beside.sort(), ['Boss.af', 'Boss.png']);
+    assert.deepEqual((await edits.unsent('one')).sort(), ['Boss.af', 'Boss.png', 'Boss.psd']);
+    await wait(50);
+    events = [];
     await assert.rejects(edits.beside('one', boss.id, '../edits.json', true));
     await edits.beside('one', boss.id, 'Boss.af', true);
     change = await next();
     assert.deepEqual([change.name, change.changed.hash], ['Boss.af', hash('affinity')]);
     await wait(200);
     assert.ok(!events.some(event => event.kind === 'beside'), 'The file it was is not offered');
+    // It holds a version nobody has, so it counts as one until it is what was sent.
+    assert.deepEqual((await edits.unsent('one')).sort(), ['Boss.af', 'Boss.png', 'Boss.psd']);
+    fs.writeFileSync(boss.file, 'eighth version');
+    assert.deepEqual((await edits.unsent('one')).sort(), ['Boss.af', 'Boss.png']);
+    // Emptied to be written again: not a file without changes.
+    fs.writeFileSync(path.join(folder, 'Boss.af'), '');
+    assert.equal((await edits.list('one')).find(edit => edit.id === boss.id).busy, true);
+    fs.writeFileSync(path.join(folder, 'Boss.af'), 'affinity');
+    assert.equal((await edits.list('one')).find(edit => edit.id === boss.id).busy, false);
+    await wait(200);
 
     // Another instance's page.
     for (const attempt of [() => edits.append('two', boss.id, bytes('x')), () => edits.open('two', boss.id), () => edits.bytes('two', boss.id, change.changed.hash, 0, 5),
@@ -140,11 +216,49 @@ try {
     assert.deepEqual(listed.map(edit => [edit.name, edit.tag, edit.changed?.hash]), [['Boss.af', 'tag 2', hash('affinity, later')]]);
     assert.ok(!fs.existsSync(path.join(root, clean.id)), 'One untouched for a week is gone');
     assert.equal(await read(boss.id, listed[0].changed), 'affinity, later');
-    assert.deepEqual(await edits.unsent('one'), ['Boss.af']);
+    // Offered by the page that asked, so it isn't told again as if it was saved just now.
+    events = [];
+    edits.checkAll();
+    await wait(200);
+    assert.ok(!events.some(event => event.kind === 'changed'));
+    assert.deepEqual(await edits.unsent('one'), ['Boss.af', 'Boss.png']);
     // Watched again from then on.
     fs.writeFileSync(path.join(folder, 'Boss.af'), 'and on');
     assert.equal((await next()).changed.hash, hash('and on'));
-    edits.forgetInstance('one');
+    // Held by its app, it can't be deleted, and is not forgotten for that: not when the page asks,
+    // not by the sweep, and not when its instance is removed, which is made up for on the next start.
+    const { rmSync } = fs;
+    const hold = file => { fs.rmSync = (target, ...rest) => { if (target === file) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); return rmSync(target, ...rest); }; };
+    const recorded = () => JSON.parse(fs.readFileSync(path.join(root, 'edits.json'))).map(edit => edit.id);
+    try {
+        hold(folder);
+        assert.throws(() => edits.forget('one', boss.id), /in use/);
+        assert.equal((await edits.list('one'))[0].changed.hash, hash('and on'), 'with what it holds still to be sent');
+        await wait(200);
+        events = [];
+        fs.writeFileSync(path.join(folder, 'Boss.af'), 'and on and on');
+        assert.equal((await next()).changed.hash, hash('and on and on'), 'and still watched');
+
+        const old = await open('Old.psd', 'long done');
+        edits.edits.get(old.id).touched = 0;
+        edits.save();
+        edits.close();
+        hold(path.dirname(old.file));
+        edits = start();
+        await edits.ready;
+        assert.ok(recorded().includes(old.id));
+
+        hold(folder);
+        edits.forgetInstance('one');
+        assert.deepEqual(recorded(), [boss.id]);
+        assert.ok(fs.existsSync(folder));
+    } finally {
+        fs.rmSync = rmSync;
+    }
+    edits.close();
+    edits = start();
+    await edits.ready;
+    assert.deepEqual(recorded(), []);
     assert.deepEqual(await edits.list('one'), []);
     assert.ok(!fs.existsSync(folder));
     edits.close();

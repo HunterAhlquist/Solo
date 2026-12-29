@@ -261,6 +261,8 @@ struct NoteMediaViewer: View {
     @State private var editing: SketchModel?
     @State private var replacing = false
     @State private var removing = false
+    /// The art as it was when the person was asked what to do with it.
+    @State private var removingArt: DocArt?
     @State private var busy = false
     @State private var replacingArt: DocArt?
     @State private var choosingArt = false
@@ -498,7 +500,10 @@ struct NoteMediaViewer: View {
                 ProgressView()
             }
             if context.canWrite {
-                Button("Remove", systemImage: "trash", role: .destructive) { removing = true }
+                Button("Remove", systemImage: "trash", role: .destructive) {
+                    removingArt = art
+                    removing = true
+                }
                     .disabled(busy)
                     .confirmationDialog("What do you want to do with \u{201C}\(title)\u{201D}?", isPresented: $removing,
                                         titleVisibility: .visible) {
@@ -526,7 +531,7 @@ struct NoteMediaViewer: View {
                 let done = switch entry.embed {
                 case .image(let image): await context.store.deleteImage(image.id)
                 case .sketch(let sketch): await context.store.deleteSketch(sketch.id)
-                case .art(let art): await context.store.deleteArt(art.id)
+                case .art(let art): await context.store.deleteArt(removingArt ?? art)
                 }
                 guard done else { return }
             }

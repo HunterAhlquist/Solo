@@ -574,6 +574,13 @@ public sealed class FilesApiTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.True(File.Exists(ObjectPath(landing)));
         Assert.Equal(HttpStatusCode.OK, (await _admin.GetAsync($"/api/files/uploads/{halfway.Id}")).StatusCode);
 
+        // Carried on after the sweep made its list, it isn't what the list says any more.
+        var store = _factory.Services.GetRequiredService<FileStore>();
+        Directory.SetLastWriteTimeUtc(UploadPath(halfway.Id), DateTime.UtcNow.AddDays(-9));
+        Assert.Contains(halfway.Id, store.IdleUploads(DateTimeOffset.UtcNow.AddDays(-7)));
+        await Send(_admin, halfway, 0, Bytes(FileLimits.PieceBytes + 1));
+        Assert.False(store.IsIdle(halfway.Id, DateTimeOffset.UtcNow.AddDays(-7)));
+
         await Sweep(8);
         Assert.False(Directory.Exists(UploadPath(halfway.Id)));
         Assert.Equal(HttpStatusCode.NotFound, (await _admin.GetAsync($"/api/files/uploads/{halfway.Id}")).StatusCode);
@@ -614,6 +621,26 @@ public sealed class FilesApiTests(PostgresFixture postgres) : IAsyncLifetime
         // The volume is back, and nothing needs restarting for it.
         Assert.Equal(HttpStatusCode.OK, (await _admin.GetAsync($"/api/files/{file.Id}")).StatusCode);
         Assert.Null((await _admin.GetJson<FileStorageDto>("/api/files/storage")).Problem);
+    }
+
+    [SkippableFact]
+    public async Task AnEmptyFolderGivenTheMarker_IsUsedWithoutARestart()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await Store(_admin, Bytes(10));
+        var marker = await File.ReadAllTextAsync(Path.Combine(_folder, FileStore.MarkerName));
+        Directory.Delete(_folder, recursive: true);
+        Directory.CreateDirectory(_folder);
+        Assert.Contains(marker, (await _admin.GetJson<FileStorageDto>("/api/files/storage")).Problem);
+
+        // What that says to do.
+        await File.WriteAllTextAsync(Path.Combine(_folder, FileStore.MarkerName), marker);
+        await Sweep(0);
+        var file = await Store(_admin, Bytes(20));
+        Assert.True(File.Exists(ObjectPath(file.Id)));
+        await Sweep(1);
+        await Sweep(9);
+        Assert.True(File.Exists(TrashPath(file.Id)));
     }
 
     [SkippableFact]

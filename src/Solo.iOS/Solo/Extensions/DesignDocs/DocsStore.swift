@@ -629,13 +629,22 @@ final class DocVaultStore {
         _ = await online(art) { try await session.api.renameDocArt(projectId, vaultId, art, title: title) }
     }
 
-    func deleteArt(_ id: UUID) async -> Bool {
-        await load()
-        guard let current = art.first(where: { $0.id == id }) else { return true }
+    /// `shown` is the art as it was when the person was asked. All its versions go with it, so one
+    /// that somebody has changed since is refused, and shown as it is now, instead of deleted unseen.
+    func deleteArt(_ shown: DocArt) async -> Bool {
+        var shown = shown
+        shown.id = session.docsOffline.art.known(shown.id)
         return await run {
-            try session.docsOffline.onlineArt(id)
-            try await session.api.deleteDocArt(projectId, vaultId, current)
-            session.docsOffline.artDeleted(id, in: vaultId)
+            try session.docsOffline.onlineArt(shown.id)
+            do {
+                try await session.api.deleteDocArt(projectId, vaultId, shown)
+            } catch let error as APIError where error.isNotFound {
+                // Somebody else did.
+            } catch let error as APIError where error.isConflict && error.isStale {
+                await load()
+                throw OfflineRefusal("This concept art changed after you opened it, so it was not deleted. Look at it again first.")
+            }
+            session.docsOffline.artDeleted(shown.id, in: vaultId)
         }
     }
 

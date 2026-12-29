@@ -45,6 +45,16 @@ public sealed class OfflineSyncComponentTests : ComponentTestBase
         Assert.Equal("Could not remove this download. Try again.",snackbar.Message?.ToString());
     }
     [Fact]
+    public void Every_script_the_editor_loads_later_is_kept_for_use_offline()
+    {
+        var cut=Render<OfflineSync>();
+        cut.WaitForAssertion(()=>Assert.Single(_module.Invocations["startOffline"]));
+        var options=System.Text.Json.JsonSerializer.SerializeToElement(_module.Invocations["startOffline"].Single().Arguments[1]);
+        var kept=options.GetProperty("assets").EnumerateArray().Select(url=>url.GetString()!.Split('?')[0].Split('/')[^1]).ToList();
+        // A worker is its own file, fetched when it is first needed, which can be long after the connection went.
+        foreach(var file in new[]{"design-docs.js","design-docs.css","spelling-worker.js","art-worker.js"})Assert.Contains(file,kept);
+    }
+    [Fact]
     public async Task Removing_the_last_download_also_refreshes_the_open_vaults_download_button()
     {
         var project=Guid.NewGuid();var vault=Guid.NewGuid();var status=new OfflineVaultButton.DownloadStatus{Ready=true};

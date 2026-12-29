@@ -21,7 +21,7 @@ function desk(t,{conflict=false,preview=async()=>new Blob(['png'],{type:'image/p
     const files=new Map(),opened=[],told=[],posted=[],stored=[];let next=0;
     const art={id:'art',title:'Boss',fileName:'Boss.psd',path:'attachments/n/Boss.art',current:{id:'v1',fileId:'f1',previewFileId:'pic1',size:9,name:'x.psd'},conflicts:[]};
     const native={
-        list:async()=>[...files].map(([id,f])=>({id,name:f.name,tag:f.tag,changed:f.changed??null})),
+        list:async()=>[...files].map(([id,f])=>({id,name:f.name,tag:f.tag,changed:f.changed??null,busy:!!f.busy,beside:f.beside??[]})),
         begin:async({name,size,tag})=>{const id='edit-'+ ++next;files.set(id,{name,size,tag,bytes:''});return id;},
         add:async(id,bytes)=>{files.get(id).bytes+=Buffer.from(bytes).toString();},
         open:async(id,choose)=>{opened.push([id,files.get(id).bytes,choose]);return answers.open??true;},
@@ -54,7 +54,16 @@ test('calling off the choice of an app leaves nothing behind',async t=>{
 });
 for(const [choice,left] of [['mine',['edit-1']],['current',['edit-2']],[null,['edit-1']]])test(`a copy with changes nobody sent is only given up when asked to (${choice})`,async t=>{
     const d=desk(t,{answers:{ChooseEdit:choice}});await d.edits.edit(PLACE,d.art);d.files.get('edit-1').changed={hash:'h',size:9};
-    await d.edits.edit(PLACE,d.art);assert.deepEqual([...d.files.keys()],left);assert.deepEqual(d.told,[['ChooseEdit','Boss']]);assert.equal(d.opened.length,choice?2:1);
+    await d.edits.edit(PLACE,d.art);assert.deepEqual([...d.files.keys()],left);assert.deepEqual(d.told,[['ChooseEdit','Boss',true,[]]]);assert.equal(d.opened.length,choice?2:1);
+});
+for(const [choice,left] of [['mine',['edit-1']],['current',['edit-2']],[null,['edit-1']]])test(`a file an app saved beside the copy is not thrown away with it unasked (${choice})`,async t=>{
+    const d=desk(t,{answers:{ChooseEdit:choice}});await d.edits.edit(PLACE,d.art);d.files.get('edit-1').beside=['Boss.af'];
+    await d.edits.edit(PLACE,d.art);assert.deepEqual(d.told,[]);assert.equal(d.opened.length,2);
+    d.art.current={...d.art.current,id:'v7'};await d.edits.edit(PLACE,d.art);assert.deepEqual([...d.files.keys()],left);assert.deepEqual(d.told,[['ChooseEdit','Boss',false,['Boss.af']]]);
+});
+test('a copy its app is writing at that moment is not taken for one without changes',async t=>{
+    const d=desk(t,{answers:{ChooseEdit:null}});await d.edits.edit(PLACE,d.art);d.files.get('edit-1').busy=true;d.art.current={...d.art.current,id:'v7'};
+    await d.edits.edit(PLACE,d.art);assert.deepEqual([...d.files.keys()],['edit-1']);assert.deepEqual(d.told,[['ChooseEdit','Boss',true,[]]]);
 });
 test('every save becomes the version, and saves in one sitting the same one',async t=>{
     const d=desk(t);await d.edits.edit(PLACE,d.art);

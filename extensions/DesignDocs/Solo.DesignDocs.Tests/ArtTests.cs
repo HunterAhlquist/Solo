@@ -170,6 +170,12 @@ public sealed partial class VaultTests
         // The oldest one left, made current, survives the replacements that would have pushed it out.
         var oldest=history.Where(v=>v.Id!=conflict.Id).Last();now=await _writer.PutJson<ArtDto>(url+"/current",new ArtChoice(oldest.Id,now.Current.Id));
         Assert.Contains(await _reader.GetJson<List<ArtVersionDto>>(url+"/versions"),v=>v.Id==oldest.Id);Assert.Equal(oldest.Id,now.Current.Id);
+        // Replaced after that, it is the version before the current one, however long ago it was uploaded.
+        for(var i=0;i<10;i++){now=await ReplaceArt(_writer,vault,art,now.Current.Id);Assert.Contains(await _reader.GetJson<List<ArtVersionDto>>(url+"/versions"),v=>v.Id==oldest.Id);}
+        now=await ReplaceArt(_writer,vault,art,now.Current.Id);Assert.DoesNotContain(await _reader.GetJson<List<ArtVersionDto>>(url+"/versions"),v=>v.Id==oldest.Id);
+        // And the side of a conflict that isn't chosen goes into the history then, not back to when it arrived.
+        (await _writer.DeleteAsync($"{url}/conflicts/{conflict.Id}")).EnsureSuccessStatusCode();
+        history=await _reader.GetJson<List<ArtVersionDto>>(url+"/versions");Assert.Equal(11,history.Count);Assert.Contains(history,v=>v.Id==conflict.Id);
     }
     [SkippableFact]
     public async Task Only_your_own_finished_uploads_in_this_project_can_be_attached()

@@ -43,8 +43,11 @@ class FileEdits {
         }
         const apps = this.read('apps.json');
         this.apps = apps && typeof apps === 'object' && !Array.isArray(apps) ? apps : {};
-        fs.rmSync(path.join(root, 'taken'), { recursive: true, force: true });
-        this.ready = this.sweep();
+        // Tidying that fails is done the next time. Nobody has to go without the rest for it.
+        try {
+            fs.rmSync(path.join(root, 'taken'), { recursive: true, force: true });
+        } catch {}
+        this.ready = this.sweep().catch(() => {});
     }
 
     read(name) {
@@ -64,7 +67,7 @@ class FileEdits {
 
     // One that hasn't got all of its bytes yet isn't worth finding again.
     save() {
-        this.write('edits.json', [...this.edits.values()].filter(edit => edit.sent).map(({ arriving, taken, looked, ...edit }) => edit));
+        this.write('edits.json', [...this.edits.values()].filter(edit => edit.sent).map(({ arriving, taken, looked, announced, busy, ...edit }) => edit));
     }
 
     folder(edit) {
@@ -91,8 +94,20 @@ class FileEdits {
         await this.ready;
         const listed = [];
         for (const edit of [...this.edits.values()].filter(edit => edit.instanceId === instanceId && edit.sent)) {
-            const taken = await this.look(edit, { quiet: true });
-            listed.push({ id: edit.id, name: edit.name, tag: edit.tag, changed: taken });
+            let taken = told(edit), beside = [];
+            try {
+                taken = await this.look(edit, { quiet: true });
+                beside = await this.besides(edit);
+            } catch {
+                // Out of reach. The others are not, and what is in this one has to be asked about.
+                edit.busy = true;
+            }
+            // Changed while nothing was watching, it is the page's to ask about, and this answer is how
+            // it hears of it. A save noticed here first, of a file that is watched, is still to be told.
+            if (!this.watchers.has(edit.id)) {
+                edit.announced = taken?.hash;
+            }
+            listed.push({ id: edit.id, name: edit.name, tag: edit.tag, changed: taken, busy: !!edit.busy, beside });
             this.watch(edit);
             setImmediate(() => this.lookBeside(edit).catch(() => {}));
         }
@@ -191,6 +206,13 @@ class FileEdits {
         edit.touched = Date.now();
         if (edit.taken?.hash === hashed) {
             this.release(edit);
+        } else {
+            // Saved again while that was on its way. Put back to what had been sent before, it looked
+            // like no change then, and is one now.
+            edit.looked = null;
+            if (this.watchers.has(edit.id)) {
+                this.stir(edit);
+            }
         }
         this.save();
     }
@@ -213,6 +235,8 @@ class FileEdits {
         }
         edit.ignored.push(use ? edit.name : name);
         if (use) {
+            // By what was sent of it: saved since, or never sent as it is, it is still somebody's work.
+            edit.left = { ...edit.left, [edit.name]: edit.sent };
             edit.name = name;
             edit.looked = null;
         }
@@ -224,25 +248,53 @@ class FileEdits {
 
     // Deletes it, with anything in it that wasn't sent: the page has asked.
     forget(instanceId, id) {
-        this.remove(this.of(instanceId, id));
+        const edit = this.of(instanceId, id);
+        try {
+            this.remove(edit);
+        } catch {
+            throw new Error(`“${edit.name}” is in use, so it can’t be deleted. Close it in the other app and try again.`);
+        }
         this.save();
+    }
+
+    // What an app or a person put beside the file, whatever was answered about it: nobody has sent
+    // it, and it goes when the folder does. Not a file that one of them took the place of, as long
+    // as that is what the instance has.
+    async besides(edit) {
+        const names = [];
+        for (const name of others(this.folder(edit), edit.name)) {
+            const sent = edit.left && Object.hasOwn(edit.left, name) ? edit.left[name] : null;
+            if (name !== edit.name + '.part' && (!sent || await hash(path.join(this.folder(edit), name)).catch(() => null) !== sent)) {
+                names.push(name);
+            }
+        }
+        return names;
     }
 
     // The names of files with changes the instance hasn't got, which removing it would lose.
     async unsent(instanceId) {
         const names = [];
         for (const edit of [...this.edits.values()].filter(edit => edit.instanceId === instanceId)) {
-            if (await this.look(edit, { quiet: true }).catch(() => null)) {
+            try {
+                if (await this.look(edit, { quiet: true }) || edit.busy) {
+                    names.push(edit.name);
+                }
+                names.push(...await this.besides(edit));
+            } catch {
                 names.push(edit.name);
             }
         }
         return names;
     }
 
-    // The instance itself was removed from this computer.
+    // The instance itself was removed from this computer. What another app still holds goes the next time Solo starts.
     forgetInstance(instanceId) {
         for (const edit of [...this.edits.values()].filter(edit => edit.instanceId === instanceId)) {
-            this.remove(edit);
+            try {
+                this.remove(edit);
+            } catch {
+                edit.discarded = true;
+            }
         }
         this.save();
     }
@@ -295,17 +347,34 @@ class FileEdits {
     }
 
     async compare(edit, { quiet = false } = {}) {
+        const answer = () => {
+            if (!quiet && edit.taken && edit.taken.hash !== edit.announced) {
+                edit.announced = edit.taken.hash;
+                this.send(edit.instanceId, { kind: 'changed', id: edit.id, name: edit.name, tag: edit.tag, changed: told(edit) });
+            }
+            return told(edit);
+        };
         if (!quiet) {
             await this.lookBeside(edit);
         }
         const file = this.file(edit);
-        const now = await stat(file);
-        if (!now || now.size === 0) {
-            // In the middle of being put in the old one's place, or deleted; the folder says when it is back.
-            return null;
+        // `busy` is that there is no telling whether it holds a change: being written, in the middle of
+        // being put in the old one's place, or out of reach. Only a file seen to be what was sent, or
+        // one that is gone from a folder with nothing left in it, has nothing to lose.
+        let now = null;
+        edit.busy = false;
+        try {
+            now = await fs.promises.stat(file);
+            edit.busy = !now.isFile() || now.size === 0;
+        } catch (error) {
+            edit.busy = error.code !== 'ENOENT' || !gone(this.folder(edit));
+        }
+        if (!now || edit.busy) {
+            // The folder says when it is back. A copy taken before is still there to be sent.
+            return answer();
         }
         if (edit.looked && same(edit.looked, now)) {
-            return told(edit);
+            return answer();
         }
         const copy = path.join(this.root, 'taken', crypto.randomUUID());
         let hashed;
@@ -317,12 +386,14 @@ class FileEdits {
             // Held by the app that is writing it.
             await fs.promises.rm(copy, { force: true });
             this.stir(edit);
+            edit.busy = true;
             return told(edit);
         }
         const after = await stat(file);
         if (!after || !same(now, after)) {
             await fs.promises.rm(copy, { force: true });
             this.stir(edit);
+            edit.busy = true;
             return told(edit);
         }
         edit.looked = now;
@@ -331,14 +402,11 @@ class FileEdits {
             if (hashed === edit.sent) {
                 this.release(edit);
             }
-            return told(edit);
+            return answer();
         }
         this.release(edit);
         edit.taken = { path: copy, hash: hashed, size: now.size };
-        if (!quiet) {
-            this.send(edit.instanceId, { kind: 'changed', id: edit.id, name: edit.name, tag: edit.tag, changed: told(edit) });
-        }
-        return told(edit);
+        return answer();
     }
 
     // Some apps can open a format and only save their own beside it.
@@ -357,8 +425,13 @@ class FileEdits {
 
     release(edit) {
         if (edit.taken) {
-            fs.rmSync(edit.taken.path, { force: true });
+            try {
+                fs.rmSync(edit.taken.path, { force: true });
+            } catch {
+                // All of these go when Solo starts.
+            }
             delete edit.taken;
+            delete edit.announced;
         }
     }
 
@@ -366,12 +439,17 @@ class FileEdits {
 
     async sweep() {
         for (const edit of [...this.edits.values()]) {
-            const file = this.file(edit);
-            if (!fs.existsSync(this.folder(edit))) {
-                this.edits.delete(edit.id);
-            } else if (Date.now() - (edit.touched ?? 0) > KEEP && !others(this.folder(edit), edit.name).length
-                && fs.existsSync(file) && await hash(file).catch(() => null) === edit.sent) {
-                this.remove(edit);
+            try {
+                if (!entries(this.folder(edit))) {
+                    this.edits.delete(edit.id);
+                } else if (edit.discarded) {
+                    this.remove(edit);
+                } else if (Date.now() - (edit.touched ?? 0) > KEEP && !others(this.folder(edit), edit.name).length
+                    && await hash(this.file(edit)) === edit.sent) {
+                    this.remove(edit);
+                }
+            } catch {
+                // Out of reach for now, which is no reason to forget it.
             }
         }
         if (!fs.existsSync(this.root)) {
@@ -380,18 +458,32 @@ class FileEdits {
         // What a transfer that never finished left.
         for (const name of fs.readdirSync(this.root)) {
             const left = path.join(this.root, name);
-            if (/^[0-9a-f-]{36}$/.test(name) && !this.edits.has(name) && fs.readdirSync(left).every(file => file.endsWith('.part'))) {
-                fs.rmSync(left, { recursive: true, force: true });
+            try {
+                if (/^[0-9a-f-]{36}$/.test(name) && !this.edits.has(name) && fs.readdirSync(left).every(file => file.endsWith('.part'))) {
+                    fs.rmSync(left, { recursive: true, force: true });
+                }
+            } catch {
+                // It will be there the next time.
             }
         }
         this.save();
     }
 
+    // Known until it is really gone: another app can hold a file open, and what couldn't be
+    // deleted would otherwise be left lying there with nobody to find it again.
     remove(edit) {
+        const watched = this.watchers.has(edit.id);
         this.unwatch(edit);
+        try {
+            fs.rmSync(this.folder(edit), { recursive: true, force: true, maxRetries: 3 });
+        } catch (error) {
+            if (watched) {
+                this.watch(edit);
+            }
+            throw error;
+        }
         this.release(edit);
         this.edits.delete(edit.id);
-        fs.rmSync(this.folder(edit), { recursive: true, force: true });
     }
 
     close() {
@@ -406,9 +498,29 @@ const stat = file => fs.promises.stat(file).then(found => found.isFile() ? found
 const same = (first, second) => first.size === second.size && first.mtimeMs === second.mtimeMs && first.ino === second.ino;
 const typeOf = name => path.extname(name).slice(1).toLowerCase();
 
+// What is in a folder, or null when there is no such folder. That it can't be read is neither.
+function entries(folder) {
+    try {
+        return fs.readdirSync(folder);
+    } catch (error) {
+        if (error.code === 'ENOENT') {
+            return null;
+        }
+        throw error;
+    }
+}
+
+function gone(folder) {
+    try {
+        return !entries(folder)?.length;
+    } catch {
+        return false;
+    }
+}
+
 // Files an artist may have put there themselves, as opposed to what apps and systems leave about.
 function others(folder, name) {
-    return fs.readdirSync(folder).filter(file => file !== name && !file.startsWith('.') && !file.endsWith('~')
+    return (entries(folder) ?? []).filter(file => file !== name && !file.startsWith('.') && !file.endsWith('~')
         && !['thumbs.db', 'desktop.ini'].includes(file.toLowerCase()));
 }
 

@@ -2,11 +2,14 @@ using Solo.DesignDocs.Contracts;
 namespace Solo.DesignDocs.Client;
 
 // One row of the attachments dialog. Targets are the raw embed targets in the open note that
-// resolve to it, so deleting it can remove exactly those embeds.
+// resolve to it, so deleting it can remove exactly those embeds. Art is the artwork as the row shows
+// it: replacing or deleting it from here names that version, whatever has happened to it since.
 public sealed record AttachmentItem(Guid Id,bool Sketch,string Path,string Name,Guid? OwnerId,string? OwnerName,
-    IReadOnlyList<Guid> EmbeddedIn,IReadOnlyList<string> Targets,string? Detail,bool Art=false)
+    IReadOnlyList<Guid> EmbeddedIn,IReadOnlyList<string> Targets,string? Detail,ArtDto? Art=null)
 {
-    public string Kind=>Art?"concept art":Sketch?"sketch":"image";
+    public string Kind=>Art is not null?"concept art":Sketch?"sketch":"image";
+    public AttachmentItem Showing(ArtDto art)=>this with{Name=art.Title,Art=art,
+        Detail=$"{ArtNames.Extension(art.Current.Name).TrimStart('.').ToUpperInvariant()} {AttachmentCatalog.FileSize(art.Current.Size)}".Trim()};
     public bool InThisNote(Guid note)=>OwnerId==note||EmbeddedIn.Contains(note);
 }
 
@@ -55,7 +58,7 @@ public static class AttachmentCatalog
             embeddedIn.TryGetValue(id,out var where)?[..where]:[],targets.TryGetValue(id,out var raws)?raws.Distinct().ToList():[],detail);
         return list.Images.Select(i=>Item(i.Id,false,i.Path,AttachmentPaths.Owner(i.Path) is {} o&&notes.ContainsKey(o)?o:null,i.Width>0?$"{i.Width} × {i.Height}":null))
             .Concat(list.Sketches.Select(s=>Item(s.Id,true,s.Path,s.NoteId,null)))
-            .Concat(list.Art.Select(a=>Item(a.Id,false,a.Path,a.NoteId,$"{ArtNames.Extension(a.Current.Name).TrimStart('.').ToUpperInvariant()} {FileSize(a.Current.Size)}".Trim()) with{Name=a.Title,Art=true}))
+            .Concat(list.Art.Select(a=>Item(a.Id,false,a.Path,a.NoteId,null).Showing(a)))
             .OrderBy(i=>i.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
     }
 }

@@ -188,12 +188,12 @@ Still to do when someone has the apps:
 | Format | Preview |
 |---|---|
 | PNG, JPEG, WebP | The file itself, scaled |
-| PSD | The flattened image inside it, with [ag-psd](https://github.com/Agamnentzar/ag-psd) (MIT). *Verify* memory use on an iPad. |
+| PSD, and PSB in the web client | The flattened image inside it, with [ag-psd](https://github.com/Agamnentzar/ag-psd) (MIT). *Verify* memory use on an iPad. |
 | `.kra`, `.ora` | `mergedimage.png` inside the archive: [Krita](https://docs.krita.org/general_concepts/file_formats/file_kra.html), [OpenRaster](https://www.openraster.org/baseline/file-layout-spec.html) |
 | `.procreate` | `QuickLook/Thumbnail.png` inside the archive |
 | `.af`, `.afphoto`, `.afdesign` | The largest PNG inside the file |
 | TIFF | The file itself in the native app; in the web client the artist adds a PNG |
-| PSB, `.clip`, anything else | The artist adds a PNG |
+| `.clip`, anything else | The artist adds a PNG |
 
 - In the native app, the system's own image decoder reads PSD and TIFF, and ZIPFoundation, already a dependency, reads `.kra` and `.ora`. It needs no new library. A PSD says in its own header whether its flattened image is real (resource 1057); both clients check, since a decoder draws a blank one without complaint.
 - In the web client, previews are made in a worker loaded only when needed, then reduced to 2,560 pixels like `prepareImage` does. The server still never decodes an image.
@@ -304,7 +304,7 @@ Two builds of the same behaviour, because the Mac and Windows apps are different
 - **Move note images** into file storage.
 - **S3-compatible storage**, then Google Drive as a linked source.
 - **Photopea** in a new tab, for editing in a browser. Embedding it would mean loosening the content security policy.
-- Automatic previews for PSB and `.clip`, and for TIFF in the web client.
+- Automatic previews for `.clip`, for TIFF in the web client, and for PSB in the native app.
 
 ## Order
 

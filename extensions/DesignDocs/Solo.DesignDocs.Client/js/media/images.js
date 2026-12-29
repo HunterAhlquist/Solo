@@ -47,13 +47,13 @@ export class Images {
     async remove(reference) {
         if(!this.canWrite||this.disposed)return false;
         // Taken before the dialog opens: what the person is looking at is what they delete.
-        const shown=this.identities.get(reference.path);
+        const shown=this.identities.get(reference.path),version=isArt(reference.path)?this.art.get(reference.path)?.version:null;
         const choice=await this.bridge.invokeMethodAsync('ConfirmRemoveAttachment',reference.path,!!reference.sketch);
         if(choice!=='remove'&&choice!=='delete'||!this.canWrite||this.disposed)return false;
         if(choice==='delete'){
             // Check the embed first: deleting and then failing to remove it would leave a broken embed.
             if(this.actions.removable&&!this.actions.removable(reference)){this.status('Attachment changed elsewhere. Reopen the viewer to remove it.');return false;}
-            if(!await this.bridge.invokeMethodAsync('DeleteAttachment',reference.path,!!reference.sketch,shown??null)||this.disposed)return false;
+            if(!await this.bridge.invokeMethodAsync('DeleteAttachment',reference.path,!!reference.sketch,shown??null,version??null)||this.disposed)return false;
             // Other embeds of the same file show it as unavailable; the open viewer moves on by itself.
             this.refresh(path=>path===reference.path,false);
             this.actions.remove?.(reference);return true;

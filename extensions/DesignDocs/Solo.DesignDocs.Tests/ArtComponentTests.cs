@@ -32,6 +32,7 @@ public sealed class ArtComponentTests : ComponentTestBase
         _http.RouteJson("api/users/me",new UserDto(_me,"alex@example.test","Alex",null,admin));
         _http.Route("colors",HttpStatusCode.OK,()=>new ColorDto(Guid.NewGuid(),0),HttpMethod.Post);_http.Route("colors",HttpStatusCode.OK,()=>Array.Empty<ColorDto>(),HttpMethod.Get);
         _http.Route($"vaults/{_vault}/art",HttpStatusCode.OK,()=>new ArtListDto(available,500,[_art]),HttpMethod.Get);
+        _http.Route($"vaults/{_vault}/attachments",HttpStatusCode.OK,()=>new AttachmentListDto([],[],new Dictionary<Guid,string[]>()){Art=[_art]},HttpMethod.Get);
         _http.RouteJson($"vaults/{_vault}",new TreeDto(new(_vault,"Design",false,null,1),[],[new(_note,_vault,null,"Note","","0",[],null,null,1)]));
         _http.RouteJson($"api/projects/{_project}",new{id=_project,name="Game",members=new[]{new{id=Guid.NewGuid(),userId=_ana,email="ana@example.test",displayName="Ana"}}});
         Services.AddSingleton<ISoloClientApi>(_http.CreateClient());Services.AddSingleton<ISoloLiveTopics>(_live);
@@ -160,8 +161,50 @@ public sealed class ArtComponentTests : ComponentTestBase
         await _dialogs.FindAll("button").Single(b=>b.TextContent.Trim()=="Delete permanently").ClickAsync(new());
         _dialogs.WaitForAssertion(()=>Assert.Contains("with all its versions",_dialogs.Markup));
         await _dialogs.FindAll("button").Last(b=>b.TextContent.Trim()=="Delete permanently").ClickAsync(new());Assert.Equal("delete",await asking);
-        Assert.True(await cut.InvokeAsync(()=>cut.Instance.DeleteAttachment(_art.Path,false,_art.Id.ToString())));
+        Assert.True(await cut.InvokeAsync(()=>cut.Instance.DeleteAttachment(_art.Path,false,_art.Id.ToString(),4)));
         Assert.Contains($"DELETE {Root}/art/{_art.Id}?version=4",_http.Paths);
+        Assert.False(await cut.InvokeAsync(()=>cut.Instance.DeleteAttachment(_art.Path,false,_art.Id.ToString(),null)));
+        Assert.Single(_http.Paths,p=>p.StartsWith("DELETE"));
+    }
+    private async Task<Task> OpenAttachments(IRenderedComponent<NoteEditor> cut)
+    {
+        _js.Setup<string[]>("embedTargets").SetResult([]);
+        var opening=cut.Find("[aria-label=\"Attachments\"]").ClickAsync(new());_dialogs.WaitForAssertion(()=>Assert.Single(_dialogs.FindAll(".design-docs-attachment-row")));
+        await Task.Yield();return opening;
+    }
+    [Fact]
+    public async Task Art_replaced_after_the_list_was_opened_is_replaced_as_the_version_listed()
+    {
+        var boss=Boss();var cut=Mount();var opening=await OpenAttachments(cut);
+        _art=boss with{Current=Version(_ana),Version=9};await cut.InvokeAsync(Live);
+        await _dialogs.Find("[aria-label=\"Replace Boss\"]").ClickAsync(new());await opening;
+        var shown=JsonSerializer.SerializeToElement(Assert.Single(_js.Invocations,i=>i.Identifier=="replaceArt").Arguments[0],Web);
+        Assert.Equal(boss.Current.Id,shown.GetProperty("current").GetProperty("id").GetGuid());
+    }
+    [Fact]
+    public async Task Art_changed_after_the_list_was_opened_is_not_deleted_until_it_was_seen()
+    {
+        var boss=Boss();var cut=Mount(routes:()=>{
+            _http.Route($"/art/{boss.Id}?version=4",HttpStatusCode.Conflict,new{title=DocProblems.ContentChanged,detail="Refresh and try again."},HttpMethod.Delete);
+            _http.Route($"/art/{boss.Id}?version=9",HttpStatusCode.NoContent,(object?)null,HttpMethod.Delete);});
+        var opening=await OpenAttachments(cut);
+        async Task Delete(bool refused=false){var deleting=_dialogs.Find("[aria-label^=\"Delete \"]").ClickAsync(new());_dialogs.WaitForAssertion(()=>DialogButton("Delete permanently"));await DialogButton("Delete permanently").ClickAsync(new());if(refused){_dialogs.WaitForAssertion(()=>Assert.Contains("changed after you opened it",_dialogs.Markup));await DialogButton("OK").ClickAsync(new());}await deleting;}
+        _art=boss with{Title="Boss, repainted",Current=Version(_ana,"b.kra"),Version=9};await cut.InvokeAsync(Live);await Delete(refused:true);
+        Assert.Contains($"DELETE {Root}/art/{boss.Id}?version=4",_http.Paths);
+        var row=Assert.Single(_dialogs.FindAll(".design-docs-attachment-row"));Assert.Contains("Boss, repainted",row.TextContent);Assert.Contains("KRA",row.TextContent);
+        await Delete();Assert.Contains($"DELETE {Root}/art/{boss.Id}?version=9",_http.Paths);
+        _dialogs.WaitForAssertion(()=>Assert.Empty(_dialogs.FindAll(".design-docs-attachment-row")));
+        await DialogButton("Close").ClickAsync(new());await opening;
+    }
+    [Fact]
+    public async Task Art_renamed_in_the_list_can_be_deleted_from_it()
+    {
+        var boss=Boss();var cut=Mount(routes:()=>{_http.Route($"/art/{boss.Id}",HttpStatusCode.OK,()=>_art=boss with{Title="Ogre",Version=5},HttpMethod.Put);_http.Route("/art/",HttpStatusCode.NoContent,(object?)null,HttpMethod.Delete);});
+        var opening=await OpenAttachments(cut);var renaming=_dialogs.Find("[aria-label=\"Rename Boss\"]").ClickAsync(new());
+        _dialogs.WaitForAssertion(()=>Assert.Single(_dialogs.FindAll("input[value=\"Boss\"]")));await _dialogs.Find("input[value=\"Boss\"]").InputAsync(new(){Value="Ogre"});
+        await _dialogs.FindAll("button").Last(b=>b.TextContent.Trim() is "Save" or "Rename" or "OK").ClickAsync(new());await renaming;
+        var deleting=_dialogs.Find("[aria-label=\"Delete Ogre\"]").ClickAsync(new());_dialogs.WaitForAssertion(()=>DialogButton("Delete permanently"));await DialogButton("Delete permanently").ClickAsync(new());await deleting;
+        Assert.Contains($"DELETE {Root}/art/{boss.Id}?version=5",_http.Paths);await DialogButton("Close").ClickAsync(new());await opening;
     }
     [Fact]
     public async Task History_lists_who_and_when_and_makes_an_older_version_current()

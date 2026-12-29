@@ -200,6 +200,8 @@ final class ArtEditing {
     @ObservationIgnored private var looked: [UUID: Stamp] = [:]
     @ObservationIgnored private var stirred: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var saves: [UUID: Task<Void, Never>] = [:]
+    /// Put back to what the instance had while a save was on its way: no change then, and one once that arrives.
+    @ObservationIgnored private var undone: Set<UUID> = []
     @ObservationIgnored private var again: [UUID: CheckedContinuation<Bool, Never>] = [:]
     /// Those whose picture staying as it was has been explained.
     @ObservationIgnored private var told: Set<UUID> = []
@@ -349,6 +351,7 @@ final class ArtEditing {
         looked[id] = now
         if hash == edit.sent {
             try? FileManager.default.removeItem(at: folder)
+            if saves[id] != nil { undone.insert(id) }
             if row(id)?.state == .changed { rows.removeAll { $0.id == id } }
         } else if asking {
             try? FileManager.default.removeItem(at: folder)
@@ -424,6 +427,10 @@ final class ArtEditing {
                 if !Task.isCancelled {
                     rows.removeAll { $0.id == id }
                     saves[id] = nil
+                    if undone.remove(id) != nil {
+                        looked[id] = nil
+                        stir(id)
+                    }
                     // Something else may have been waiting for the place.
                     if let edit = edit(id), let file = place(edit) { lookBeside(edit, file.deletingLastPathComponent()) }
                 }

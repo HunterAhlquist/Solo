@@ -27,9 +27,9 @@ internal static class DocDialogs
         return await d.Result is {Canceled:false,Data:string choice}?choice:null;
     }
     // For art with changes on this computer that were never uploaded: go on with "mine", or start over from the "current" version.
-    public static async Task<string?> ChooseEdit(IDialogService dialogs,string title)
+    public static async Task<string?> ChooseEdit(IDialogService dialogs,string title,bool changed,IReadOnlyList<string> beside)
     {
-        var d=await dialogs.ShowAsync<EditChoiceDialog>("Changes that weren’t uploaded",new DialogParameters<EditChoiceDialog>{{x=>x.Title,title}});
+        var d=await dialogs.ShowAsync<EditChoiceDialog>("Changes that weren’t uploaded",new DialogParameters<EditChoiceDialog>{{x=>x.Title,title},{x=>x.Changed,changed},{x=>x.Beside,beside}});
         return await d.Result is {Canceled:false,Data:string choice}?choice:null;
     }
     // Whether the originals are kept on this device too; null when the download was called off.
@@ -48,5 +48,11 @@ internal static class DocDialogs
     {
         var d=await dialogs.ShowAsync<DocConfirmDialog>(title,new DialogParameters<DocConfirmDialog>{{x=>x.Message,message},{x=>x.ConfirmText,action},{x=>x.ConfirmColor,color}});
         return await d.Result is {Canceled:false};
+    }
+    // For what must be seen above the attachment viewer, which dims a snackbar and can cover it.
+    public static async Task Tell(IDialogService dialogs,string title,string message)
+    {
+        var d=await dialogs.ShowAsync<DocConfirmDialog>(title,new DialogParameters<DocConfirmDialog>{{x=>x.Message,message},{x=>x.ConfirmText,"OK"},{x=>x.ConfirmColor,Color.Primary},{x=>x.Tells,true}});
+        await d.Result;
     }
 }

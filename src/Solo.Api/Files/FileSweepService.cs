@@ -52,6 +52,7 @@ public sealed class FileSweepService(
         {
             return;
         }
+        store.CreateFolders();
 
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<SoloDbContext>();
@@ -95,6 +96,10 @@ public sealed class FileSweepService(
         // none did. A folder with no row goes too: its project was deleted.
         foreach (var id in store.IdleUploads(now - IdleUpload))
         {
+            if (!store.IsIdle(id, now - IdleUpload))
+            {
+                continue;
+            }
             await db.FileUploads.Where(f => f.Id == id).ExecuteDeleteAsync(ct);
             store.RemoveUpload(id);
         }

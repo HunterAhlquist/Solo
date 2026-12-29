@@ -30,4 +30,7 @@ public sealed class ConceptArtVersion
     public bool IsConflict { get; set; }
     public Guid CreatedBy { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    // When it was last put aside: replaced, or not chosen in a conflict. The history keeps the last
+    // ones by this and not by their age, since an old version can have been the current one all along.
+    public DateTimeOffset? LeftAt { get; set; }
 }

@@ -116,25 +116,27 @@
     // The id is the attachment the viewer loaded and showed when the person chose to delete it.
     // A path is never resolved again here: if that attachment is gone, a fallback match could be
     // another note's file of the same name. The embed is removed afterwards, so a refusal leaves
-    // the note unchanged.
-    [JSInvokable] public async Task<bool> DeleteAttachment(string path,bool sketch,string? id){
+    // the note unchanged. `version` is that of the art they saw. Deleting takes every version with it, so
+    // one that somebody has replaced since is refused, and shown as it is now, instead of deleted unseen.
+    [JSInvokable] public async Task<bool> DeleteAttachment(string path,bool sketch,string? id,uint? version=null){
         if(!CanWrite)return false;
-        if(!Guid.TryParse(id,out var target)){await Status("This attachment hasn’t loaded, so it can’t be deleted. Remove it from the note instead.");return false;}
+        if(!Guid.TryParse(id,out var target)||IsArt(path)&&version is null){await Status("This attachment hasn’t loaded, so it can’t be deleted. Remove it from the note instead.");return false;}
         try{
             if(sketch){
                 var found=(await Api.GetAsync<List<SketchDto>>(SketchRoot)).SingleOrDefault(s=>s.Id==target);
                 if(found is null){await Status("This sketch was already deleted.");return false;}
                 await Api.SendAsync(HttpMethod.Delete,$"{SketchRoot}/{found.Id}?version={found.Version}");
             }else if(IsArt(path)){
-                _art=null;var found=(await ArtList()).Art.SingleOrDefault(a=>a.Id==target);
-                if(found is null){await Status("This concept art was already deleted.");return false;}
-                await Api.SendAsync(HttpMethod.Delete,$"{ArtRoot}/{found.Id}?version={found.Version}");
+                try{await Api.SendAsync(HttpMethod.Delete,$"{ArtRoot}/{target}?version={version}");}finally{_art=null;}
             }else{
                 var found=(await Api.GetAsync<List<ImageDto>>(ImageRoot)).SingleOrDefault(i=>i.Id==target);
                 if(found is null){await Status("This image was already deleted.");return false;}
                 await Api.SendAsync(HttpMethod.Delete,$"{ImageRoot}/{found.Id}?version={found.Version}");
             }
             return true;
+        }catch(SoloApiException e)when(IsArt(path)&&e.StatusCode is HttpStatusCode.Conflict&&e.Title==DocProblems.ContentChanged){
+            await ArtChanged(path);
+            await DocDialogs.Tell(Dialogs,"Not deleted","This concept art changed after you opened it. Look at the new version before you delete it.");return false;
         }catch(SoloApiException e){await Status(e.StatusCode==HttpStatusCode.NotFound?"This attachment was already deleted.":e.Message);return false;}
     }
     private string VaultRoot=>$"api/ext/design-docs/projects/{ProjectId}/vaults/{Note.VaultId}";
@@ -153,22 +155,28 @@
                 case "insert":await _editor.InvokeVoidAsync("insert",$"![[{path}]]");break;
                 case "view":await _editor.InvokeVoidAsync("view",path,choice.Item.Sketch);break;
                 case "edit":await OpenSketch(path[..^7]);break;
+                case "replace" when choice.Item.Art is {} art:await _editor.InvokeVoidAsync("replaceArt",await ArtShown(art));break;
                 case "replace":await _editor.InvokeVoidAsync("replaceImage",path);break;
             }
         }catch(SoloApiException e){await Status(e.Message);}
     }
-    private async Task<bool> DeleteListed(AttachmentItem item){
+    private async Task<AttachmentItem?> DeleteListed(AttachmentItem item){
         var others=item.EmbeddedIn.Count(n=>n!=Note.Id);
         var where=item.EmbeddedIn.Count==0?"It isn’t embedded in any note.":
             (item.EmbeddedIn.Contains(Note.Id)?"Its embeds in this note are removed. ":"")+(others>0?$"{others} other {(others==1?"note shows":"notes show")} it as unavailable.":"");
         if(!await DocDialogs.Confirm(Dialogs,"Delete "+item.Kind,
-            $"Delete “{item.Name}” permanently? It is deleted from the vault{(item.Art?" with all its versions":"")} and cannot be recovered. {where}".TrimEnd(),"Delete permanently"))return false;
-        if(!await DeleteAttachment(item.Path,item.Sketch,item.Id.ToString()))return false;
+            $"Delete “{item.Name}” permanently? It is deleted from the vault{(item.Art is not null?" with all its versions":"")} and cannot be recovered. {where}".TrimEnd(),"Delete permanently"))return item;
+        if(!await DeleteAttachment(item.Path,item.Sketch,item.Id.ToString(),item.Art?.Version))return item.Art is null?item:await Listed(item);
         if(_editor is not null&&!_disposed){
             if(item.Targets.Count>0)await _editor.InvokeVoidAsync("removeEmbeds",item.Targets);
             await _editor.InvokeVoidAsync("forget",item.Path);
         }
-        return true;
+        return null;
+    }
+    // The row of an artwork as that is now, for the person to look at before they try again.
+    private async Task<AttachmentItem?> Listed(AttachmentItem item){
+        try{return (await ArtList()).Art.SingleOrDefault(a=>a.Id==item.Id) is {} art?item.Showing(art):null;}
+        catch(Exception e)when(e is SoloApiException or HttpRequestException){return item;}
     }
     // The viewer offers a way to the note an attachment was created in, when that isn't this note.
     [JSInvokable] public async Task<object?> AttachmentOwner(string path,bool sketch,string? id){
@@ -283,9 +291,11 @@
     }
     private async Task<object> ArtVersion(ArtVersionDto v)=>new{v.Id,v.FileId,v.PreviewFileId,v.Name,v.Size,author=await Name(v.CreatedBy),mine=v.CreatedBy==_me?.Id};
     [JSInvokable] public async Task<object?> Art(string path){
-        if(await FindArt(path) is not {} art)return null;
+        return await FindArt(path) is {} art?await ArtShown(art):null;
+    }
+    private async Task<object> ArtShown(ArtDto art){
         var conflicts=new List<object>();foreach(var v in art.Conflicts)conflicts.Add(await ArtVersion(v));
-        return new{art.Id,art.Title,art.FileName,current=await ArtVersion(art.Current),conflicts};
+        return new{art.Id,art.Title,art.FileName,art.Version,current=await ArtVersion(art.Current),conflicts};
     }
     public sealed record ArtResult(string? Path,string? Error=null);
     // The answer carries the error: an exception would reach the script with its stack trace for a message.
@@ -316,12 +326,12 @@
             if(_editor is not null&&!_disposed)await _editor.InvokeVoidAsync("artChanged",art.Path);
         }catch(Exception e)when(e is SoloApiException or HttpRequestException){Snackbar.Add(e.Message,Severity.Error);}
     }
-    private async Task<string?> RenameListed(AttachmentItem item){
+    private async Task<AttachmentItem> RenameListed(AttachmentItem item){
         try{
-            _art=null;var art=(await ArtList()).Art.SingleOrDefault(a=>a.Id==item.Id);if(art is null){Snackbar.Add("This concept art was deleted.",Severity.Info);return null;}
-            var title=await DocDialogs.Name(Dialogs,"Rename concept art",art.Title);if(title is null)return null;
-            var renamed=await Api.SendAsync<ArtDto>(HttpMethod.Put,$"{ArtRoot}/{art.Id}",new ArtTitle(title,art.Version));_art=null;return renamed.Title;
-        }catch(Exception e)when(e is SoloApiException or HttpRequestException){Snackbar.Add(e.Message,Severity.Error);return null;}
+            _art=null;var art=(await ArtList()).Art.SingleOrDefault(a=>a.Id==item.Id);if(art is null){Snackbar.Add("This concept art was deleted.",Severity.Info);return item;}
+            var title=await DocDialogs.Name(Dialogs,"Rename concept art",art.Title);if(title is null)return item.Showing(art);
+            var renamed=await Api.SendAsync<ArtDto>(HttpMethod.Put,$"{ArtRoot}/{art.Id}",new ArtTitle(title,art.Version));_art=null;return item.Showing(renamed);
+        }catch(Exception e)when(e is SoloApiException or HttpRequestException){Snackbar.Add(e.Message,Severity.Error);return item;}
     }
     private async Task NewSketch(){var name=await DocDialogs.Name(Dialogs,"New sketch");if(name is null||_editor is null)return;
         try{var sketch=await Api.SendAsync<SketchDto>(HttpMethod.Post,$"api/ext/design-docs/projects/{ProjectId}/vaults/{Note.VaultId}/sketches/notes/{Note.Id}",new NameRequest(name));
