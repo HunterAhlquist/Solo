@@ -63,19 +63,21 @@ public static class ModelErrors
     public static bool MayBeForPictures(Exception error) =>
         (int?)Status(error) is 400 or 413 or 415 or 422 && Said(error)?.Contains("credit balance", StringComparison.OrdinalIgnoreCase) != true;
 
-    /// <summary>The same from a server of one's own, where a picture it can't take is as often a fault of the server's.</summary>
+    /// <summary>
+    /// The same from a server of one's own, where a picture it can't take is as often a fault of the server's,
+    /// or the end of it: then there is no status at all.
+    /// </summary>
     public static bool MayBeForPictures(Exception error, AssistantSettings settings) =>
         MayBeForPictures(error) || SaysPictures(error, settings.Model) ||
-        (ModelClients.IsOwnServer(settings) && (error is ModelStreamException || (int?)Status(error) >= 500));
+        (ModelClients.IsOwnServer(settings) && !IsBusy(error) && (Status(error) is null || (int?)Status(error) >= 500));
 
-    /// <summary>
-    /// Whether it came of what was asked at all: not of the key, the account, the model's name, a limit, or of
-    /// nobody being there.
-    /// </summary>
+    /// <summary>Whether it can have come of what was asked: not of the key, the account, the model's name or how busy it is.</summary>
     public static bool MayBeForWhatWasSent(Exception error) =>
-        (error is ModelStreamException || Status(error) is { } status and not (HttpStatusCode.Unauthorized or HttpStatusCode.PaymentRequired
-            or HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.TooManyRequests)) &&
+        !IsBusy(error) && Status(error) is not (HttpStatusCode.Unauthorized or HttpStatusCode.PaymentRequired or HttpStatusCode.Forbidden or HttpStatusCode.NotFound) &&
         Said(error)?.Contains("credit balance", StringComparison.OrdinalIgnoreCase) != true;
+
+    /// <summary>Over in a minute, and the same for any question. 529 is Anthropic's own for it.</summary>
+    private static bool IsBusy(Exception error) => (int?)Status(error) is 429 or 503 or 529;
 
     /// <summary>
     /// Whether an error is about pictures, whatever its status: llama.cpp has 500 for it, and OpenRouter 404.

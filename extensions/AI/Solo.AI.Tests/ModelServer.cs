@@ -33,7 +33,7 @@ public sealed class ModelServer : IAsyncDisposable
 
     /// <summary>
     /// What it refuses everything with a picture in it with, however often it is asked: the library asks again
-    /// by itself after some of these, and a server that can't take a picture can't the second time either.
+    /// by itself after some of these, and a server that can't take a picture can't the second time either. With 0 it hangs up instead, as one that a picture has brought down.
     /// </summary>
     public int? NoPictures { get; set; }
 
@@ -77,6 +77,12 @@ public sealed class ModelServer : IAsyncDisposable
 
             if (server.NoPictures is { } status && asked.ToJsonString().Contains("image_url", StringComparison.Ordinal))
             {
+                if (status == 0)
+                {
+                    context.Abort();
+                    return;
+                }
+
                 context.Response.StatusCode = status;
                 await context.Response.WriteAsJsonAsync(new { error = new { message = "cannot decode it" } });
             }
@@ -132,6 +138,9 @@ public sealed class ModelServer : IAsyncDisposable
         });
         await EndAsync(context, finish);
     });
+
+    /// <summary>Begins to answer, and stops there.</summary>
+    public ModelServer BreaksOff() => Then((_, context) => SendAsync(context, new() { ["role"] = "assistant", ["content"] = "" }));
 
     public ModelServer Refuses(int status, string message) => Then((_, context) =>
     {
