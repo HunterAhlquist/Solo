@@ -58,7 +58,12 @@ internal static class SketchReader
         {
             throw new SketchTooLargeException(e);
         }
-        catch (Exception e) when (e is JintException or JsonException or InsufficientExecutionStackException && !ct.IsCancellationRequested)
+        // The library has an exception of its own for this, which would be taken for a fault of the server's.
+        catch (JintException e) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(e.Message, e, ct);
+        }
+        catch (Exception e) when (e is JintException or JsonException or InsufficientExecutionStackException)
         {
             throw new SketchDamagedException(e);
         }

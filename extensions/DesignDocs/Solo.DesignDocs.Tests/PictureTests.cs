@@ -69,6 +69,19 @@ public sealed partial class VaultTests
         Assert.Equal(picture.Data, (await Picture(note.Id, Uri.EscapeDataString(sketch.Path) + "|400")).Data);
     }
 
+    // Whoever asked has gone. Anything but this is logged as a fault of the server's.
+    [SkippableFact]
+    public async Task A_drawing_nobody_waits_for_ends_as_a_cancellation()
+    {
+        // The host has the package loaded once it has answered, and the tests don't reference it.
+        postgres.SkipUnlessDockerAvailable(); await Vault();
+        var package = System.Runtime.Loader.AssemblyLoadContext.All.SelectMany(c => c.Assemblies).First(a => a.GetName().Name == "Solo.DesignDocs");
+        var read = package.GetType("Solo.DesignDocs.Drawing.SketchReader", true)!.GetMethod("Read")!;
+        var updates = Drawn.Updates.Select(Convert.FromBase64String).ToArray();
+        Assert.ThrowsAny<OperationCanceledException>(() => read.Invoke(null, System.Reflection.BindingFlags.DoNotWrapExceptions, null,
+            [updates, "A4", "portrait", "empty", TimeSpan.FromSeconds(10), new CancellationToken(true)], null));
+    }
+
     [SkippableFact]
     public async Task What_a_sketch_says_is_drawn_and_told()
     {
