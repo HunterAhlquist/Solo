@@ -54,6 +54,10 @@
   <PropertyGroup>
     <DesignDocsProject>..\..\DesignDocs\Solo.DesignDocs\Solo.DesignDocs.csproj</DesignDocsProject>
     <DesignDocsClientProject>..\..\DesignDocs\Solo.DesignDocs.Client\Solo.DesignDocs.Client.csproj</DesignDocsClientProject>
+    <!-- A solution build otherwise builds a project that isn't in the solution
+         as Debug, however the rest is built, and the copy below then looks for
+         a Release assembly nobody made. -->
+    <ShouldUnsetParentConfigurationAndPlatform>false</ShouldUnsetParentConfigurationAndPlatform>
   </PropertyGroup>
 
   <ItemGroup Condition="Exists('$(DesignDocsProject)')">
