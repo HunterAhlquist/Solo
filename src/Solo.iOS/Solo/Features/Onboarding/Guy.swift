@@ -5,6 +5,8 @@ import SwiftUI
 // having it: it is in the mark on the first screen, says what an instance is on the
 // second, and comes to rest beside "Restart Onboarding" on the third.
 //
+// It is also the Assistant's (`AssistantFace`), which has two more things for it to do.
+//
 // It is drawn in Aseprite (`Models/SoloGuy.aseprite`, sixteen points square, a few frames
 // tagged by what the face is doing), and that drawing is all there is of it. The app reads
 // the file itself, and makes the face it shows in 3D by raising each frame's outline off
@@ -196,6 +198,9 @@ nonisolated enum GuyPose: Equatable, Sendable {
     case talk(open: Bool)
     /// Somebody has hold of it, or has only just let go.
     case tap
+    /// The Assistant's own: looking back over old conversations, and one of its thinking faces.
+    case remembering
+    case thinking(Int)
 }
 
 enum Guy {
@@ -207,15 +212,18 @@ enum Guy {
     /// Which frame of the drawing a pose is: the tag's first frame, or its second for the
     /// half of it that is a blink or an open mouth.
     nonisolated static func frame(for pose: GuyPose, in sheet: AsepriteSheet) -> Int {
-        func tagged(_ name: String, second: Bool) -> Int {
+        func tagged(_ name: String, second: Bool) -> Int { tagged(name, second ? 1 : 0) }
+        func tagged(_ name: String, _ number: Int) -> Int {
             guard let frames = sheet.tags[name] else { return 0 }
-            return second && frames.count > 1 ? frames.lowerBound + 1 : frames.lowerBound
+            return min(frames.lowerBound + number, frames.upperBound)
         }
         switch pose {
         case .smile: return tagged("Smile", second: false)
         case .idle(let blinking): return tagged("Idle", second: blinking)
         case .talk(let open): return tagged("Talk", second: open)
         case .tap: return tagged("Tap", second: false)
+        case .remembering: return tagged("Remembering", second: false)
+        case .thinking(let number): return tagged("Thinking", number)
         }
     }
 
@@ -359,6 +367,8 @@ enum Guy {
 struct GuyMark: View {
     @Environment(\.colorScheme) private var scheme
     var pose = GuyPose.smile
+    /// In place of the face's own light: in a bar it is the colour of the bar's other buttons.
+    var colour: Color?
 
     var body: some View {
         Canvas { context, size in
@@ -372,7 +382,7 @@ struct GuyMark: View {
                     squares.addRect(CGRect(x: origin.x + CGFloat(x) * point, y: origin.y + CGFloat(y) * point, width: point, height: point))
                 }
             }
-            context.fill(squares, with: .color(Guy.colour(dark: scheme == .dark).color))
+            context.fill(squares, with: .color(colour ?? Guy.colour(dark: scheme == .dark).color))
         }
         .aspectRatio(Guy.size.width / Guy.size.height, contentMode: .fit)
         .accessibilityHidden(true)

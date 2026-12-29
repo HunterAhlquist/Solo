@@ -263,6 +263,50 @@ final class APIClient {
         return http
     }
 
+    // MARK: Events
+
+    /// Sends a request that is answered a piece at a time, for as long as the answer is being
+    /// made. Cancelling the task that reads it closes the connection.
+    func events(_ method: String, _ path: String, body: (any Encodable & Sendable)? = nil) -> AsyncThrowingStream<ServerSentEvent, any Error> {
+        var request = request(method, path, body: body)
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        // Counted from the last sign of life, which an instance with nothing to tell still gives.
+        request.timeoutInterval = 60
+        let asked = request
+        return AsyncThrowingStream { continuation in
+            let reading = Task {
+                do {
+                    let (bytes, response) = try await reaching { try await session.bytes(for: asked) }
+                    var refusal = Data()
+                    if (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) != true {
+                        for try await byte in bytes.prefix(65_536) { refusal.append(byte) }
+                    }
+                    let head = try answered(response, refusal, to: asked)
+                    // A page from whatever is between here and the instance. Read as events it would be none
+                    // at all, which looks like an answer that was lost on the way.
+                    guard head.mimeType == "text/event-stream" else {
+                        throw APIError(status: head.statusCode, title: "Not a stream",
+                                       detail: "Something between this device and \(host) answered in its place. Check the connection and try again.")
+                    }
+                    try await Self.read(bytes, into: continuation)
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in reading.cancel() }
+        }
+    }
+
+    /// Off the main actor: it is a loop over every byte.
+    @concurrent private nonisolated static func read(
+        _ bytes: URLSession.AsyncBytes, into continuation: AsyncThrowingStream<ServerSentEvent, any Error>.Continuation) async throws {
+        var reader = ServerSentEventReader()
+        for try await byte in bytes {
+            if let event = reader.take(byte) { continuation.yield(event) }
+        }
+    }
+
     // MARK: Large files
 
     /// Sends a file's bytes from memory a piece at a time (FileStorage.swift), telling how much of them has gone.

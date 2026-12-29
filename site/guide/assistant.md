@@ -8,15 +8,15 @@ lede: Ask what to do next, what blocks a task, or what a design doc says. The As
 
 ## Ask a question
 
-1. Select the face in the app bar.
+1. Select the face in the app bar. In the [app for iPhone](app.md), select the **Assistant** tab.
 2. Type your question.
-3. Press Enter.
+3. Press Enter. In the app for iPhone and iPad, select **Send**.
 
 The Assistant looks up what it needs and then answers. A line with an icon shows each thing that it looked up. Task numbers in the answer are links.
 
-The Assistant knows which page you are on. On a board, you can ask about "this board".
+The Assistant knows which page you are on. On a board, you can ask about "this board". On an iPhone, it knows the page that you came from.
 
-- To add to your question while the Assistant works, type more and press Enter. The Assistant reads it at its next step.
+- To add to your question while the Assistant works, type more and send it. The Assistant reads it at its next step.
 - To stop the answer, clear the box and select **Stop**. Solo keeps the part that you have.
 - To start again, select **New chat**.
 - To open an earlier chat, select **History**.

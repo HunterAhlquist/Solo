@@ -82,6 +82,7 @@ struct RootView: View {
                     // Out of reach when it was last in front: it may not be now.
                     if model.session?.offlineMode == true { await model.session?.checkConnection() }
                     await model.session?.notifications.refresh()
+                    await model.session?.lookForAssistant()
                     await model.refreshElsewhere()
                     // A theme change isn't announced to anyone, so coming back to the app is when it is noticed.
                     if let api = model.session?.api {

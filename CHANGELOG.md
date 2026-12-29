@@ -45,6 +45,8 @@ Update the server first, and then its extensions. The database is upgraded on th
 - Security updates: ASP.NET Core and EF Core 10.0.16, which fix a denial of service in request validation (GHSA-rqwp-67g9-2w53), and `Microsoft.Bcl.Cryptography` 10.0.16, which fixes one in reading crafted JSON or CBOR (GHSA-jhxf-6qff-p2jg).
 
 ### Desktop
+- The app for iPhone, iPad and Mac has the Assistant of the Solo AI extension, once your instance has a model for it. On an iPhone it is a tab, and the inbox moves to a bell at the top of the page. On an iPad and a Mac, select the face in the bar, and the chat opens over the page.
+- Tables in the app for iPhone, iPad and Mac have room around their text, and a heading row that stands out.
 - Notifications from your instance show as system notifications while the app is open.
 - Every instance signs in through its sign-in page in the browser or the macOS sign-in sheet, whatever its provider, so a Microsoft or generic instance signs in as a Google one does. Settings no longer lists a per-app OIDC redirect URI: the instance's `/desktop-auth` address replaces it.
 - The app for Mac chooses pictures — a project's icon, a background, a picture for a note or one to replace — in the Finder's open panel, from anywhere on the Mac, where it offered the Photos library alone.
