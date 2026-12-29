@@ -334,7 +334,7 @@ import ZIPFoundation
         #expect(!vaults.refuses(UUID()))
     }
 
-    @Test(arguments: [true, false]) func aDesignDocRefusesByHowItStandsHere(_ closed: Bool) throws {
+    @Test(arguments: [true, false], [true, false]) func aDesignDocRefusesByHowItStandsHere(_ closed: Bool, _ rejected: Bool) throws {
         let id = UUID(), project = UUID()
         // As the instance last had it: the other way round.
         let tree = DocTree(vault: DocVault(id: id, name: "Bible", isClosed: !closed, closedAt: nil, version: 1), folders: [], notes: [])
@@ -342,9 +342,10 @@ import ZIPFoundation
         let vault = OfflineVault(id: id, projectId: project, projectAlias: "game", name: "Bible", ready: true, canWrite: closed, base: base)
         var command = OfflineCommand(vaultId: id, entity: .vault, action: .update, targetId: id, version: 1, name: "Bible")
         command.isClosed = closed
+        command.error = rejected ? "Changed elsewhere." : nil
         let (vaults, root) = try vaults(vault, [command])
         defer { vaults.art.stop(); try? FileManager.default.removeItem(at: root) }
-        #expect(vaults.refuses(id) == closed)
+        #expect(vaults.refuses(id) == (rejected ? !closed : closed))
     }
 
     @Test func aListDamagedTwiceIsSetAsideTwice() async throws {

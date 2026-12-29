@@ -297,12 +297,12 @@ final class OfflineVaults {
 
     /// Whether a design doc is here and known to take nothing from this person: read-only to
     /// them, or no longer theirs to see. By how it stands here, closed or opened again and that
-    /// not yet sent. A download that never got through says nothing of it.
+    /// not yet sent; what the instance refused hasn't happened. A download that never got through says nothing of it.
     func refuses(_ vaultId: UUID) -> Bool {
         _ = revision
         guard let vault = vault(vaultId), vault.ready else { return false }
         guard !vault.unavailable, let base = vault.base else { return vault.unavailable || !vault.canWrite }
-        let shown = OfflineTree.projected(base, commands.filter { $0.vaultId == vaultId })
+        let shown = OfflineTree.projected(base, commands.filter { $0.vaultId == vaultId && $0.error == nil })
         return shown.deleted || !shown.canWrite
     }
 
