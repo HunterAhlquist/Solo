@@ -201,11 +201,16 @@ try {
         assert.equal(reads, 1);
         // Written over with as many bytes, and its time put back.
         fs.writeFileSync(boss.file, 'eighth version');
+        // Whole seconds, which every file system gives back as they were set.
+        const time = new Date(1700000000000);
+        fs.utimesSync(boss.file, time, time);
+        const before = fs.statSync(boss.file);
         assert.ok(!(await edits.unsent('one')).includes('Boss.psd'));
-        const { atime, mtime } = fs.statSync(boss.file);
         await wait(20);
         fs.writeFileSync(boss.file, 'eighth, redone');
-        fs.utimesSync(boss.file, atime, mtime);
+        fs.utimesSync(boss.file, time, time);
+        const after = fs.statSync(boss.file);
+        assert.deepEqual([after.size, after.mtimeMs, after.ino], [before.size, before.mtimeMs, before.ino]);
         assert.ok((await edits.unsent('one')).includes('Boss.psd'));
     } finally {
         fs.createReadStream = createReadStream;
