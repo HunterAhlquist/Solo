@@ -1,4 +1,4 @@
-namespace Solo.DesignDocs.Client;
+namespace Solo.DesignDocs.Contracts;
 
 public static class VaultPaths
 {

@@ -29,6 +29,13 @@ The extension owns the `ext_design_docs` PostgreSQL schema.
 Removing the package keeps its data. The host's purge action deletes that schema.
 Core has no dependency on Design Docs.
 
+`GET notes/{key}/picture?name=…` gives another extension what a note shows where it has an embed.
+Images and concept art are passed on as they are stored. A sketch is drawn on the server: `js/server/sketch.js`,
+bundled into the assembly and run by Jint, reads its document with the client's own code, and
+`Drawing/SketchPainter.cs` draws the strokes as `js/sketch/render.js` does. Both are tested against
+`Solo.DesignDocs.Tests/Fixtures/sketch.json`, so change them together. `npm run build` makes what
+the assembly embeds; the packaging script runs it.
+
 Three clients show concept art: `js/media/art*.js` in this package, the desktop shell's file bridge
 (`src/Solo.Desktop/main/edit-files.js`) for **Edit in app**, and the native app (`src/Solo.iOS`), which
 has its own code. See the [concept art plan](../../docs/concept-art-plan.md) for the design and what is not tested.

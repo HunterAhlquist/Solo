@@ -72,7 +72,10 @@
     <MSBuild Projects="$(DesignDocsClientProject)" Targets="GetTargetPath">
       <Output TaskParameter="TargetOutputs" ItemName="DesignDocsClientAssembly" />
     </MSBuild>
-    <Copy SourceFiles="@(DesignDocsAssembly)"
+    <ItemGroup>
+      <DesignDocsLibrary Include="@(DesignDocsAssembly->'%(RootDir)%(Directory)Jint.dll');@(DesignDocsAssembly->'%(RootDir)%(Directory)Acornima.dll');@(DesignDocsAssembly->'%(RootDir)%(Directory)StbTrueTypeSharp.dll')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(DesignDocsAssembly);@(DesignDocsLibrary)"
           DestinationFolder="$(OutDir)extension-fixtures\design-docs\server" />
     <Copy SourceFiles="@(DesignDocsClientAssembly)"
           DestinationFolder="$(OutDir)extension-fixtures\design-docs\client" />

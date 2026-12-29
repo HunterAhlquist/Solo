@@ -59,13 +59,17 @@ public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISol
     public async Task<ActionResult<AssistantConversationDetailDto>> Get(Guid id, CancellationToken ct)
     {
         if (await PersonAsync(ct) is not { } caller ||
-            await db.AssistantConversations.AsNoTracking().Include(c => c.Messages)
+            await db.AssistantConversations.AsNoTracking()
                 .FirstOrDefaultAsync(c => c.Id == id && c.UserId == caller.UserId, ct) is not { } found)
         {
             return NotFound();
         }
 
-        return new AssistantConversationDetailDto(found.Id, found.Title, found.Messages.OrderBy(m => m.Order)
+        // Without what the model was sent, which nobody is shown, and which has every picture it looked at.
+        var messages = await db.AssistantMessages.AsNoTracking().Where(m => m.ConversationId == id).OrderBy(m => m.Order)
+            .Select(m => new AssistantMessage { Id = m.Id, FromUser = m.FromUser, Parts = m.Parts, State = m.State, Note = m.Note, CreatedAt = m.CreatedAt })
+            .ToListAsync(ct);
+        return new AssistantConversationDetailDto(found.Id, found.Title, messages
             .Select(m => new AssistantMessageDto(m.Id, m.FromUser, AssistantTurn.ReadParts(m), m.State, m.Note, m.CreatedAt)).ToList());
     }
 

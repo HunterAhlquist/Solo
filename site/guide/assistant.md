@@ -24,8 +24,10 @@ The Assistant knows which page you are on. On a board, you can ask about "this b
 ## What the Assistant can do
 
 - It reads the projects, boards, epics, tasks, comments and members that you can read.
-- It reads the text of your design docs, if your instance has the [Design Docs](design-docs.md) extension. It cannot see sketches, images or concept art.
+- It reads the text of your design docs, if your instance has the [Design Docs](design-docs.md) extension. If the model can see pictures, the Assistant can also look at images, sketches and concept art in them.
 - It cannot change anything. To let an AI program change your tasks, use [MCP access](mcp.md).
+
+One chat holds up to 20 pictures. To look at more, start a new chat.
 
 An answer can be wrong. Open the tasks that it names before you act on it.
 
@@ -33,7 +35,7 @@ An answer can be wrong. Open the tasks that it names before you act on it.
 
 Only you can open your chats. A super admin can see how many questions each person asked, but not the questions. Solo deletes a chat 90 days after its last message.
 
-Your question, and what the Assistant looks up to answer it, goes to the AI model that your administrator chose.
+Your question, and what the Assistant looks up to answer it, goes to the AI model that your administrator chose. This includes the pictures that it looks at.
 
 ## Set up the Assistant
 
@@ -44,8 +46,8 @@ You must be a super admin.
 3. Select a provider:
    - **Anthropic** or **OpenAI**. Enter an API key. The provider bills the account of the key.
    - **Your own server**. Enter the address and the context size of a server that has an OpenAI-compatible API, such as LM Studio or Ollama. The Solo server must be able to connect to it.
-4. Select a model. The model must be able to use tools.
-5. Select **Test**.
+4. Select a model. The model must be able to use tools. To let the Assistant look at sketches and images, choose a model that can also see pictures.
+5. Select **Test**. The result says if the model can see pictures.
 6. Select **Save**.
 
 The Assistant then appears in the app bar. Other people see it when they next load Solo.

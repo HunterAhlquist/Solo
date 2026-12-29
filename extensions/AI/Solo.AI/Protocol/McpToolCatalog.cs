@@ -106,7 +106,7 @@ public sealed partial class McpToolCatalog(SoloRestClient rest, McpPromptCatalog
             ..GroupTools(rest),
             // Another package's, so only when this instance has it: a tool that can only fail is worse
             // than none.
-            ..designDocs.Available ? DesignDocsTools(rest) : [],
+            ..designDocs.Available ? DesignDocsTools(rest, designDocs.Pictures) : [],
 
             // The board's labels, not the project's: those are only defaults
             // stamped onto each new board as copies, and no task can carry one.

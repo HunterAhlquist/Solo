@@ -20,6 +20,14 @@ public sealed class ModelServer : IAsyncDisposable
     public List<string> Keys { get; } = [];
     public string Address => _app.Urls.Single();
 
+    /// <summary>
+    /// What it does when it is shown the picture that tells whether a model can see: names the number, says
+    /// something else as one does that never got it, or refuses with what is written here. Answered apart from
+    /// the others, and counted, because it isn't a question anybody asked.
+    /// </summary>
+    public string Sight { get; set; } = "refuse: this model does not support image input";
+    public int Shown { get; private set; }
+
     private ModelServer(WebApplication app) => _app = app;
 
     public static async Task<ModelServer> StartAsync()
@@ -32,6 +40,21 @@ public sealed class ModelServer : IAsyncDisposable
         server._app.MapPost("/v1/chat/completions", async context =>
         {
             var asked = (await JsonNode.ParseAsync(context.Request.Body))!;
+            if (asked["tools"] is null && asked.ToJsonString().Contains("image_url", StringComparison.Ordinal))
+            {
+                server.Shown++;
+                if (server.Sight.StartsWith("refuse: ", StringComparison.Ordinal))
+                {
+                    context.Response.StatusCode = 400;
+                    await context.Response.WriteAsJsonAsync(new { error = new { message = server.Sight[8..] } });
+                    return;
+                }
+
+                await SendAsync(context, new() { ["content"] = server.Sight });
+                await EndAsync(context, "stop");
+                return;
+            }
+
             lock (server.Asked)
             {
                 server.Asked.Add(asked);

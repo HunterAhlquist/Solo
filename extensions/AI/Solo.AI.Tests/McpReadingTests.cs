@@ -154,6 +154,29 @@ public sealed class McpReadingTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.Contains("403", await ToolErrorAsync(admin, "list_design_docs", project));
     }
 
+    /// <summary>A PNG of one pixel.</summary>
+    internal const string Pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jH4sAAAAASUVORK5CYII=";
+
+    [SkippableFact]
+    public async Task A_picture_comes_as_one_and_its_bytes_are_not_repeated_as_text()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        Skip.IfNot(HasDesignDocs, "Design Docs is not in this checkout.");
+        var link = await NoteAsync(_project, "Dragon", "![[map.png]]");
+        var vault = Value((await ToolAsync(_reader, "list_design_docs", new() { ["projectId"] = _project.Id.ToString() }))["vaults"]![0]!, "id");
+        (await _admin.PostAsync($"{Docs}/projects/{_project.Id}/vaults/{vault}/images?path=map.png", new ByteArrayContent(Convert.FromBase64String(Pixel)))).EnsureSuccessStatusCode();
+
+        var arguments = new JsonObject { ["note"] = link, ["name"] = "map.png" };
+        var content = (await RpcAsync(_reader, "tools/call", new() { ["name"] = "view_design_doc_picture", ["arguments"] = arguments.DeepClone() }))["content"]!.AsArray();
+        Assert.Equal(["text", "image"], content.Select(c => Value(c!, "type")));
+        Assert.Equal((Pixel, "image/png"), (Value(content[1]!, "data"), Value(content[1]!, "mimeType")));
+        Assert.DoesNotContain(Pixel[..20], Value(content[0]!, "text"));
+        Assert.Contains("map.png", Value(content[0]!, "text"));
+
+        Assert.Contains("map.png", await ToolErrorAsync(_reader, "view_design_doc_picture", new() { ["note"] = link, ["name"] = "mpa.png" }));
+        Assert.Contains("404", await ToolErrorAsync(_stranger, "view_design_doc_picture", arguments));
+    }
+
     [SkippableFact]
     public async Task Without_design_docs_nothing_mentions_them()
     {

@@ -46,6 +46,24 @@ public sealed class AssistantSettings
     public uint Version { get; set; }
 }
 
+/// <summary>
+/// What was found out about a model by trying it. Beside the settings and not in them: it is nobody's
+/// choice, and writing it down must not make a form someone has open out of date.
+/// </summary>
+public sealed class AssistantModel
+{
+    public AssistantProvider Provider { get; set; }
+
+    public string Address { get; set; } = "";
+
+    public string Model { get; set; } = "";
+
+    /// <summary>Whether it can see pictures.</summary>
+    public bool Sees { get; set; }
+
+    public DateTimeOffset AskedAt { get; set; }
+}
+
 /// <summary>One person's conversation. Nobody else is shown it, a super admin included.</summary>
 public sealed class AssistantConversation
 {

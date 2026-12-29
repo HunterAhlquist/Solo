@@ -34,6 +34,10 @@
                       ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="..\Solo.DesignDocs.Client\Solo.DesignDocs.Client.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Update="Fixtures\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <Target Name="StageDesignDocsExtension" AfterTargets="Build">
     <MSBuild Projects="..\Solo.DesignDocs\Solo.DesignDocs.csproj" Targets="GetTargetPath">
       <Output TaskParameter="TargetOutputs" ItemName="DesignDocsAssembly" />
@@ -42,9 +46,11 @@
       <Output TaskParameter="TargetOutputs" ItemName="DesignDocsClientAssembly" />
     </MSBuild>
     <ItemGroup>
+      <!-- What it brings along that the host hasn't got, as the packaging script tells them apart. -->
+      <DesignDocsLibrary Include="@(DesignDocsAssembly->'%(RootDir)%(Directory)Jint.dll');@(DesignDocsAssembly->'%(RootDir)%(Directory)Acornima.dll');@(DesignDocsAssembly->'%(RootDir)%(Directory)StbTrueTypeSharp.dll')" />
       <DesignDocsContent Include="..\Solo.DesignDocs\content\**\*" />
     </ItemGroup>
-    <Copy SourceFiles="@(DesignDocsAssembly)"
+    <Copy SourceFiles="@(DesignDocsAssembly);@(DesignDocsLibrary)"
           DestinationFolder="$(OutDir)extension-fixtures\design-docs\server" />
     <Copy SourceFiles="@(DesignDocsClientAssembly)"
           DestinationFolder="$(OutDir)extension-fixtures\design-docs\client" />

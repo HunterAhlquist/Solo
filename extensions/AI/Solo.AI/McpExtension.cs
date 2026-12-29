@@ -79,6 +79,7 @@ public sealed class McpExtension : ISoloExtension
         services.AddSingleton<AssistantKey>();
         services.AddSingleton<ModelClients>();
         services.AddSingleton<AssistantRuns>();
+        services.AddScoped<ModelSight>();
         services.AddScoped<AssistantTools>();
         services.AddScoped<AssistantContext>();
         services.AddScoped<AssistantTurn>();

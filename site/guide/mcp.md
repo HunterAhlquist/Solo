@@ -13,7 +13,7 @@ lede: Let an AI assistant read your boards and change your tasks through the Mod
 The Model Context Protocol (MCP) lets an AI assistant use tools from a different program. With MCP access, an assistant such as Claude Code or Cursor can:
 
 - Read your projects, boards, epics, tasks and comments.
-- Read and search your design docs, if your instance has the [Design Docs](design-docs.md) extension. The assistant reads the text only. It cannot see sketches, images or concept art.
+- Read and search your design docs, if your instance has the [Design Docs](design-docs.md) extension. It can also look at the images, sketches and concept art in them, if its model can see pictures.
 - Create, change and move tasks, sub-tasks and epics.
 
 The assistant acts as you. It uses a token that you generate.

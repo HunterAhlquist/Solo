@@ -147,6 +147,7 @@ nonisolated enum AssistantTools {
         case "list_design_docs": "books.vertical"
         case "search_design_docs": "text.magnifyingglass"
         case "read_design_doc": "book"
+        case "view_design_doc_picture": "photo"
         // One that a newer instance has and this app hasn't heard of.
         default: "magnifyingglass"
         }

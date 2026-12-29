@@ -13,6 +13,7 @@
     "@codemirror/language": "6.13.1",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.5",
+    "@expo-google-fonts/roboto": "0.4.3",
     "@lezer/markdown": "1.8.3",
     "ag-psd": "34.4.1",
     "dictionary-en": "4.0.0",

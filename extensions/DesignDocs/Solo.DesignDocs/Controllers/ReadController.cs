@@ -105,18 +105,5 @@ public sealed class ReadController(DesignDocsDbContext db, ISoloQuery query) : C
             start, end < text.Length ? end : null, text.Length, text[start..end], behind, row.LastEditedAt);
     }
 
-    private async Task<FolderPaths> PathsAsync(IReadOnlyCollection<Guid> vaults, CancellationToken ct) =>
-        new(await db.Folders.AsNoTracking().Where(f => vaults.Contains(f.VaultId)).ToDictionaryAsync(f => f.Id, ct));
-
-    private sealed class FolderPaths(Dictionary<Guid, Folder> folders)
-    {
-        public string Of(Guid? folder, string name)
-        {
-            var path = name;
-            // Bounded, so a cycle that got past the move check can't hang a read.
-            for (var steps = 0; folder is { } id && folders.TryGetValue(id, out var at) && steps <= folders.Count; steps++, folder = at.ParentId)
-                path = at.Name + "/" + path;
-            return path;
-        }
-    }
+    private Task<FolderPaths> PathsAsync(IReadOnlyCollection<Guid> vaults, CancellationToken ct) => FolderPaths.LoadAsync(db, vaults, ct);
 }

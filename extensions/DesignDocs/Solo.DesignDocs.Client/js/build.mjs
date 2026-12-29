@@ -11,6 +11,16 @@ await build({ entryPoints: ['editor/spelling-worker.js'], bundle: true, format: 
     loader: {'.aff':'text','.dic':'text'}, outfile: `${output}/spelling-worker.js`, minify: true, legalComments: 'eof' });
 await build({ entryPoints: ['media/art-worker.js'], bundle: true, format: 'esm', target: ['safari15.4', 'chrome111'],
     outfile: `${output}/art-worker.js`, minify: true, legalComments: 'eof' });
+// What the server draws a sketch with. Beside its sources and not in content/, which anyone may fetch.
+const drawing = '../../Solo.DesignDocs/Drawing/Generated';
+await rm(drawing, { recursive: true, force: true });
+await mkdir(drawing, { recursive: true });
+await build({ entryPoints: ['server/sketch.js'], bundle: true, format: 'iife', globalName: 'solo', target: ['es2022'],
+    // Jint has no crypto, which yjs wants for a new document's id. This one is only ever read.
+    banner: {js: 'var crypto={getRandomValues:array=>array,randomUUID:()=>""};'},
+    outfile: `${drawing}/sketch.js`, minify: true, legalComments: 'eof' });
+for (const [folder, file] of [['400Regular', 'Roboto_400Regular.ttf'], ['700Bold', 'Roboto_700Bold.ttf']])
+    await copyFile(`node_modules/@expo-google-fonts/roboto/${folder}/${file}`, `${drawing}/${file}`);
 await copyFile('design-docs.css', `${output}/design-docs.css`);
 for(const file of ['explosion.gif','explosion.wav','NOTICE.txt','MATERIAL-SYMBOLS-LICENSE.txt'])await copyFile(`assets/${file}`, `${output}/${file}`);
 
@@ -23,5 +33,8 @@ for (const path of Object.keys(lock.packages).filter(p => p.startsWith('node_mod
     const license = files.find(f => /^licen[sc]e(\.|$)/i.test(f));
     if (!license) throw new Error(`No license file for ${pkg.name}`);
     notices.push(`${pkg.name} ${pkg.version} (${pkg.license})\n${await readFile(join(path, license), 'utf8')}`);
+    if (files.includes('LICENSE_FONT')) notices.push(`${pkg.name}, the font (OFL-1.1)\n${await readFile(join(path, 'LICENSE_FONT'), 'utf8')}`);
 }
+// The server half's own libraries, from NuGet.
+notices.push(await readFile('server/LICENSES.txt', 'utf8'));
 await writeFile(`${output}/THIRD-PARTY-LICENSES.txt`, notices.join('\n\n--------------------\n\n'));

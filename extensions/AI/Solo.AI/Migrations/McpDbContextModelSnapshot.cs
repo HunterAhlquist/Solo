@@ -113,6 +113,30 @@ namespace Solo.AI.Migrations
                     b.ToTable("AssistantMessages", "ext_mcp");
                 });
 
+            modelBuilder.Entity("Solo.AI.Data.AssistantModel", b =>
+                {
+                    b.Property<int>("Provider")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Address")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("Model")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset>("AskedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Sees")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("Provider", "Address", "Model");
+
+                    b.ToTable("AssistantModels", "ext_mcp");
+                });
+
             modelBuilder.Entity("Solo.AI.Data.AssistantSettings", b =>
                 {
                     b.Property<int>("Id")
