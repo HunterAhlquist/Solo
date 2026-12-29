@@ -43,6 +43,7 @@ Update the server first, and then its extensions. The database is upgraded on th
 - File storage: extensions can keep large files on a volume instead of in the database. It is off until you mount one and set `Files__Directory` (the Compose file does both); **File storage** in Admin settings shows whether it works and what it holds. Uploads go in pieces, so they pass a proxy that limits request bodies and carry on after a lost connection. Files can be up to 500 MB (`Files__MaxFileMB`). Back the volume up as well as the database, the database first. Design Docs keeps concept art there.
 
 - Security updates: ASP.NET Core and EF Core 10.0.16, which fix a denial of service in request validation (GHSA-rqwp-67g9-2w53), and `Microsoft.Bcl.Cryptography` 10.0.16, which fixes one in reading crafted JSON or CBOR (GHSA-jhxf-6qff-p2jg).
+- Email is sent with MailKit 5.2.1, which fixes several ways a malicious or faulty mail server could stall Solo or get past the check of its identity at sign-in. The image no longer contains the BouncyCastle library.
 
 ### Desktop
 - The app for iPhone, iPad and Mac has the Assistant of the Solo AI extension, once your instance has a model for it. On an iPhone it is a tab, and the inbox moves to a bell at the top of the page. On an iPad and a Mac, select the face in the bar, and the chat opens over the page.
@@ -61,6 +62,8 @@ Update the server first, and then its extensions. The database is upgraded on th
 - When a page in the desktop app for Windows and Linux stops reading a response, the app closes the request to the instance too. It used to stay open until the instance had finished writing.
 - The desktop app uses `semver` 7.8.6, which fixes a denial of service in reading version ranges (GHSA-rfgr-cjwv-66j6).
 - The installers are built with patched versions of `tar` (8.1.2), `minimatch` (11.0.10) and `cross-spawn` (7.1.2), which electron-builder uses while packaging. None of them is shipped inside the app.
+- The desktop app for Windows and Linux runs on Electron 45.8.2, up from 44.10.1.
+- The app for iPhone, iPad and Mac uses the stable release of Microsoft's SignalR client, 1.0.1, in place of a preview, and draws more of what an SVG icon or avatar can contain, such as filters, patterns and masks.
 
 ### SDK
 - Contract 1.16.0: the notification and email settings DTOs, `NotificationKind`, `DigestFrequency`, `SmtpSecurity`, `AuthConfigDto.EmailEnabled` and the core user topic `BoardHubConstants.NotificationsTopic`, used by core's own client and API.
@@ -74,20 +77,20 @@ Update the server first, and then its extensions. The database is upgraded on th
 
 ### Extensions
 
-#### Solo AI (1.8.2)
+#### Solo AI (1.8.3)
 - **The Assistant**: ask in the app bar what to do next, what blocks a task or what a design doc says. It looks things up in Solo with your own access, says what it looked up, and changes nothing. You can add to a question while it is being answered, or stop the answer. Your chats are yours alone, and are deleted 90 days after their last message. It appears once a super admin gives it a model under **Extensions → Solo AI** in Admin settings: Anthropic or OpenAI with the instance's own API key, or a server of your own that speaks OpenAI's Chat Completions, such as LM Studio or Ollama. There is a daily limit for each person, and projects can be excluded. The key is encrypted at rest, or comes from `Mcp__Assistant__ApiKey`. Requires Solo with contract 1.19.
 - The MCP Server extension is now called **Solo AI**. It updates in place: the package file, the MCP address and everyone's tokens stay as they are.
 - An assistant can read design docs: list a project's notes, search them and read them, with the access of the person whose token it uses. It needs Design Docs 1.8.0, and sees text only, not sketches or concept art.
 - An assistant can read a task's comments, and gets everything unfinished in a project in one call, where "what should I do next?" used to take four calls for each board.
 - Tools that only read say so, so an AI client can run them without asking each time.
-- Rebuilt on contract 1.19.0.
+- Rebuilt on contract 1.19.0 and with current versions of its libraries. The Assistant uses Microsoft.Extensions.AI 10.11.1.
 - Only someone signed in to Solo can generate, rotate or revoke an MCP token. A lesser credential that Solo issues for a session, such as the short-lived one an app gives a page it shows, is refused.
 
-#### Roadmaps (1.10.5)
-- Rebuilt on contract 1.19.0.
+#### Roadmaps (1.10.6)
+- Rebuilt on contract 1.19.0 and with current versions of its libraries.
 - A project's owners can create and delete its roadmaps, not only a super admin.
 
-#### Design Docs (1.8.0)
+#### Design Docs (1.8.1)
 - Endpoints for reading design docs from outside the editor: a project's notes by path, a search over names and text, and a note's text in pieces. The Solo AI extension uses them.
 - Concept art: keep a drawing's own file in a note, from Photoshop, Procreate, Clip Studio Paint, Krita, Affinity or any other app, up to the instance's file limit. **Add image or art** uploads it and shows its picture in the note, where it stacks, opens and moves as an image does. The viewer downloads the original, replaces it with a newer one and lists its versions; the ten before the current one are kept, and any of them can be made current again. Everyone with the note open sees a replacement at once. If two people replace the same version, both files are kept and either can be chosen. The art keeps its title through every replacement, and downloads are named after it. In the web client, the desktop app, and the app for iPhone, iPad and Mac. It needs file storage, which a super admin turns on.
 - Solo reads the picture out of PSD, Procreate, Affinity, Krita, OpenRaster, PNG, JPEG and WebP files, and TIFF in the app for iPhone, iPad and Mac. For a file it can't read, it asks for a PNG to show, or keeps the art without one.
@@ -106,7 +109,7 @@ Update the server first, and then its extensions. The database is upgraded on th
 - In the app for iPhone, iPad and Mac, what was written in a note or sketch and not yet acknowledged when you leave it, out of reach of the instance, is sent once the instance can be reached, or when you open it again. It is kept on the device until the instance has it, so it is still sent after the app quits, you sign out or you turn to another instance, even with the note open again: the next time you are signed in to that instance. A downloaded document the device couldn't save says so and tries again, where it said it was saved. A downloaded note opened offline can be written in. A large imported note is uploaded once.
 - In the app for iPhone, iPad and Mac, a sketch with a stroke at coordinates far off the page no longer closes the app each time it opens, nor does a malformed message about where someone else is drawing, or one that would have the app hold far more of it than was sent, a stroke finished while the page redraws no longer disappears, and the select and lasso tools show the pointer.
 - In the sketch editor, the pen and the eraser show their size: a circle as wide as the mark, where the pointer or a hovering Apple Pencil is, in place of the arrow. It grows as a pen presses.
-- Rebuilt on contract 1.19.0.
+- Rebuilt on contract 1.19.0 and with current versions of its libraries. The note editor uses CodeMirror 6.44.
 - A project's owners can create, rename, close, reopen and delete its design docs, not only a super admin.
 - In the sketch editor, a two-finger tap undoes and a three-finger tap redoes. A tap has to be quick and still, so pinching and panning work as before, and the finger that lands first never leaves a stray mark.
 - In a note, a task item (`- [ ] buy milk`, `- [x] done`, `1. [ ] numbered`) shows as a checkbox. Click or tap it to tick or untick it; put the caret in the box to edit it as text. Notes you can only read show the boxes but don't tick.

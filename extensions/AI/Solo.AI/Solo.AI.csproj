@@ -18,7 +18,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <Version>1.8.2</Version>
+    <Version>1.8.3</Version>
     <!-- Into bin/, so the tests can stage what the package carries. -->
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <!-- OpenAI's Responses API is marked experimental in its library, and is the one it says to use. -->
@@ -55,8 +55,8 @@
          Microsoft.Extensions.AI stays at 10.x: 11.x wants newer Microsoft.Extensions.* libraries than a
          .NET 10 host has, and a library the host has is always the host's. -->
     <PackageReference Include="Anthropic" Version="13.25.0" />
-    <PackageReference Include="Microsoft.Extensions.AI" Version="10.5.1" />
-    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.5.1" />
+    <PackageReference Include="Microsoft.Extensions.AI" Version="10.11.1" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.11.1" />
   </ItemGroup>
 
   <ItemGroup>

@@ -132,7 +132,7 @@ Create `Hello.Client/Hello.Client.csproj`:
     <SupportedPlatform Include="browser" />
     <PackageReference Include="HunterAhlquist.Solo.Shared" Version="1.10.0" />
     <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.16" />
-    <PackageReference Include="MudBlazor" Version="9.12.0" />
+    <PackageReference Include="MudBlazor" Version="9.17.0" />
   </ItemGroup>
 
   <ItemGroup>
