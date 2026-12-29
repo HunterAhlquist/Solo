@@ -140,16 +140,64 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
             .Calls("list_tasks", new { boardId = hidden.Id })
             .Calls("get_task", new { taskId = task.Id })
             .Calls("list_task_comments", new { taskId = "BLK-SP-1" })
+            // With something allowed beside it, which its tool has no use for.
+            .Calls("list_tasks", new { projectId = _project.Id, boardId = hidden.Id })
+            .Calls("get_task", new { projectId = _project.Id, taskId = "BLK-SP-1" })
+            .Calls("list_task_comments", new { boardId = _board.Id, taskId = task.Id })
             .Says("That one is closed to me.");
         // Somebody who can open it in the app, with it open in front of them.
         var events = await AskAsync(_admin, "Sum this up", page: "/projects/BLK/boards/SP?task=1");
-        Assert.Equal([false, true, true, true, true], events.Where(e => e.Type == "tool" && e.Data["done"]!.GetValue<bool>())
+        Assert.Equal([false, true, true, true, true, true, true, true], events.Where(e => e.Type == "tool" && e.Data["done"]!.GetValue<bool>())
             .Select(e => e.Data["failed"]!.GetValue<bool>()));
         var sent = string.Concat(_model.Asked.Select(a => a["messages"]!.ToJsonString()));
         Assert.DoesNotContain("Black Keep", sent);
         Assert.DoesNotContain("Hush", sent);
         Assert.DoesNotContain("Hidden sprint", sent);
         Assert.Contains("Red Keep", sent);
+    }
+
+    /// <summary>
+    /// What was read while it was allowed is in the chat, and would go out again with every question after.
+    /// </summary>
+    [SkippableFact]
+    public async Task What_was_read_before_a_project_was_closed_is_not_sent_again()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await SetUpAsync();
+        var hidden = (await _admin.GetJson<List<BoardDto>>($"/api/projects/{_secret.Id}/boards")).Single();
+        await _admin.PostJson<TaskDto>($"/api/boards/{hidden.Id}/tasks", new { name = "Hush" });
+
+        _model.Calls("get_project_overview", new { projectId = _project.Id }).Says("Red is fine.");
+        var id = Value((await AskAsync(_admin, "How is Red?"))[0].Data, "conversationId");
+        _model.Calls("list_tasks", new { boardId = hidden.Id }).Says("Hush comes first.");
+        await AskAsync(_admin, "And the other?", id);
+        _model.Says("Nothing, as I said.");
+        await AskAsync(_admin, "Anything else?", id);
+
+        await SetUpAsync(excluded: [_secret.Id]);
+        _model.Says("Then Red.").Says("Still Red.");
+        await AskAsync(_admin, "So what now?", id);
+        await AskAsync(_admin, "Sure?", id);
+        foreach (var asked in _model.Asked[^2..].Select(a => a["messages"]!.ToJsonString()))
+        {
+            Assert.DoesNotContain("Hush", asked);
+            Assert.DoesNotContain("Hidden sprint", asked);
+            Assert.DoesNotContain("as I said", asked);
+            Assert.Contains("Red is fine.", asked);
+            Assert.Contains("left out", asked);
+        }
+
+        Assert.Contains("Then Red.", _model.Asked[^1]["messages"]!.ToJsonString());
+
+        // The same for somebody who isn't in the project any more.
+        await SetUpAsync();
+        _model.Calls("list_tasks", new { boardId = hidden.Id }).Says("Hush comes first.");
+        id = Value((await AskAsync(_stranger, "What next?"))[0].Data, "conversationId");
+        var member = (await _admin.GetJson<List<ProjectMemberDto>>($"/api/projects/{_secret.Id}/members")).Single(m => m.Email == "stranger@example.com");
+        (await _admin.DeleteAsync($"/api/projects/{_secret.Id}/members/{member.Id}")).EnsureSuccessStatusCode();
+        _model.Says("I can't see it.");
+        await AskAsync(_stranger, "And then?", id);
+        Assert.DoesNotContain("Hush", _model.Asked[^1]["messages"]!.ToJsonString());
     }
 
     [SkippableFact]
@@ -183,6 +231,106 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         var saved = await _member.GetJson<JsonObject>($"{Assistant}/conversations/{id}");
         Assert.Equal([true, false, true, false, true, false, true, false], saved["messages"]!.AsArray().Select(m => m!["fromUser"]!.GetValue<bool>()));
         Assert.All(saved["messages"]!.AsArray(), m => Assert.Equal("Complete", Value(m!, "state")));
+    }
+
+    [SkippableFact]
+    public async Task Two_things_added_at_once_get_one_answer_and_none_is_added_to_the_next()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await SetUpAsync();
+        var hold = new TaskCompletionSource();
+        _model.Calls("list_projects", new { }, hold.Task).Says("Only the boss, then.");
+        var (asking, started, _) = Begin(_member, "What next?");
+        var id = await started;
+        await SteerAsync("Only the boss", null, HttpStatusCode.Accepted);
+        await SteerAsync("And no swords", null, HttpStatusCode.Accepted);
+        hold.SetResult();
+        var events = await asking;
+        Assert.Equal(["Only the boss", "And no swords"], events.Where(e => e.Type == "steered").Select(e => Value(e.Data, "text")));
+        var saved = (await _member.GetJson<JsonObject>($"{Assistant}/conversations/{id}"))["messages"]!.AsArray();
+        Assert.Equal([true, false, true, true, false], saved.Select(m => m!["fromUser"]!.GetValue<bool>()));
+        Assert.All(saved, m => Assert.NotEmpty(m!["parts"]!.AsArray()));
+
+        // Meant for the answer that is over, and come in while the next is being made.
+        hold = new TaskCompletionSource();
+        _model.Says("Dragon first.", hold.Task);
+        (asking, started, var spoke) = Begin(_member, "And now?", id);
+        await started;
+        await spoke;
+        await SteerAsync("Late", Value(events[0].Data, "messageId"), HttpStatusCode.Conflict);
+        hold.SetResult();
+        Assert.DoesNotContain(await asking, e => e.Type == "steered");
+
+        async Task SteerAsync(string text, string? messageId, HttpStatusCode expected) =>
+            Assert.Equal(expected, (await _member.PostAsJsonAsync($"{Assistant}/steer", new { conversationId = id, text, messageId })).StatusCode);
+    }
+
+    [SkippableFact]
+    public async Task A_chat_deleted_while_it_is_answered_ends_with_a_sentence()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await SetUpAsync();
+        _model.Says("Dragon first.", new TaskCompletionSource().Task);
+        var (asking, started, spoke) = Begin(_member, "What next?");
+        var id = await started;
+        await spoke;
+        Assert.Equal(HttpStatusCode.NoContent, (await _member.DeleteAsync($"{Assistant}/conversations/{id}")).StatusCode);
+        var last = (await asking)[^1];
+        Assert.Equal("error", last.Type);
+        Assert.Equal("deleted", Value(last.Data, "code"));
+        Assert.Empty(await _member.GetJson<JsonArray>($"{Assistant}/conversations"));
+        _model.Says("Hello.");
+        Assert.Equal("done", (await AskAsync(_member, "Hello"))[^1].Type);
+    }
+
+    [SkippableFact]
+    public async Task Asking_right_after_stopping_is_not_refused()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await SetUpAsync();
+        string? id = null;
+        for (var i = 0; i < 5; i++)
+        {
+            _model.Says("Dragon first.", new TaskCompletionSource().Task);
+            using var stop = new CancellationTokenSource();
+            var (asking, started, spoke) = Begin(_member, "What next?", id, stop.Token);
+            id = await started;
+            await spoke;
+            await stop.CancelAsync();
+            _model.Says("The sword.");
+            Assert.Equal("The sword.", Words(await AskAsync(_member, "Go on", id)));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asking);
+        }
+    }
+
+    [SkippableFact]
+    public async Task An_answer_cut_off_in_the_middle_of_a_call_can_be_gone_on_from()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await SetUpAsync();
+        _model.Calls("list_projects", new { }).Calls("list_boards", new { projectId = _project.Id }, finish: "length").Says("The boss.");
+        var events = await AskAsync(_member, "What next?");
+        Assert.Contains("cut off", Value(events[^1].Data, "note"));
+        await AskAsync(_member, "Go on", Value(events[0].Data, "conversationId"));
+        Assert.Equal(["system", "user", "assistant", "tool", "assistant", "user"], _model.Asked[^1]["messages"]!.AsArray().Select(m => Value(m!, "role")));
+    }
+
+    /// <summary>
+    /// Not every language has spaces to wait for. A serial still comes out whole, and one in an address stays
+    /// as it is however it was cut up.
+    /// </summary>
+    [SkippableFact]
+    public async Task Words_come_as_they_are_said_and_serials_whole()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await SetUpAsync();
+        await _admin.PostJson<TaskDto>($"/api/boards/{_board.Id}/tasks", new { name = "Dragon model" });
+        var hold = new TaskCompletionSource();
+        _model.Calls("get_project_overview", new { projectId = _project.Id }).Says(["先做龙，", "RED-", "SP-1", "。[看](/x/", "RED-SP-1", ")"], hold.Task);
+        var (asking, _, spoke) = Begin(_member, "What next?");
+        await spoke;
+        hold.SetResult();
+        Assert.Equal("先做龙，||RED-SP-1||。[看](/x/RED-SP-1)", Words(await asking));
     }
 
     [SkippableFact]
@@ -223,6 +371,13 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.Equal("error", failed.Type);
         Assert.Contains("refused the key", Value(failed.Data, "message"));
         Assert.DoesNotContain("sk-hush", failed.Data.ToJsonString());
+        Assert.Equal(1000, (await _member.GetJson<JsonObject>(Assistant))["remainingTokens"]!.GetValue<long>());
+
+        // Every call counts 1,100, so the first is also the last.
+        _model.Calls("list_projects", new { });
+        var cut = await AskAsync(_stranger, "What next?");
+        Assert.Equal("limit", Value(cut[^1].Data, "code"));
+        Assert.Contains(cut, e => e.Type == "tool");
 
         await SetUpAsync(daily: 100_000);
         _model.Says("Hello.");
@@ -233,9 +388,9 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.Equal(0, (await _member.GetJson<JsonObject>(Assistant))["remainingTokens"]!.GetValue<long>());
         // Each their own.
         _model.Says("Hello.");
-        Assert.Equal("done", (await AskAsync(_stranger, "Hello"))[^1].Type);
+        Assert.Equal("done", (await AskAsync(_admin, "Hello"))[^1].Type);
         var usage = await _admin.GetJson<JsonArray>($"{Assistant}/settings/usage");
-        Assert.Equal(2, usage.Count);
+        Assert.Equal(3, usage.Count);
     }
 
     [SkippableFact]
@@ -269,6 +424,14 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.Conflict, (await _admin.PutAsJsonAsync($"{Assistant}/settings", Form(saved))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await _member.PostAsJsonAsync($"{Assistant}/settings/test", Form(saved))).StatusCode);
+
+        // Nor a super admin's own token, which could spend it uncounted or send everyone's questions elsewhere.
+        var minted = await _admin.PostJson<JsonObject>("/api/ext/mcp/tokens", new { });
+        var token = _factory!.CreateClient();
+        token.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Value(minted, "value"));
+        Assert.Equal(HttpStatusCode.Forbidden, (await token.GetAsync($"{Assistant}/settings")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await token.PostAsJsonAsync($"{Assistant}/settings/test", Form(saved))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await token.PutAsJsonAsync($"{Assistant}/settings", Form(saved))).StatusCode);
     }
 
     // -----------------------------------------------------------------------

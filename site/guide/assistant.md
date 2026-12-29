@@ -56,6 +56,6 @@ The Assistant then appears in the app bar. Other people see it when they next lo
 You can also change these settings:
 
 - **Tokens per person per day** limits what each person can use.
-- **Excluded projects** are never sent to the model. The Assistant cannot open them for anyone.
+- **Excluded projects** are never sent to the model. The Assistant cannot open them for anyone. If you exclude a project later, existing chats no longer send what the Assistant read from it.
 
 Solo encrypts the key and does not show it again. If you change the provider or the address, enter the key again. To keep the key out of the database, set it in the [configuration](../admin/configuration.md).

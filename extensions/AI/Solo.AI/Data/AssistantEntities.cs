@@ -106,6 +106,13 @@ public sealed class AssistantMessage
     /// </remarks>
     public string? Content { get; set; }
 
+    /// <summary>
+    /// Every project this was said with something of in view. It is sent to a model again only while all of
+    /// them may be read: one can be excluded, or its asker taken out of it, after the fact. Null where it was
+    /// never written down, which is as good as no.
+    /// </summary>
+    public Guid[]? ProjectIds { get; set; }
+
     public string? Model { get; set; }
 
     public AssistantMessageState State { get; set; }

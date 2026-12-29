@@ -119,8 +119,10 @@ public sealed class ModelClients(AssistantKey keys)
                 },
                 AssistantProvider.OpenAI => _ => new CreateResponseOptions
                 {
-                    // Nothing is left with them to carry on from; the conversation is sent each time.
+                    // Nothing is left with them to carry on from; the conversation is sent each time, and with
+                    // it what the model thought, sealed. Without that it would think it all again after each lookup.
                     StoredOutputEnabled = false,
+                    IncludedProperties = { IncludedResponseProperty.ReasoningEncryptedContent },
                     ReasoningOptions = new() { ReasoningEffortLevel = "medium" },
                 },
                 _ => null,

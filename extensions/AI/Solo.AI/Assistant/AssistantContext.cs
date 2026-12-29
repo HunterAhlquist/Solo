@@ -34,12 +34,18 @@ public sealed partial class AssistantContext(ISoloQuery query, McpToolCatalog ca
         new(await query.ProjectsAsync(ct), settings.ExcludedProjectIds);
 
     /// <param name="page">The page's address in the app, as the browser says. It chooses what is looked at and grants nothing.</param>
+    /// <param name="forgotten">Whether some of what was said before is no longer sent.</param>
     public async Task<string> QuestionAsync(
-        string question, string? page, ExtensionCaller caller, AssistantScope scope, SerialLinks links, CancellationToken ct)
+        string question, string? page, bool forgotten, ExtensionCaller caller, AssistantScope scope, SerialLinks links, CancellationToken ct)
     {
         var about = new StringBuilder();
         about.Append("<context>\nAsked by ").Append(caller.DisplayName ?? caller.Email ?? "a member")
             .Append(" on ").Append(DateTime.UtcNow.ToString("dddd, yyyy-MM-dd")).Append(" (UTC).\n");
+        if (forgotten)
+        {
+            about.Append("Some of what was said earlier is left out, because it came from a project you can't read any more, or may have. If the question is about it, say so.\n");
+        }
+
         try
         {
             await LookingAtAsync(about, page, scope, links, ct);
@@ -73,13 +79,14 @@ public sealed partial class AssistantContext(ISoloQuery query, McpToolCatalog ca
             return;
         }
 
-        var project = scope.Projects.FirstOrDefault(p => string.Equals(p.Alias, match.Groups["project"].Value, StringComparison.OrdinalIgnoreCase));
+        var project = scope.Find(match.Groups["project"].Value);
         if (project is null)
         {
             about.Append("They have a project open that you can't read here, because it is excluded from the Assistant or isn't theirs. If the question is about it, say so.\n");
             return;
         }
 
+        scope.Reads(project.Id);
         about.Append($"They are looking at the project {project.Name} (alias {project.Alias}, projectId {project.Id})");
         if (match.Groups["board"] is not { Success: true } alias ||
             (await query.BoardsAsync(project.Id, ct)).FirstOrDefault(b => string.Equals(b.Alias, alias.Value, StringComparison.OrdinalIgnoreCase)) is not { } board)

@@ -14,14 +14,30 @@ public sealed class AssistantScope(IReadOnlyList<ProjectSummaryDto> projects, IR
 
     /// <summary>
     /// Whether anything the caller can see is off limits here. When nothing is, core's own checks say all
-    /// there is to say, and looking up which project each board belongs to would be asking for nothing.
+    /// there is to say.
     /// </summary>
     public bool Restricted { get; } = projects.Any(p => excluded.Contains(p.Id));
 
     public bool Allows(Guid project) => Projects.Any(p => p.Id == project);
-    public bool Allows(string alias) => Projects.Any(p => string.Equals(p.Alias, alias, StringComparison.OrdinalIgnoreCase));
+    public ProjectSummaryDto? Find(string alias) => Projects.FirstOrDefault(p => string.Equals(p.Alias, alias, StringComparison.OrdinalIgnoreCase));
 
     public ConcurrentDictionary<Guid, Guid> BoardProjects { get; } = new();
+
+    private readonly ConcurrentDictionary<Guid, bool> _read = new();
+
+    /// <summary>
+    /// The projects that anything the model has in front of it came from, what was said earlier included.
+    /// Kept with each message, for the day one of them is excluded or closed to the person who asked.
+    /// </summary>
+    public Guid[] Read => [.. _read.Keys.Order()];
+
+    public void Reads(params IEnumerable<Guid> projects)
+    {
+        foreach (var project in projects)
+        {
+            _read[project] = true;
+        }
+    }
 
     // What things are called, by id, so that a line about a tool can name what it read.
     private readonly ConcurrentDictionary<string, string> _names = new(projects.Select(p => KeyValuePair.Create(p.Id.ToString(), p.Name)));

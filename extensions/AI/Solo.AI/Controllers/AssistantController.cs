@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Solo.AI.Assistant;
 using Solo.AI.Data;
 using Solo.Extensibility;
@@ -22,7 +23,7 @@ namespace Solo.AI.Controllers;
 [ApiController]
 [Route("assistant")]
 [Authorize]
-public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISoloQuery query, AssistantRuns runs) : ControllerBase
+public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISoloQuery query, AssistantRuns runs, ILogger<AssistantController> logger) : ControllerBase
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
 
@@ -69,11 +70,19 @@ public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISol
     }
 
     [HttpDelete("conversations/{id:guid}")]
-    public async Task<IActionResult> Delete(Guid id, CancellationToken ct) =>
-        await PersonAsync(ct) is { } caller &&
-        await db.AssistantConversations.Where(c => c.Id == id && c.UserId == caller.UserId).ExecuteDeleteAsync(ct) > 0
+    public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
+    {
+        if (await PersonAsync(ct) is not { } caller)
+        {
+            return NotFound();
+        }
+
+        // It may be being answered on another device, which would go on to keep the answer in a chat that is gone.
+        await runs.EndAsync(caller.UserId, id, ct);
+        return await db.AssistantConversations.Where(c => c.Id == id && c.UserId == caller.UserId).ExecuteDeleteAsync(ct) > 0
             ? NoContent()
             : NotFound();
+    }
 
     /// <summary>
     /// Asks, and answers with server-sent events as the answer is made: started, thinking, tool, text, steered,
@@ -93,6 +102,14 @@ public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISol
             return Problem(statusCode: 400, title: "Nothing was asked");
         }
 
+        // Before anything is read: the answer before this one may still be being kept.
+        var fresh = new AssistantConversation { UserId = caller.UserId, Title = Title(question) };
+        using var running = await runs.StartAsync(caller.UserId, request.ConversationId ?? fresh.Id, ct);
+        if (running is null)
+        {
+            return Problem(statusCode: 409, title: "Still answering", detail: "The Assistant is still answering you somewhere else. Wait for it, or stop it there.");
+        }
+
         var settings = (await SettingsAsync(ct))!;
         if (await RemainingAsync(settings, caller.UserId, ct) <= 0)
         {
@@ -101,16 +118,10 @@ public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISol
 
         var conversation = request.ConversationId is { } id
             ? await db.AssistantConversations.Include(c => c.Messages).FirstOrDefaultAsync(c => c.Id == id && c.UserId == caller.UserId, ct)
-            : new AssistantConversation { UserId = caller.UserId, Title = Title(question) };
+            : fresh;
         if (conversation is null)
         {
             return NotFound();
-        }
-
-        using var running = runs.Start(caller.UserId, conversation.Id);
-        if (running is null)
-        {
-            return Problem(statusCode: 409, title: "Still answering", detail: "The Assistant is still answering you somewhere else. Wait for it, or stop it there.");
         }
 
         if (request.ConversationId is null)
@@ -149,6 +160,12 @@ public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISol
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
             }
+            catch (DbUpdateException e)
+            {
+                // Most likely deleted in the moment between. The page has begun to be told an answer, so this is told there too.
+                logger.LogWarning(e, "An answer of the Assistant couldn't be kept.");
+                events.Writer.TryWrite(new("error", new { code = "lost", message = "This chat couldn't be kept. It may have been deleted somewhere else." }));
+            }
             finally
             {
                 events.Writer.Complete();
@@ -168,7 +185,7 @@ public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISol
             return NotFound();
         }
 
-        return request.Text.Trim() is { Length: > 0 } text && runs.Steer(caller.UserId, request.ConversationId, text)
+        return request.Text.Trim() is { Length: > 0 } text && runs.Steer(caller.UserId, request.ConversationId, request.MessageId, text)
             ? Accepted()
             : Problem(statusCode: 409, title: "No answer is being made");
     }
@@ -224,12 +241,8 @@ public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISol
 
     private static DateTimeOffset Tomorrow => new(DateTime.UtcNow.Date.AddDays(1), TimeSpan.Zero);
 
-    private async Task<long> RemainingAsync(AssistantSettings settings, Guid user, CancellationToken ct)
-    {
-        var today = DateOnly.FromDateTime(DateTime.UtcNow);
-        var used = await db.AssistantUsage.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == user && u.Day == today, ct);
-        return Math.Max(0, settings.DailyTokens - (used?.CountedTokens ?? 0));
-    }
+    private Task<long> RemainingAsync(AssistantSettings settings, Guid user, CancellationToken ct) =>
+        AssistantTurn.RemainingAsync(db, settings, user, ct);
 
     /// <summary>The first line of what was asked, which is how someone will look for it later.</summary>
     private static string Title(string question)
