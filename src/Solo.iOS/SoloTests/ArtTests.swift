@@ -230,6 +230,20 @@ import ZIPFoundation
         #expect(ArtChanges.discarding(replaced, from: [replaced, later]).map(\.basis) == [DocArt.elsewhere], "It may have arrived unheard of")
     }
 
+    @Test func aPictureThatWasKeptIsStillSentWithoutTheOneItCameWith() {
+        let id = UUID(), picture = UUID()
+        var first = change(id, basis: UUID(), at: 1), second = change(id, basis: first.id, at: 2), third = change(id, basis: second.id, at: 3)
+        (first.previewId, first.previewName, first.storedPreview) = (picture, "preview.png", UUID())
+        (second.previewId, second.previewName, third.previewId, third.previewName) = (picture, nil, picture, nil)
+        let left = ArtChanges.discarding(first, from: [third, first, second]).sorted(by: ArtChange.order)
+        #expect(left.map(\.previewName) == ["preview.png", nil])
+        #expect(left.map(\.storedPreview) == [first.storedPreview, nil])
+        #expect(left.allSatisfy { $0.previewId == picture })
+        // One with a picture of its own has no use for it.
+        (second.previewId, second.previewName) = (UUID(), "other.png")
+        #expect(ArtChanges.discarding(first, from: [first, second]).map(\.previewName) == ["other.png"])
+    }
+
     @Test func titlesAreWhatTheInstanceWouldCallThem() {
         #expect(["Boss.psd", "a/b:c.kra", ".psd", "..", "  x .af"].map(ArtChanges.title) == ["Boss", "a-b-c", ".psd", "Concept art", "x"])
     }
@@ -346,6 +360,22 @@ import ZIPFoundation
         let (vaults, root) = try vaults(vault, [command])
         defer { vaults.art.stop(); try? FileManager.default.removeItem(at: root) }
         #expect(vaults.refuses(id) == (rejected ? !closed : closed))
+    }
+
+    @Test func whatWasTakenGoesOnFromBeforeADiscardedReplacement() async throws {
+        let (vaults, folder) = try made(), scope = vaults.art.scope
+        defer {
+            vaults.art.stop()
+            try? FileManager.default.removeItem(at: folder.deletingLastPathComponent())
+            UserDefaults.standard.removeObject(forKey: "solo.art.taken.\(scope)")
+        }
+        TakenArts.took(TakenArt(projectId: UUID(), projectName: "Game", vaultId: UUID(), vaultName: "Bible", art: art, basis: art.current.id), scope)
+        try replace(vaults, with: try await ArtFiles.write(Data("work".utf8), as: "Boss.psd"))
+        let change = try #require(vaults.art.changes.first)
+        #expect(TakenArts.all(scope).first?.basis == change.id)
+        vaults.art.discard(change.id)
+        #expect(TakenArts.all(scope).first?.basis == art.current.id)
+        #expect(vaults.art.basis(of: art, taken: TakenArts.all(scope).first?.basis) == art.current.id)
     }
 
     @Test func aListDamagedTwiceIsSetAsideTwice() async throws {
