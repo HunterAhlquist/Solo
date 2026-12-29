@@ -308,7 +308,7 @@ A request from background work has the claim `SoloBackgroundClaims.ExtensionId`.
 
 ## Audit annotations
 
-An `ISoloAuditContributor` adds a line of text to core audit entries. The MCP extension uses it to mark changes as **LLM via MCP**. Contract 1.2 added it.
+An `ISoloAuditContributor` adds a line of text to core audit entries. The Solo AI extension uses it to mark changes as **LLM via MCP**. Contract 1.2 added it.
 
 | Member | Purpose |
 |---|---|
@@ -323,7 +323,7 @@ Rules:
 - If `RecordAsync` fails, Solo does not save the core change.
 - If `ReadAsync` fails, Solo logs the failure and shows the audit page with no annotation.
 
-[`McpAuditContributor`](https://github.com/HunterAhlquist/Solo/tree/main/extensions/Mcp/Solo.Mcp) in the MCP extension is the example.
+[`McpAuditContributor`](https://github.com/HunterAhlquist/Solo/tree/main/extensions/AI/Solo.AI) in the Solo AI extension is the example.
 
 ## Credentials that you issue
 

@@ -1,0 +1,106 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The MCP extension's tests, against the real host: the package loaded,
+       migrated and called over HTTP, its protocol driven directly, and its pages
+       rendered under bUnit.
+
+       This is where the extension's build reaches into src/: for the host the
+       package runs in, and for the harnesses core's own tests use. The
+       extension projects themselves stay on the contract packages, kept private
+       so this project sees only the host's Solo.Extensibility and Solo.Shared —
+       the copies the package binds to once loaded. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="bunit" Version="2.13.3" />
+    <PackageReference Include="coverlet.collector" Version="10.1.0" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
+    <PackageReference Include="Testcontainers.PostgreSql" Version="4.16.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageReference Include="Xunit.SkippableFact" Version="1.5.85" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="Solo.Api.Testing" />
+    <Using Include="Solo.Client.Testing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Solo.Api\Solo.Api.csproj" />
+    <ProjectReference Include="..\..\..\tests\Solo.Api.Testing\Solo.Api.Testing.csproj" />
+    <ProjectReference Include="..\..\..\tests\Solo.Client.Testing\Solo.Client.Testing.csproj" />
+    <!-- Built and staged, never referenced: a reference would load the server
+         half into the default context, and the loader would never be exercised. -->
+    <ProjectReference Include="..\Solo.AI\Solo.AI.csproj"
+                      ReferenceOutputAssembly="false" Private="false" />
+    <!-- Referenced: bUnit renders its components directly. The host never loads
+         a client half itself, only serves it. -->
+    <ProjectReference Include="..\Solo.AI.Client\Solo.AI.Client.csproj" />
+  </ItemGroup>
+
+  <!-- The design doc tools read another extension's endpoints, so they are
+       tested against the real one: built and staged beside this package, never
+       referenced. Only when it is there. The two are separate packages, and
+       these tests skip in a checkout without it. -->
+  <PropertyGroup>
+    <DesignDocsProject>..\..\DesignDocs\Solo.DesignDocs\Solo.DesignDocs.csproj</DesignDocsProject>
+    <DesignDocsClientProject>..\..\DesignDocs\Solo.DesignDocs.Client\Solo.DesignDocs.Client.csproj</DesignDocsClientProject>
+    <!-- A solution build otherwise builds a project that isn't in the solution
+         as Debug, however the rest is built, and the copy below then looks for
+         a Release assembly nobody made. -->
+    <ShouldUnsetParentConfigurationAndPlatform>false</ShouldUnsetParentConfigurationAndPlatform>
+  </PropertyGroup>
+
+  <ItemGroup Condition="Exists('$(DesignDocsProject)')">
+    <ProjectReference Include="$(DesignDocsProject)" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="$(DesignDocsClientProject)" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+
+  <Target Name="StageDesignDocsExtension" AfterTargets="Build" Condition="Exists('$(DesignDocsProject)')">
+    <MSBuild Projects="$(DesignDocsProject)" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" ItemName="DesignDocsAssembly" />
+    </MSBuild>
+    <MSBuild Projects="$(DesignDocsClientProject)" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" ItemName="DesignDocsClientAssembly" />
+    </MSBuild>
+    <Copy SourceFiles="@(DesignDocsAssembly)"
+          DestinationFolder="$(OutDir)extension-fixtures\design-docs\server" />
+    <Copy SourceFiles="@(DesignDocsClientAssembly)"
+          DestinationFolder="$(OutDir)extension-fixtures\design-docs\client" />
+    <Copy SourceFiles="..\..\DesignDocs\Solo.DesignDocs\extension.json"
+          DestinationFolder="$(OutDir)extension-fixtures\design-docs" />
+  </Target>
+
+  <!-- Lay the package out under the test output as a release ships it — both
+       halves plus content/ — so Extensions:DevelopmentDirectories can point at
+       it, and McpPackageTests can zip it the way an operator installs it. -->
+  <Target Name="StageMcpExtension" AfterTargets="Build">
+    <MSBuild Projects="..\Solo.AI\Solo.AI.csproj" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" ItemName="McpAssembly" />
+    </MSBuild>
+    <MSBuild Projects="..\Solo.AI.Client\Solo.AI.Client.csproj" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" ItemName="McpClientAssembly" />
+    </MSBuild>
+    <ItemGroup>
+      <McpContent Include="..\Solo.AI\content\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(McpAssembly)"
+          DestinationFolder="$(OutDir)extension-fixtures\mcp\server" />
+    <Copy SourceFiles="@(McpClientAssembly)"
+          DestinationFolder="$(OutDir)extension-fixtures\mcp\client" />
+    <Copy SourceFiles="@(McpContent)"
+          DestinationFolder="$(OutDir)extension-fixtures\mcp\content\%(RecursiveDir)" />
+    <Copy SourceFiles="..\Solo.AI\extension.json"
+          DestinationFolder="$(OutDir)extension-fixtures\mcp" />
+  </Target>
+
+</Project>

@@ -174,8 +174,8 @@ jobs:
       # The bundled extensions restore the contract from the folder just
       # written and load into the real host, so these exercise the very
       # packages about to be published.
-      - name: Test the MCP extension
-        run: dotnet test extensions/Mcp/Solo.Mcp.slnx -c Release
+      - name: Test the Solo AI extension
+        run: dotnet test extensions/AI/Solo.AI.slnx -c Release
 
       - name: Test the Roadmaps extension
         run: dotnet test extensions/Roadmap/Solo.Roadmap.slnx -c Release

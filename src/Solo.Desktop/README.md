@@ -244,7 +244,7 @@ the main process, and the app is only ever chosen in the shell's own dialog.
 ## MCP
 
 The shell no longer serves an MCP endpoint. It moved to the instance, where it
-belongs: [extensions/Mcp](../../extensions/Mcp) is an extension the server loads, so MCP
+belongs: [extensions/AI](../../extensions/AI) is an extension the server loads, so MCP
 works from any machine and any client rather than only while this app is
 running, and access is granted per user by a token the owner can rotate and an
 admin can audit and revoke.

@@ -72,7 +72,8 @@ Update the server first, and then its extensions. The database is upgraded on th
 
 ### Extensions
 
-#### MCP Server (1.7.0)
+#### Solo AI (1.7.0)
+- The MCP Server extension is now called **Solo AI**. It updates in place: the package file, the MCP address and everyone's tokens stay as they are.
 - An assistant can read design docs: list a project's notes, search them and read them, with the access of the person whose token it uses. It needs Design Docs 1.8.0, and sees text only, not sketches or concept art.
 - An assistant can read a task's comments, and gets everything unfinished in a project in one call, where "what should I do next?" used to take four calls for each board.
 - Tools that only read say so, so an AI client can run them without asking each time.
@@ -84,7 +85,7 @@ Update the server first, and then its extensions. The database is upgraded on th
 - A project's owners can create and delete its roadmaps, not only a super admin.
 
 #### Design Docs (1.8.0)
-- Endpoints for reading design docs from outside the editor: a project's notes by path, a search over names and text, and a note's text in pieces. The MCP Server extension uses them.
+- Endpoints for reading design docs from outside the editor: a project's notes by path, a search over names and text, and a note's text in pieces. The Solo AI extension uses them.
 - Concept art: keep a drawing's own file in a note, from Photoshop, Procreate, Clip Studio Paint, Krita, Affinity or any other app, up to the instance's file limit. **Add image or art** uploads it and shows its picture in the note, where it stacks, opens and moves as an image does. The viewer downloads the original, replaces it with a newer one and lists its versions; the ten before the current one are kept, and any of them can be made current again. Everyone with the note open sees a replacement at once. If two people replace the same version, both files are kept and either can be chosen. The art keeps its title through every replacement, and downloads are named after it. In the web client, the desktop app, and the app for iPhone, iPad and Mac. It needs file storage, which a super admin turns on.
 - Solo reads the picture out of PSD, Procreate, Affinity, Krita, OpenRaster, PNG, JPEG and WebP files, and TIFF in the app for iPhone, iPad and Mac. For a file it can't read, it asks for a PNG to show, or keeps the art without one.
 - One **Add image or art** button takes any file, on the web, in the desktop app and in the app for iPhone, iPad and Mac. Files can also be dropped on a note, where they go under the line they are dropped on, or pasted into it except on an iPhone or iPad. Before anything is sent, a dialog shows what each file will be added as (an image, concept art, or a new version of art with the same name) and lets you change it. A file is only suggested as a new version of art from the same note; art from another note is in the list, with its note's name. The web editor used to send dropped and pasted files at once, and the app for Mac used to write a dropped file's path into the text. A file that needs concept art on an instance without it says what is missing.

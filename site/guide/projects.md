@@ -119,7 +119,7 @@ Solo writes one row for each changed column. A row shows:
 | Column | Content |
 |---|---|
 | When | The time of the change. |
-| Who | The person who made the change. An extension can add a line here. The MCP extension adds **LLM via MCP**. |
+| Who | The person who made the change. An extension can add a line here. The Solo AI extension adds **LLM via MCP**. |
 | Table | The kind of record that changed. |
 | Column | The field that changed. |
 | Previous value | The value before the change. |

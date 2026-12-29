@@ -110,11 +110,11 @@ jobs:
             src/Solo.Extensibility
             src/Solo.Shared
             extensions/nuget.config
-            extensions/Mcp/Solo.Mcp
-            extensions/Mcp/Solo.Mcp.Client
-            build/pack-mcp-extension.sh
-            ":(exclude)extensions/Mcp/Solo.Mcp/README.md"
-            ":(exclude)extensions/Mcp/Solo.Mcp.Client/README.md"
+            extensions/AI/Solo.AI
+            extensions/AI/Solo.AI.Client
+            build/pack-ai-extension.sh
+            ":(exclude)extensions/AI/Solo.AI/README.md"
+            ":(exclude)extensions/AI/Solo.AI.Client/README.md"
           )
 
           # The same, for the Roadmaps package.
@@ -252,21 +252,21 @@ jobs:
       # Solo.slnx. Its tests load the package into the real host, so they run
       # whenever this job does: a change to core can break an extension that
       # did not change.
-      - name: Test the MCP extension
-        run: dotnet test extensions/Mcp/Solo.Mcp.slnx -c Release --logger "trx" --results-directory TestResults
+      - name: Test the Solo AI extension
+        run: dotnet test extensions/AI/Solo.AI.slnx -c Release --logger "trx" --results-directory TestResults
 
       - name: Test the Roadmaps extension
         run: dotnet test extensions/Roadmap/Solo.Roadmap.slnx -c Release --logger "trx" --results-directory TestResults
 
-      # The MCP server ships as an extension package rather than inside the
+      # Solo AI, with the MCP server, ships as an extension package rather than inside the
       # image: an operator drops it into the extensions volume and restarts.
       # Every PR proves the package still assembles. A tagged build only packs
       # it when an input changed since the previous server release.
-      - name: Package the MCP extension
+      - name: Package the Solo AI extension
         if: github.event_name == 'pull_request' || needs.changes.outputs.mcp == 'true'
-        run: build/pack-mcp-extension.sh
+        run: build/pack-ai-extension.sh
 
-      - name: Upload the MCP extension package
+      - name: Upload the Solo AI extension package
         if: github.event_name == 'pull_request' || needs.changes.outputs.mcp == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

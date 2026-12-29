@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Solo.AI/Solo.AI.csproj" />
+  <Project Path="Solo.AI.Client/Solo.AI.Client.csproj" />
+  <Project Path="Solo.AI.Tests/Solo.AI.Tests.csproj" />
+</Solution>
