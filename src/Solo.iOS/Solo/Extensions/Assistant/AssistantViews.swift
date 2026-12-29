@@ -268,10 +268,9 @@ private struct AssistantPanel: View {
         .confirmation($confirmation)
         .onChange(of: chat.isOpen, initial: true) { _, open in
             withAnimation(open ? .smooth(duration: 0.38) : .smooth(duration: 0.26)) { shown = open }
-            // Not where it would bring up a keyboard nobody asked for.
-            writing = open && Platform.isMac
+            // A Mac's box takes the keyboard by itself. Here that would bring up one nobody asked for.
+            if !open { writing = false }
         }
-        .onChange(of: chat.remembering) { _, looking in writing = !looking && Platform.isMac }
     }
 
     // MARK: The bubble
@@ -599,22 +598,8 @@ private struct AssistantEntry: View {
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 0) {
-            TextField("Type a response", text: $chat.draft, axis: .vertical)
-                .lineLimit(1...6)
-                .focused($writing)
-                .textFieldStyle(.plain)
-                // A keyboard with keys sends on Return, and starts a line with Shift. The one on
-                // the screen starts a line, as it does in Messages, and has the button to send.
-                .onKeyPress(.return, phases: .down) { press in
-                    guard press.modifiers.isEmpty, !chat.draftIsBlank else { return .ignored }
-                    chat.send()
-                    return .handled
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 11)
+            box
                 .frame(minHeight: AssistantLayout.button)
-                .contentShape(.rect)
-                .onTapGesture { writing = true }
                 .glassEffect(.regular.interactive(), in: .rect(cornerRadius: AssistantLayout.button / 2))
             let send = send
             Button { chat.send() } label: {
@@ -636,6 +621,37 @@ private struct AssistantEntry: View {
     }
 
     private var blocked: Bool { !chat.busy && chat.draftIsBlank }
+
+    #if os(macOS)
+    private var box: some View {
+        // One line of it is as tall as the buttons beside it.
+        WritingBox(prompt: "Type a response", text: $chat.draft, inset: CGSize(width: 16, height: 14), writes: chat.isOpen) { held, _ in
+            guard held.isEmpty else { return false }
+            if !chat.draftIsBlank { chat.send() }
+            return true
+        }
+        .clipShape(.rect(cornerRadius: AssistantLayout.button / 2))
+    }
+    #else
+    private var box: some View {
+        TextField("Type a response", text: $chat.draft, axis: .vertical)
+            .lineLimit(1...6)
+            .focused($writing)
+            .textFieldStyle(.plain)
+            // A keyboard with keys sends on Return, and starts a line with Shift. The one on
+            // the screen starts a line, as it does in Messages, and has the button to send.
+            .onKeyPress(.return, phases: .down) { press in
+                guard press.modifiers.isEmpty, !chat.draftIsBlank else { return .ignored }
+                chat.send()
+                return .handled
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .frame(minHeight: AssistantLayout.button)
+            .contentShape(.rect)
+            .onTapGesture { writing = true }
+    }
+    #endif
 }
 
 // MARK: What was said before
