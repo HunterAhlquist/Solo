@@ -58,6 +58,11 @@ struct DetailView: View {
                         Text(title).font(.headline)
                         PresenceCluster(entries: store.presence(on: entityType, entityId), max: 4)
                         Spacer()
+                        // The pane is over the page's bar and the button there, except on a Mac.
+                        if !Platform.isMac, session.assistant.available, !session.offlineMode {
+                            AssistantButton(chat: session.assistant, snug: true)
+                                .buttonStyle(.clearGlass)
+                        }
                         Button("Close", systemImage: "xmark", action: onClose)
                             .labelStyle(.iconOnly)
                             .buttonStyle(.clearGlass)
@@ -99,6 +104,16 @@ struct DetailView: View {
         .confirmation($confirmation)
         .onAppear(perform: seed)
         .onChange(of: entityId) { _, _ in seed() }
+        // What a question asked beside it is about.
+        .onChange(of: assistantPage, initial: true) { _, page in session.assistant.looking = page.map { (entityId, $0) } }
+        .onDisappear {
+            if session.assistant.looking?.id == entityId { session.assistant.looking = nil }
+        }
+    }
+
+    private var assistantPage: String? {
+        guard let board = store.board, let page = Route.board(project: board.projectAlias, board: board.alias).assistantPage else { return nil }
+        return task.map { "\(page)?task=\($0.number)" } ?? page
     }
 
     private var title: String {

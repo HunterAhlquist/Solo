@@ -15,6 +15,8 @@ struct AppShell: View {
                 TabShell()
             }
         }
+        // Over both, so that the one gives way to the other with the face where it was.
+        .overlay { AssistantFaceLayer(inTabs: sizeClass != .regular) }
         // Something here asked for a page of Settings — a link to the admin pages, say: the
         // window is opened, which only a view can do. See `Navigator.settings`.
         #if os(macOS)
@@ -167,6 +169,8 @@ struct TabRoot: View {
         case .inbox: InboxView()
         case .account: AccountView()
         case .offline: OfflineHome()
+        // Never a stack's: a phone has it as a tab without one, and nothing wider as a section.
+        case .assistant: EmptyView()
         }
     }
 }
@@ -202,6 +206,8 @@ struct RouteView: View {
             AboutView()
         case .instances:
             InstancesView()
+        case .inbox:
+            InboxView()
         case .pluginPage(let path, let title, _):
             PluginPageView(path: path, title: title)
         case .mcpAccess:
@@ -252,6 +258,7 @@ private struct SectionStack: View {
         NavigationStack(path: $path) {
             TabRoot(tab: root)
                 .id(root)
+                .offersAssistant()
                 .saysWhenOffline()
                 .barBackedAcross()
                 // Beside a sidebar a large title is a blank band above the page; the bar carries it
@@ -259,7 +266,7 @@ private struct SectionStack: View {
                 // which gives the page a row back.
                 .toolbarTitleDisplayMode(sizeClass == .regular ? .inline : .inlineLarge)
                 // Each route is its own page: a board is not the last board shown something new.
-                .navigationDestination(for: Route.self) { RouteView(route: $0).id($0).saysWhenOffline().barBackedAcross() }
+                .navigationDestination(for: Route.self) { RouteView(route: $0).id($0).offersAssistant(on: $0).saysWhenOffline().barBackedAcross() }
         }
         // A phone's tabs are sections that need the instance. Out of reach they are put away,
         // from over a design doc that was open when the connection went and is left where it is.
@@ -403,11 +410,22 @@ private struct TabShell: View {
     var body: some View {
         // Out of reach there are no sections to choose between: one stack, of what can be
         // worked on (OfflineMode.swift).
-        if session.shownTab == .offline {
-            SectionStack(tab: .offline)
-        } else {
-            tabs
+        Group {
+            if session.shownTab == .offline {
+                SectionStack(tab: .offline)
+            } else {
+                tabs
+            }
         }
+        // With the assistant among them there would be a tab too many to be told apart at a
+        // glance, and the inbox, which is looked into and left, gives up its place for it.
+        .onChange(of: session.assistant.available, initial: true) { _, available in
+            navigator.inboxIsPage = available
+            if !available { navigator.leaveAssistant() }
+        }
+        // Come to from a window that had been wider, with the chat open over its page.
+        .onAppear { if session.assistant.isOpen { navigator.tab = .assistant } }
+        .onDisappear { navigator.inboxIsPage = false }
     }
 
     private var tabs: some View {
@@ -419,10 +437,21 @@ private struct TabShell: View {
             Tab(AppTab.projects.title, systemImage: AppTab.projects.symbol, value: AppTab.projects) {
                 SectionStack(tab: .projects).animatesTabChanges()
             }
-            Tab(AppTab.inbox.title, systemImage: AppTab.inbox.symbol, value: AppTab.inbox) {
-                SectionStack(tab: .inbox).animatesTabChanges()
+            #if os(iOS)
+            if session.assistant.available {
+                Tab(value: AppTab.assistant) {
+                    AssistantPage(chat: session.assistant).animatesTabChanges()
+                } label: {
+                    Label { Text(AppTab.assistant.title) } icon: { AssistantTabIcon.image(out: session.assistant.face.isOut) }
+                }
             }
-            .badge(session.notifications.unreadCount)
+            #endif
+            if !navigator.inboxIsPage {
+                Tab(AppTab.inbox.title, systemImage: AppTab.inbox.symbol, value: AppTab.inbox) {
+                    SectionStack(tab: .inbox).animatesTabChanges()
+                }
+                .badge(session.notifications.unreadCount)
+            }
             Tab(AppTab.account.title, systemImage: AppTab.account.symbol, value: AppTab.account) {
                 SectionStack(tab: .account).animatesTabChanges()
             }
@@ -467,7 +496,13 @@ private struct SplitShell: View {
             }
             .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 360)
         } detail: {
-            SectionStack(tab: session.shownTab)
+            SectionStack(tab: session.shownTab == .assistant ? navigator.before : session.shownTab)
+        }
+        // A section on a phone, and here a chat over the section that was showing.
+        .onChange(of: navigator.tab, initial: true) { _, tab in
+            guard tab == .assistant else { return }
+            navigator.leaveAssistant()
+            session.assistant.open()
         }
         #if os(iOS)
         .modifier(SidebarPlacement(slidesOver: slidesOver))
@@ -487,6 +522,8 @@ private struct SplitShell: View {
         // Over the whole split view rather than the detail column: the panel stands above the
         // column's navigation bar, which nothing inside the column can do.
         .overlay { DetailPanelColumn() }
+        // And over that, though beside it: the chat stands clear of an open task.
+        .hostsAssistant(beside: panels.panel == nil ? 0 : panels.width)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             // Never more than two fifths of the screen: beside an open sidebar there is little to share.
             #if os(macOS)

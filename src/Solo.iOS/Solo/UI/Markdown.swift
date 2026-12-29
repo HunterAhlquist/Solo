@@ -21,6 +21,8 @@ struct SoloMarkdown: View {
     /// Whether its words can be selected. Off where a press on the text means something else:
     /// selectable text keeps a Mac's click to itself, to start a selection with.
     var selectable = true
+    /// Whether its pictures are fetched and shown. Where they aren't, each is a link to itself.
+    var pictures = true
 
     private static let taskScheme = "solo-task"
     private static let allowedSchemes: Set<String> = ["http", "https", "mailto"]
@@ -28,6 +30,7 @@ struct SoloMarkdown: View {
     var body: some View {
         Markdown(rendered, baseURL: session.api.baseURL)
             .markdownTheme(markdownTheme)
+            .modifier(FetchesPictures(on: pictures))
             .environment(\.openURL, OpenURLAction { url in
                 guard !navigationLocked else { return .handled }
                 if ExtensionLinks.open(url, session: session) {
@@ -54,7 +57,8 @@ struct SoloMarkdown: View {
             let reference = TaskReference(projectAlias: String(match.1), boardAlias: String(match.2), number: Int(match.3) ?? 0)
             return "[\(reference.serial)](\(Self.taskScheme)://\(reference.serial))"
         }
-        return transform?(linked) ?? linked
+        let shown = pictures ? linked : linked.replacing("![", with: "[")
+        return transform?(shown) ?? shown
     }
 
     private var markdownTheme: MarkdownUI.Theme {
@@ -128,6 +132,31 @@ struct SoloMarkdown: View {
                     .markdownTableBorderStyle(.init(color: palette.divider))
                     .markdownMargin(top: 4, bottom: 10)
             }
+            .tableCell { configuration in
+                configuration.label
+                    .markdownTextStyle { if configuration.row == 0 { FontWeight(.semibold) } }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+            }
+    }
+}
+
+/// Keeps pictures from being fetched, whatever the text was written to get past: nothing that
+/// would load one is there to.
+private struct FetchesPictures: ViewModifier {
+    var on: Bool
+
+    func body(content: Content) -> some View {
+        if on {
+            content
+        } else {
+            content.markdownImageProvider(NoPictures()).markdownInlineImageProvider(NoPictures())
+        }
+    }
+
+    private struct NoPictures: ImageProvider, InlineImageProvider {
+        func makeImage(url: URL?) -> some View { EmptyView() }
+        func image(with url: URL, label: String) async throws -> Image { throw CancellationError() }
     }
 }
 

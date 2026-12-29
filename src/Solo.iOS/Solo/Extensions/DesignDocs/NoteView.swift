@@ -1040,8 +1040,7 @@ struct NoteLayoutMenu: View {
     }
 }
 
-/// What a note is read on: the page's own white or black at three quarters, so the theme's
-/// picture is quiet behind the words. It is whole across the column of text and fades away
+/// What a note is read on (`ReadingGround`). It is whole across the column of text and fades away
 /// on each side, gone by where the app's sidebar and the design doc's tree come to when they
 /// are out — whether they are or not, so that putting one away does not move it. Where the
 /// column already reaches that far, it fades over a short way past the column instead of
@@ -1057,12 +1056,11 @@ private struct NoteGround: View {
     var fades: Bool
     var layout: NoteLayout
 
-    private static let strength = 0.75
     /// The least it fades over.
     private static let least: CGFloat = 40
 
     var body: some View {
-        let ground = theme.isDark ? Color.black : Color.white
+        let ground = ReadingGround.colour(theme)
         GeometryReader { proxy in
             let width = proxy.size.width
             if fades, width > 0 {
@@ -1074,7 +1072,7 @@ private struct NoteGround: View {
                     .frame(width: to - from)
                     .offset(x: from)
             } else {
-                ground.opacity(Self.strength)
+                ground.opacity(ReadingGround.strength)
             }
         }
         // Not cut to the note's own room: with the tree out beside the note that room ends
@@ -1084,23 +1082,10 @@ private struct NoteGround: View {
         .accessibilityHidden(true)
     }
 
-    /// Nothing at either end, whole across the column, eased between: a straight fade shows
-    /// as a line where it starts.
+    /// Nothing at either end, and whole across the column.
     private static func stops(_ ground: Color, from: CGFloat, column: ClosedRange<CGFloat>, to: CGFloat) -> [Gradient.Stop] {
         let span = to - from
-        let steps = 8
-        var stops: [Gradient.Stop] = []
-        for step in 0...steps {
-            let t = Double(step) / Double(steps)
-            let eased = t * t * (3 - 2 * t)
-            stops.append(.init(color: ground.opacity(strength * eased), location: (column.lowerBound - from) * t / span))
-        }
-        for step in 0...steps {
-            let t = Double(step) / Double(steps)
-            let eased = 1 - t * t * (3 - 2 * t)
-            stops.append(.init(color: ground.opacity(strength * eased),
-                               location: ((column.upperBound - from) + (to - column.upperBound) * t) / span))
-        }
-        return stops
+        return ReadingGround.fade(ground, from: 0, to: (column.lowerBound - from) / span)
+            + ReadingGround.fade(ground, from: 1, to: (column.upperBound - from) / span)
     }
 }

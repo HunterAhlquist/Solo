@@ -133,9 +133,16 @@ Core never asks about a particular extension. It names slots — sections of a t
 
 | Extension | What is here |
 |---|---|
-| **MCP** | The MCP Access page (token, client snippets, tool list, usage) and a task's "Work for an LLM" switch. |
+| **Solo AI** (the `mcp` extension) | The Assistant; the MCP Access page (token, client snippets, tool list, usage) and a task's "Work for an LLM" switch. |
 | **Roadmaps** | The timeline with press-and-hold to move and resize, milestones, sprints, the personal roadmap on Your Tasks, and the project, sidebar, card and task sections. |
 | **Design Docs** | Design docs and their tree; notes that format as they are typed, edited live over the extension's Yjs protocol; wiki links, embeds, images, concept art and attachments; sketches, drawn with the web editor's rasterizer ported rule for rule so a stroke looks the same on every client; links to notes from task descriptions. |
+
+**The Assistant** (`Extensions/Assistant`) shows only where the instance says it has a model (`GET api/ext/mcp/assistant/status`), asked at sign-in, when the live feed reconnects and when the app comes to the front. Giving it one is done on the web.
+
+- **Where it is.** On an iPhone it is a tab, in the place of the inbox, which becomes a page opened by a bell in the bars (`Navigator.inboxIsPage`): five tabs is one too many. A question is about the page that was showing before it (`Navigator.asked`). On an iPad and a Mac it is a face in the bar, and the chat hangs over the page, making room for an open task. What is behind it is quietened by the ground a note is read on (`ReadingGround`), drawn in the page so that it is under the bar's buttons and the task.
+- **What is said** (`AssistantChat.swift`) follows the web's `AssistantChat.razor` rule for rule: words come out a few at a time however they arrive, something typed meanwhile is added to the question, or asked next when it is too late for that, and a question that was refused goes back in the box. The answer comes as server-sent events, read by `ServerSentEvents.swift`: Foundation's sequence of lines leaves out the empty ones, which are what end an event. Closing the connection stops the answer, so an answer goes on while its chat is closed or another tab is showing. No conversation is kept on the device.
+- **The face** is the first run's, with two more things for it to do (`GuyPose.remembering`, `.thinking`). It is one face: the button or the tab is empty while it is out, and the flight between is `OnboardingGuide.flying`. The first run's `RealityView` can be shown once in a run of the app, so this one is drawn by a `RealityRenderer` into a small clear Metal layer that is carried about the window (`AssistantFaceView.swift`), with a flat picture over it for the ends of the flight. It is made ready a second after the assistant is found, a piece at a time, since the first drawing takes long enough to be seen. On a Mac the bar stands over everything in its window, so the face is out in a clear child window that lets clicks through.
+- **Pictures are not loaded** in an answer. A model can be put up to things by what it reads, and an address can carry away what was read.
 
 Two parts of Design Docs follow the web editor closely enough to be worth knowing how:
 

@@ -66,9 +66,10 @@ The app stays signed in until you sign out, or until 30 days pass in which you d
 | **Your Tasks** | The tasks that are assigned to you, in all projects. |
 | **Projects** | Your projects, with their boards, roadmaps and design docs. |
 | **Inbox** | Your notifications. |
+| **Assistant** | A chat that answers questions about your work. It appears only if your instance has it. See [Assistant](assistant.md). |
 | **Account** | Your instances, the colour scheme, notifications, devices, and the admin settings. |
 
-An iPhone has these pages as tabs. An iPad and a Mac have a sidebar. On a Mac, the content of **Account** is in **Settings**, which <kbd>Cmd</kbd>+<kbd>,</kbd> opens.
+An iPhone has these pages as tabs. If your instance has the Assistant, the Assistant takes the place of the **Inbox** tab, and a bell at the top of the page opens the inbox. An iPad and a Mac have a sidebar, and the Assistant is the face in the bar. On an iPad, an open task has the face at its top as well. On a Mac, the content of **Account** is in **Settings**, which <kbd>Cmd</kbd>+<kbd>,</kbd> opens.
 
 ## Use more than one instance
 
@@ -123,13 +124,14 @@ Hold the background of the Home Screen, select **Edit**, then **Add Widget**, an
 
 ## Extensions in the app
 
-The app has its own screens for the MCP, Roadmaps and Design Docs extensions. They appear when your instance has the extension.
+The app has its own screens for the Solo AI, Roadmaps and Design Docs extensions. They appear when your instance has the extension.
 
 For other extensions, the app shows the page of the extension inside the app. An extension that is built from Solo's own components can also add to the app's screens. **About** lists the extensions of the instance.
 
 ## Use a browser for these
 
 - The first setup of a new instance.
+- The setup of the Assistant's model.
 - Design Docs: import or export an Obsidian vault, and add text or shapes to a sketch. The app does not show the text in a sketch. It stays in the sketch, and a browser shows it.
 - Changes that a super admin makes in the settings of an extension that has no screens in the app.
 

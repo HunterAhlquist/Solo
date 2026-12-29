@@ -19,6 +19,8 @@ final class Session {
     let notifications: NotificationStore
     let assigned: AssignedTasksStore
     let extensions: ExtensionCatalog
+    /// The chat with the instance's model, where it has one (Extensions/Assistant).
+    let assistant: AssistantChat
     /// What extensions with no native half add to core's screens, drawn here (KitSurface.swift).
     let kit = KitSurfaceHost()
     /// What the pages the app hosts sign in with, in place of the app's own session.
@@ -61,11 +63,13 @@ final class Session {
         assigned = AssignedTasksStore(api: api, hub: hub, userId: user.id)
         extensions = ExtensionCatalog(api: api)
         docsOffline = OfflineVaults(api: api, userId: user.id)
+        assistant = AssistantChat(server: api)
         docsOffline.art.delivered = { [weak self] art, beside in
             self?.toasts.show(beside ? "Someone else replaced \u{201C}\(art.title)\u{201D} while you were working on it. "
                 + "Both versions are kept. Open it to choose one." : "\u{201C}\(art.title)\u{201D} was replaced.", beside ? .warning : .success)
         }
         kit.session = self
+        assistant.page = { [navigator] in navigator.asked?.assistantPage }
         #if os(macOS)
         settingsNavigator.tab = .account
         navigator.settings = settingsNavigator
@@ -186,6 +190,7 @@ final class Session {
         async let projects: Void = projects.refreshProjects()
         async let version = try? api.instanceVersion()
         _ = await (extensions, projects)
+        await lookForAssistant()
         docsOffline.start(hub: hub)
         #if os(macOS)
         Task { await artEditing.start() }
@@ -215,6 +220,7 @@ final class Session {
             hub.reconnected.subscribe { [weak self] in
                 Task {
                     await self?.extensions.load()
+                    await self?.lookForAssistant()
                     await self?.projects.refreshProjects()
                 }
             },
@@ -265,7 +271,13 @@ final class Session {
         #endif
     }
 
+    /// Asks whether the instance has an assistant, which its administrator can give it at any time.
+    func lookForAssistant() async {
+        await assistant.load(installed: extensions.hasMcp)
+    }
+
     func stop() async {
+        assistant.end()
         watch?.cancel()
         network?.cancel()
         docsOffline.stop()
@@ -296,6 +308,7 @@ final class Session {
             try? await Task.sleep(for: .seconds(2))
         }
         await extensions.load()
+        await lookForAssistant()
         await projects.refreshProjects()
         kit.restart()
         hub.resume()
