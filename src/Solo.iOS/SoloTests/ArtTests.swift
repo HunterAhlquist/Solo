@@ -392,6 +392,26 @@ import ZIPFoundation
         #expect(vaults.art.basis(of: art, taken: TakenArts.all(scope).first?.basis) == (seen ? art.current.id : DocArt.elsewhere))
     }
 
+    @Test func aReplacementTakenOutItselfGoesOnFromWhatItReplaced() async throws {
+        let (vaults, folder) = try made(), scope = vaults.art.scope
+        defer {
+            vaults.art.stop()
+            try? FileManager.default.removeItem(at: folder.deletingLastPathComponent())
+            UserDefaults.standard.removeObject(forKey: "solo.art.taken.\(scope)")
+        }
+        func take(_ version: UUID) {
+            var art = art
+            art.current.id = version
+            TakenArts.took(TakenArt(projectId: UUID(), projectName: "Game", vaultId: UUID(), vaultName: "Bible", art: art, basis: version), scope)
+        }
+        take(UUID())
+        try replace(vaults, with: try await ArtFiles.write(Data("work".utf8), as: "Boss.psd"))
+        let change = try #require(vaults.art.changes.first)
+        take(change.id)
+        vaults.art.discard(change.id)
+        #expect(TakenArts.all(scope).map(\.basis) == [art.current.id])
+    }
+
     @Test func aListDamagedTwiceIsSetAsideTwice() async throws {
         let (first, folder) = try made(), record = folder.appending(path: "changes.json")
         defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }

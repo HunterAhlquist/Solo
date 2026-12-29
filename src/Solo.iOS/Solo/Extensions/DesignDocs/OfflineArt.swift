@@ -427,7 +427,9 @@ final class OfflineArt {
     }
 
     func discard(_ id: UUID) {
-        guard let change = changes.first(where: { $0.id == id }) else { return }
+        guard var change = changes.first(where: { $0.id == id }) else { return }
+        // This one was itself taken out since: that file was made from what this was made from.
+        if TakenArts.all(scope).contains(where: { $0.art.current.id == id }) { change.taken = change.basis }
         if let upload = change.upload, change.storedFile == nil {
             let courier = theCourier()
             Task { [api] in
