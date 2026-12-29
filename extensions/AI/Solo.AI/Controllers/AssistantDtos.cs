@@ -6,7 +6,15 @@ namespace Solo.AI.Controllers;
 
 /// <param name="Available">Whether there is an Assistant at all. The page shows nothing of it otherwise.</param>
 /// <param name="ResetsAt">When the day's limit starts over.</param>
-public sealed record AssistantStatusDto(bool Available, long RemainingTokens, DateTimeOffset ResetsAt);
+/// <param name="Notice">What has to be accepted before the first question. Null where there is no Assistant.</param>
+public sealed record AssistantStatusDto(bool Available, long RemainingTokens, DateTimeOffset ResetsAt, AssistantNoticeDto? Notice = null);
+
+/// <param name="Points">Its paragraphs, as plain text.</param>
+/// <param name="Reminder">What the chat keeps in view once it is accepted.</param>
+public sealed record AssistantNoticeDto(string Id, string Title, IReadOnlyList<string> Points, string Reminder, bool Accepted);
+
+/// <param name="Notice">The one that was shown, by its id.</param>
+public sealed record AcceptAssistantNoticeRequest([Required, StringLength(64, MinimumLength = 1)] string Notice);
 
 public sealed record AssistantConversationDto(Guid Id, string Title, DateTimeOffset LastMessageAt);
 

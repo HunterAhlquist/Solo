@@ -85,8 +85,9 @@ else
         }
         else
         {
-            <text>What people ask, and what is looked up to answer it, is sent to @_provider, and charged to the key's account.</text>
+            <text>What people ask, and what is looked up to answer it, is sent to @_provider with a hashed ID for each person, and charged to the key's account.</text>
         }
+        Everyone is told so, and has to accept it, before they first ask.
     </MudText>
     @if (_provider == AssistantProvider.Anthropic && _model == SuggestedModel)
     {

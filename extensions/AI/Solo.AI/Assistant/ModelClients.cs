@@ -94,7 +94,8 @@ public sealed class ModelClients(AssistantKey keys)
             : new PicturesApart(openai.GetChatClient(settings.Model).AsIChatClient());
     }
 
-    public static ChatOptions Options(AssistantSettings settings, string? instructions, IList<AITool>? tools)
+    /// <param name="person">Who is asking, as <see cref="AssistantNotice.PersonOf"/>. Null when it is Solo itself, trying a model.</param>
+    public static ChatOptions Options(AssistantSettings settings, string? instructions, IList<AITool>? tools, string? person = null)
     {
         // A server of one's own shares its context between what it reads and what it writes.
         var output = IsOwnServer(settings) ? Math.Clamp(ContextOf(settings) / 4, 512, MaxOutput) : MaxOutput;
@@ -116,6 +117,7 @@ public sealed class ModelClients(AssistantKey keys)
                     CacheControl = new BetaCacheControlEphemeral(),
                     Thinking = new BetaThinkingConfigAdaptive(),
                     OutputConfig = new BetaOutputConfig { Effort = Effort.Medium },
+                    Metadata = person is null ? null : new BetaMetadata { UserID = person },
                 },
                 AssistantProvider.OpenAI => _ => new CreateResponseOptions
                 {
@@ -124,6 +126,7 @@ public sealed class ModelClients(AssistantKey keys)
                     StoredOutputEnabled = false,
                     IncludedProperties = { IncludedResponseProperty.ReasoningEncryptedContent },
                     ReasoningOptions = new() { ReasoningEffortLevel = "medium" },
+                    SafetyIdentifier = person,
                 },
                 _ => null,
             },

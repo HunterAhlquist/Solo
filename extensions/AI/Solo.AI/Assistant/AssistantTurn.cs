@@ -96,7 +96,7 @@ public sealed class AssistantTurn(
         try
         {
             using var client = models.Create(settings);
-            await LoopAsync(client, settings, ModelClients.Options(settings, instructions, declared), history, scope, pictures, run, Unsettled, Plainly,
+            await LoopAsync(client, settings, ModelClients.Options(settings, instructions, declared, AssistantNotice.PersonOf(settings, caller.UserId)), history, scope, pictures, run, Unsettled, Plainly,
                 () => SteerAsync(running, run, scope, settings, conversation, time.Token), running, caller.UserId, time.Token);
             run.Answer.State = AssistantMessageState.Complete;
         }

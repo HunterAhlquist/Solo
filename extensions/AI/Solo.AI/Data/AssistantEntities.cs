@@ -39,6 +39,12 @@ public sealed class AssistantSettings
     /// <summary>Projects that may not leave the instance.</summary>
     public Guid[] ExcludedProjectIds { get; set; } = [];
 
+    /// <summary>
+    /// Made up by the database once and never changed or told: what people's IDs for a provider are hashed
+    /// with (see <see cref="Assistant.AssistantNotice"/>). With another, everyone would be somebody new to it.
+    /// </summary>
+    public Guid IdKey { get; set; }
+
     public Guid UpdatedBy { get; set; }
 
     public DateTimeOffset UpdatedAt { get; set; }
@@ -62,6 +68,20 @@ public sealed class AssistantModel
     public bool Sees { get; set; }
 
     public DateTimeOffset AskedAt { get; set; }
+}
+
+/// <summary>That someone accepted a notice, which is asked of them before their first question.</summary>
+public sealed class AssistantConsent
+{
+    public Guid UserId { get; set; }
+
+    /// <summary>Which one, as <see cref="Assistant.AssistantNotice.Id"/>.</summary>
+    public string Notice { get; set; } = "";
+
+    /// <summary>Whom it was about, for someone who reads this table. The notice's id doesn't say.</summary>
+    public AssistantProvider Provider { get; set; }
+
+    public DateTimeOffset AcceptedAt { get; set; }
 }
 
 /// <summary>One person's conversation. Nobody else is shown it, a super admin included.</summary>

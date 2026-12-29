@@ -106,6 +106,74 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task Nothing_is_asked_before_the_person_asking_has_accepted_who_it_goes_to()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await SetUpAsync(accept: false);
+        var notice = await NoticeAsync(_member);
+        Assert.False(notice["accepted"]!.GetValue<bool>());
+        Assert.Equal(HttpStatusCode.PreconditionRequired, (await _member.PostAsJsonAsync($"{Assistant}/ask", new { text = "Hello" })).StatusCode);
+        Assert.Empty(_model.Asked);
+        Assert.Equal(0, _model.Shown);
+
+        // Twice, as from two devices, is once.
+        await AcceptAsync(_member);
+        await AcceptAsync(_member);
+        Assert.True((await NoticeAsync(_member))["accepted"]!.GetValue<bool>());
+        _model.Says("Hello.");
+        Assert.Equal("done", (await AskAsync(_member, "Hello"))[^1].Type);
+
+        // For themselves and nobody else, and not with a token.
+        Assert.Equal(HttpStatusCode.PreconditionRequired, (await _admin.PostAsJsonAsync($"{Assistant}/ask", new { text = "Hello" })).StatusCode);
+        var minted = await _admin.PostJson<JsonObject>("/api/ext/mcp/tokens", new { });
+        var token = _factory!.CreateClient();
+        token.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Value(minted, "value"));
+        Assert.Equal(HttpStatusCode.NotFound, (await token.PostAsJsonAsync($"{Assistant}/consent", new { notice = Value(notice, "id") })).StatusCode);
+
+        // Another model of the same server's gets nothing the first didn't. Another server is somebody else.
+        await SetUpAsync(model: "large", accept: false);
+        Assert.True((await NoticeAsync(_member))["accepted"]!.GetValue<bool>());
+        await using var elsewhere = await ModelServer.StartAsync();
+        await SetUpAsync(address: elsewhere.Address, accept: false);
+        Assert.False((await NoticeAsync(_member))["accepted"]!.GetValue<bool>());
+        Assert.Equal(HttpStatusCode.PreconditionRequired, (await _member.PostAsJsonAsync($"{Assistant}/ask", new { text = "Hello" })).StatusCode);
+        Assert.Empty(elsewhere.Asked);
+        // The one that was on the screen when it was changed.
+        Assert.Equal(HttpStatusCode.Conflict, (await _member.PostAsJsonAsync($"{Assistant}/consent", new { notice = Value(notice, "id") })).StatusCode);
+        Assert.False((await NoticeAsync(_member))["accepted"]!.GetValue<bool>());
+    }
+
+    [SkippableFact]
+    public async Task A_provider_is_named_with_what_it_gets()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await SetUpAsync(accept: false);
+        var own = (await NoticeAsync(_member)).ToJsonString();
+        Assert.DoesNotContain("hash", own);
+        Assert.DoesNotContain("127.0.0.1", own);
+        Assert.Contains("small is an AI", own);
+
+        await HostedAsync("Anthropic", "claude-sonnet-5-6");
+        var anthropic = await NoticeAsync(_member);
+        Assert.Contains("hash", Value(anthropic["points"]!.AsArray()[^1]!));
+        Assert.Contains("goes to Anthropic", anthropic["points"]!.ToJsonString());
+        Assert.Contains("Claude Sonnet 5.6", Value(anthropic, "reminder"));
+        await AcceptAsync(_member);
+
+        await HostedAsync("OpenAI", "gpt-5.2");
+        var openai = await NoticeAsync(_member);
+        Assert.False(openai["accepted"]!.GetValue<bool>());
+        Assert.Contains("OpenAI", openai["points"]!.ToJsonString());
+        Assert.DoesNotContain("Anthropic", openai.ToJsonString());
+
+        // Gone back to, it is the same one, as what it was made with never changes.
+        await HostedAsync("Anthropic", "claude-opus-5-6");
+        Assert.True((await NoticeAsync(_member))["accepted"]!.GetValue<bool>());
+
+        static string Value(JsonNode node, string? name = null) => (name is null ? node : node[name]!).GetValue<string>();
+    }
+
+    [SkippableFact]
     public async Task A_conversation_is_its_own_persons_and_reads_no_further_than_they_can()
     {
         postgres.SkipUnlessDockerAvailable();
@@ -848,14 +916,35 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
 
     // -----------------------------------------------------------------------
 
-    private async Task<JsonObject> SetUpAsync(int daily = 1_000_000, Guid[]? excluded = null, string? key = null, string? address = null, string model = "small")
+    private async Task<JsonObject> SetUpAsync(int daily = 1_000_000, Guid[]? excluded = null, string? key = null, string? address = null, string model = "small", bool accept = true)
     {
         var now = await _admin.GetJson<JsonObject>($"{Assistant}/settings");
-        return await _admin.PutJson<JsonObject>($"{Assistant}/settings", new
+        var saved = await _admin.PutJson<JsonObject>($"{Assistant}/settings", new
         {
             provider = "Compatible", address = address ?? _model.Address, key, model, contextTokens = 100_000, dailyTokens = daily,
             excludedProjectIds = excluded ?? [], version = now["version"]!.GetValue<uint>(),
         });
+        foreach (var person in accept ? new[] { _admin, _member, _stranger } : [])
+        {
+            await AcceptAsync(person);
+        }
+
+        return saved;
+    }
+
+    private static async Task<JsonNode> NoticeAsync(HttpClient client) => (await client.GetJson<JsonObject>(Assistant))["notice"]!;
+
+    private static async Task AcceptAsync(HttpClient client)
+    {
+        var accepted = await client.PostAsJsonAsync($"{Assistant}/consent", new { notice = Value(await NoticeAsync(client), "id") });
+        Assert.Equal(HttpStatusCode.NoContent, accepted.StatusCode);
+    }
+
+    private async Task HostedAsync(string provider, string model)
+    {
+        var now = await _admin.GetJson<JsonObject>($"{Assistant}/settings");
+        await _admin.PutJson<JsonObject>($"{Assistant}/settings",
+            new { provider, key = "made-up", model, dailyTokens = 1_000_000, version = now["version"]!.GetValue<uint>() });
     }
 
     private static object Form(JsonObject saved, string? address = null) => new

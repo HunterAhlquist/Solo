@@ -15,52 +15,73 @@
 
 @if (_ready)
 {
-    <div class="assistant" @ref="_root" role="region" aria-label="Assistant">
+    <div class="assistant" @ref="_root" role="region" aria-label="Assistant" data-due="@Due">
         <div class="assistant__stage">
             <section class="assistant__bubble" data-bubble>
                 <svg class="assistant__shape" aria-hidden="true"><path data-bubble-line /></svg>
-                <div class="assistant__page assistant__page--chat" data-transcript tabindex="0" aria-label="Conversation">
-                    <div class="assistant__words">
-                        @if (_greeting is not null)
-                        {
-                            <div class="assistant__greeting">@_greeting</div>
-                        }
-                        @foreach (var turn in _turns)
-                        {
-                            <div @key="turn.Key" class="@($"assistant__turn{(turn.Mine ? " assistant__turn--mine" : "")}")">
-                                @foreach (var bit in turn.Bits)
-                                {
-                                    @if (turn.Mine)
+                <div class="assistant__page assistant__page--chat">
+                    @if (Notice is { Accepted: false } notice)
+                    {
+                        <div class="assistant__scroll assistant__notice">
+                            <h2 class="assistant__title">@notice.Title</h2>
+                            @foreach (var point in notice.Points)
+                            {
+                                <p>@point</p>
+                            }
+                            @if (_noticeProblem is not null)
+                            {
+                                <p class="assistant__note--bad" role="alert">@_noticeProblem</p>
+                            }
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_accepting" OnClick="AcceptAsync">Accept</MudButton>
+                        </div>
+                    }
+                    <div class="assistant__scroll" data-transcript tabindex="0" aria-label="Conversation" hidden="@Due">
+                        <div class="assistant__words">
+                            @if (_greeting is not null)
+                            {
+                                <div class="assistant__greeting">@_greeting</div>
+                            }
+                            @foreach (var turn in _turns)
+                            {
+                                <div @key="turn.Key" class="@($"assistant__turn{(turn.Mine ? " assistant__turn--mine" : "")}")">
+                                    @foreach (var bit in turn.Bits)
                                     {
-                                        @bit.Text
+                                        @if (turn.Mine)
+                                        {
+                                            @bit.Text
+                                        }
+                                        else if (bit.Tool is null)
+                                        {
+                                            <AssistantSaid Text="@bit.Said" />
+                                        }
+                                        else
+                                        {
+                                            <div class="@($"assistant__step{(bit.Now ? " assistant__step--now" : "")}")">
+                                                <MudIcon Icon="@AssistantToolIcons.For(bit.Tool)" />
+                                                <span>@bit.Text</span>
+                                            </div>
+                                        }
                                     }
-                                    else if (bit.Tool is null)
+                                    @if (turn.Note is not null)
                                     {
-                                        <AssistantSaid Text="@bit.Said" />
+                                        <div class="@($"assistant__note{(turn.Failed ? " assistant__note--bad" : "")}")">@turn.Note</div>
                                     }
-                                    else
-                                    {
-                                        <div class="@($"assistant__step{(bit.Now ? " assistant__step--now" : "")}")">
-                                            <MudIcon Icon="@AssistantToolIcons.For(bit.Tool)" />
-                                            <span>@bit.Text</span>
-                                        </div>
-                                    }
-                                }
-                                @if (turn.Note is not null)
-                                {
-                                    <div class="@($"assistant__note{(turn.Failed ? " assistant__note--bad" : "")}")">@turn.Note</div>
-                                }
-                            </div>
-                        }
-                        @foreach (var text in _waiting)
-                        {
-                            <div class="assistant__turn assistant__turn--mine assistant__turn--waiting">@text</div>
-                        }
-                        @if (_refusal is not null)
-                        {
-                            <div class="assistant__turn" role="alert"><div class="assistant__note assistant__note--bad">@_refusal</div></div>
-                        }
+                                </div>
+                            }
+                            @foreach (var text in _waiting)
+                            {
+                                <div class="assistant__turn assistant__turn--mine assistant__turn--waiting">@text</div>
+                            }
+                            @if (_refusal is not null)
+                            {
+                                <div class="assistant__turn" role="alert"><div class="assistant__note assistant__note--bad">@_refusal</div></div>
+                            }
+                        </div>
                     </div>
+                    @if (Notice is { Accepted: true })
+                    {
+                        <div class="assistant__reminder">@Notice.Reminder</div>
+                    }
                 </div>
                 <div class="assistant__page assistant__page--history">
                     <h2 class="assistant__title">History</h2>
@@ -132,6 +153,17 @@
 }
 
 @code {
+    /// <summary>What has to be accepted before anything is asked, and what is kept in view after. None from an older server.</summary>
+    [Parameter]
+    public AssistantNoticeDto? Notice { get; set; }
+
+    [Parameter]
+    public EventCallback Accepted { get; set; }
+
+    /// <summary>The server has another notice now than the one here.</summary>
+    [Parameter]
+    public EventCallback Changed { get; set; }
+
     // As the native app's face talks: a few letters at a time, and a breath where a sentence takes one.
     private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(66);
     private const int LettersPerTick = 3;
@@ -144,12 +176,12 @@
     /// <summary>The most a question may be, as the server has it.</summary>
     private const int Longest = 20_000;
 
-    private string? _pastProblem, _greeting, _lastGreeting, _refusal, _heard;
+    private string? _pastProblem, _greeting, _lastGreeting, _refusal, _heard, _noticeProblem;
     private string _draft = "";
     private Guid? _conversation;
     /// <summary>The earlier chat that was last chosen to be opened.</summary>
     private Guid? _recalling;
-    private bool _ready, _made, _open, _busy, _gone;
+    private bool _ready, _made, _open, _busy, _gone, _accepting;
     private int _greetings;
     /// <summary>Which chat from before is being opened. One that comes after something else was done is let go.</summary>
     private int _recalls;
@@ -165,6 +197,7 @@
     private int _unsaid;
 
     private AssistantApi Api => new(Client);
+    private bool Due => Notice is { Accepted: false };
     private bool Blank => string.IsNullOrWhiteSpace(_draft);
 
     private (string Icon, string Name) Send =>
@@ -238,6 +271,13 @@
     private async Task GreetAsync()
     {
         var mine = ++_greetings;
+        if (Due)
+        {
+            // It says hello when it may be answered.
+            await FaceAsync("mood", "idle");
+            return;
+        }
+
         var greeting = _lastGreeting = AssistantGreetings.Any(_lastGreeting);
         _greeting = "";
         await FaceAsync("mood", "talking");
@@ -369,10 +409,53 @@
         }
     }
 
+    // --- what is accepted first
+
+    private async Task AcceptAsync()
+    {
+        (_accepting, _noticeProblem) = (true, null);
+        try
+        {
+            await Api.AcceptAsync(Notice!.Id);
+            _refusal = null;
+            await Accepted.InvokeAsync();
+        }
+        catch (SoloApiException e) when (e.StatusCode == HttpStatusCode.Conflict)
+        {
+            _noticeProblem = e.Message;
+            await Changed.InvokeAsync();
+        }
+        catch (Exception e) when (e is SoloApiException or HttpRequestException)
+        {
+            _noticeProblem = "That couldn't be saved. Try again in a moment.";
+        }
+        finally
+        {
+            _accepting = false;
+        }
+
+        if (Due || !_open)
+        {
+            return;
+        }
+
+        StateHasChanged();
+        await FaceAsync("write");
+        if (_turns.Count == 0)
+        {
+            await GreetAsync();
+        }
+    }
+
     // --- asking
 
     private async Task SendAsync()
     {
+        if (Due && !_busy)
+        {
+            return;
+        }
+
         var text = _draft.Trim();
         if (_busy && text.Length == 0)
         {
@@ -526,6 +609,13 @@
         catch (Exception) when (stop.IsCancellationRequested)
         {
             return (ended ? End.Told : End.Stopped, null);
+        }
+        catch (SoloApiException e) when (!begun && e.StatusCode == HttpStatusCode.PreconditionRequired)
+        {
+            // Its questions go to somebody else since the page was loaded, and that has to be accepted first.
+            // Then this is out of sight, and goes with it. It shows only if the new one couldn't be had.
+            await Changed.InvokeAsync();
+            return (End.Refused, e.Message);
         }
         catch (SoloApiException e) when (!begun)
         {

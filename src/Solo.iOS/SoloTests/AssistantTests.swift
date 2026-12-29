@@ -148,6 +148,8 @@ import Testing
 @MainActor private final class ScriptedInstance: AssistantServing {
     var available = true
     var unreachable = false
+    var notice: AssistantNotice?
+    var accepted: [String] = []
     var past: [AssistantConversation] = []
     var asked: [(UUID?, String, String?)] = []
     var steered: [String] = []
@@ -164,7 +166,12 @@ import Testing
 
     func assistantStatus() async throws -> AssistantStatus {
         if unreachable { throw URLError(.notConnectedToInternet) }
-        return AssistantStatus(available: available)
+        return AssistantStatus(available: available, notice: notice)
+    }
+    func assistantAccept(_ notice: String) async throws {
+        guard notice == self.notice?.id else { throw APIError(status: 409, title: "The notice changed") }
+        self.notice?.accepted = true
+        accepted.append(notice)
     }
     func assistantConversations() async throws -> [AssistantConversation] {
         if unreachable { throw URLError(.notConnectedToInternet) }
@@ -231,6 +238,34 @@ import Testing
         (instance.unreachable, instance.available) = (false, false)
         await chat.load(installed: true)
         #expect(!chat.available)
+    }
+
+    @Test func nothingIsAskedUntilTheNoticeIsAccepted() async {
+        instance.notice = AssistantNotice(id: "one", title: "Before you ask", points: ["An AI."], reminder: "Can be wrong.", accepted: false)
+        await chat.load(installed: true)
+        chat.open()
+        chat.draft = "What next?"
+        chat.send()
+        await until { chat.face.mood.now == .idle }
+        #expect(chat.isDue && !chat.busy && chat.greeting == nil && instance.asked.isEmpty)
+
+        // It was changed while it was being read: that one is shown, and nothing has been accepted.
+        instance.notice?.id = "two"
+        await chat.accept()
+        #expect(chat.isDue && chat.notice?.id == "two" && chat.noticeProblem != nil && instance.accepted.isEmpty)
+        await chat.accept()
+        #expect(!chat.isDue && chat.noticeProblem == nil && instance.accepted == ["two"])
+        #expect(chat.greeting != nil && chat.draft == "What next?")
+    }
+
+    /// The questions go to somebody else since the app loaded.
+    @Test func aNewNoticeIsShownAndTheQuestionKept() async {
+        await chat.load(installed: true)
+        await ask("What next?")
+        instance.notice = AssistantNotice(id: "one", title: "Before you ask", points: ["An AI."], reminder: "Can be wrong.", accepted: false)
+        instance.hangUp(APIError(status: 428, title: "Not accepted yet"))
+        await until { !chat.busy }
+        #expect(chat.isDue && chat.draft == "What next?" && chat.turns.isEmpty && chat.refusal == nil)
     }
 
     @Test func aGreetingGoesWithTheFirstQuestion() async {

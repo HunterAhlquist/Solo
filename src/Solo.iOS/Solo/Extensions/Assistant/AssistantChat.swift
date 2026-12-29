@@ -119,6 +119,7 @@ nonisolated struct AssistantSpeech: Sendable, Equatable {
 /// What the conversation asks of the instance.
 protocol AssistantServing {
     func assistantStatus() async throws -> AssistantStatus
+    func assistantAccept(_ notice: String) async throws
     func assistantConversations() async throws -> [AssistantConversation]
     func assistantConversation(_ id: UUID) async throws -> AssistantConversationDetail
     func assistantForget(_ id: UUID) async throws
@@ -146,6 +147,10 @@ extension APIClient: AssistantServing {}
 
     /// Whether the instance has an assistant to talk to. Nothing of any of this shows until it has.
     private(set) var available = false
+    /// What has to be accepted before anything is asked, and what is kept in view after.
+    private(set) var notice: AssistantNotice?
+    private(set) var noticeProblem: String?
+    private(set) var accepting = false
     private(set) var isOpen = false
     /// Looking back over the earlier ones, and not at this one.
     private(set) var remembering = false
@@ -206,8 +211,34 @@ extension APIClient: AssistantServing {}
 
     func load(installed: Bool) async {
         // One that can't be asked just now is as it was.
-        available = installed ? (try? await server.assistantStatus())?.available ?? available : false
+        if installed {
+            if let status = try? await server.assistantStatus() { (available, notice) = (status.available, status.notice) }
+        } else {
+            available = false
+        }
         if !available { putAway() }
+    }
+
+    /// The notice is still to be accepted, and nothing can be asked until it is.
+    var isDue: Bool { notice?.accepted == false }
+
+    func accept() async {
+        guard let shown = notice, isDue, !accepting else { return }
+        (accepting, noticeProblem) = (true, nil)
+        defer { accepting = false }
+        do {
+            try await server.assistantAccept(shown.id)
+            // Another may have come while this one was on its way.
+            if notice?.id == shown.id { notice?.accepted = true }
+        } catch let error as APIError where error.isConflict {
+            // It says something else now than what was read.
+            noticeProblem = error.localizedDescription
+            await load(installed: true)
+        } catch {
+            noticeProblem = "That couldn't be saved. Try again in a moment."
+        }
+        if let noticeProblem, isDue { AccessibilityNotification.Announcement(noticeProblem).post() }
+        if !isDue, isOpen, !busy, !remembering, turns.isEmpty { await greet() }
     }
 
     /// Puts it away at once, where what it would go home to has gone from under it: with no place
@@ -276,6 +307,8 @@ extension APIClient: AssistantServing {}
     private func greet() async {
         greetingNumber += 1
         let mine = greetingNumber
+        // It says hello when it may be answered.
+        guard !isDue else { return face.mood.set(.idle) }
         let words = Self.greetings.filter { $0 != lastGreeting }.randomElement() ?? Self.greetings[0]
         lastGreeting = words
         greeting = ""
@@ -364,6 +397,7 @@ extension APIClient: AssistantServing {}
 
     /// The one button, and the Return key: asks, adds to what was asked, or with nothing written stops the answer.
     func send() {
+        guard busy || !isDue else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty {
             if busy { stop() }
@@ -488,6 +522,11 @@ extension APIClient: AssistantServing {}
         } catch {
             if stopping || begun { return (ended ? .told : stopping ? .stopped : .lost, nil) }
             guard let refused = error as? APIError else { return (.refused, "Solo can't be reached just now. Try again in a moment.") }
+            if refused.status == 428 {
+                // Its questions go to somebody else since this was loaded, and that has to be accepted first.
+                await load(installed: true)
+                if isDue { return (.refused, nil) }
+            }
             return (.refused, refused.isNotFound ? "This chat isn't there any more. Start a new one." : refused.localizedDescription)
         }
     }

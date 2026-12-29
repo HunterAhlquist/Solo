@@ -37,7 +37,35 @@ public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISol
             return new AssistantStatusDto(false, 0, Tomorrow);
         }
 
-        return new AssistantStatusDto(true, await RemainingAsync(settings!, caller.UserId, ct), Tomorrow);
+        var notice = AssistantNotice.For(settings!);
+        return new AssistantStatusDto(true, await RemainingAsync(settings!, caller.UserId, ct), Tomorrow,
+            new(notice.Id, notice.Title, notice.Points, notice.Reminder, await AcceptedAsync(notice, caller.UserId, ct)));
+    }
+
+    /// <summary>
+    /// Accepts the notice, which nothing is asked without. It says which one was read: the provider may have
+    /// been changed while it was on the screen, and then it is another that has to be. 409 tells of that.
+    /// </summary>
+    [HttpPost("consent")]
+    public async Task<IActionResult> Accept(AcceptAssistantNoticeRequest request, CancellationToken ct)
+    {
+        if (await PersonAsync(ct) is not { } caller || await SettingsAsync(ct) is not { } settings)
+        {
+            return NotFound();
+        }
+
+        if (AssistantNotice.For(settings).Id != request.Notice)
+        {
+            return Problem(statusCode: 409, title: "The notice changed", detail: "This has changed since you opened it. Read it again.");
+        }
+
+        // Accepted on two devices at once, it is accepted.
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO ext_mcp."AssistantConsents" ("UserId", "Notice", "Provider", "AcceptedAt")
+            VALUES ({caller.UserId}, {request.Notice}, {settings.Provider.ToString()}, {DateTimeOffset.UtcNow})
+            ON CONFLICT ("UserId", "Notice") DO NOTHING
+            """, ct);
+        return NoContent();
     }
 
     [HttpGet("conversations")]
@@ -114,7 +142,15 @@ public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISol
             return Problem(statusCode: 409, title: "Still answering", detail: "The Assistant is still answering you somewhere else. Wait for it, or stop it there.");
         }
 
+        // The same settings as it is then asked with, so that nothing goes to anyone who wasn't named.
         var settings = (await SettingsAsync(ct))!;
+        if (!await AcceptedAsync(AssistantNotice.For(settings), caller.UserId, ct))
+        {
+            // Shown by an app from before there was a notice, which can't ask for it.
+            return Problem(statusCode: 428, title: "Not accepted yet",
+                detail: "Before you ask, you have to accept who your questions are sent to. If Solo doesn't show you that, reload the page or update the app.");
+        }
+
         if (await RemainingAsync(settings, caller.UserId, ct) <= 0)
         {
             return Problem(statusCode: 429, title: "That's all for today", detail: "You have used today's share of the Assistant. It starts over at midnight, UTC.");
@@ -242,6 +278,9 @@ public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISol
 
     private Task<AssistantSettings?> SettingsAsync(CancellationToken ct) =>
         db.AssistantSettings.AsNoTracking().FirstOrDefaultAsync(ct);
+
+    private Task<bool> AcceptedAsync(AssistantNotice notice, Guid user, CancellationToken ct) =>
+        db.AssistantConsents.AsNoTracking().AnyAsync(c => c.UserId == user && c.Notice == notice.Id, ct);
 
     private static DateTimeOffset Tomorrow => new(DateTime.UtcNow.Date.AddDays(1), TimeSpan.Zero);
 

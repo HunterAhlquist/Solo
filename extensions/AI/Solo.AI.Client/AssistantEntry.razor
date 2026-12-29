@@ -8,12 +8,13 @@
 
 @if (_available)
 {
-    <AssistantChat />
+    <AssistantChat Notice="_notice" Accepted="@(() => _notice = _notice! with { Accepted = true })" Changed="AskAsync" />
 }
 
 @code {
     private bool _available;
     private bool _asked;
+    private AssistantNoticeDto? _notice;
 
     protected override async Task OnInitializedAsync()
     {
@@ -26,7 +27,8 @@
     {
         try
         {
-            _available = (await new AssistantApi(Client).StatusAsync()).Available;
+            var status = await new AssistantApi(Client).StatusAsync();
+            (_available, _notice) = (status.Available, status.Notice);
             _asked = true;
         }
         catch (Exception e) when (e is SoloApiException or HttpRequestException or OperationCanceledException)

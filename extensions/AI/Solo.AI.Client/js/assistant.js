@@ -77,8 +77,7 @@ class Assistant {
         this.#body.settle();
         this.#mood.set('smile', performance.now());
         this.#send('chat');
-        // Not where it would bring up a keyboard nobody asked for.
-        if (matchMedia('(hover: hover) and (pointer: fine)').matches) this.#box.focus({ preventScroll: true });
+        this.write();
         this.mark.style.visibility = 'hidden';
         this.#run();
         await this.#arrival();
@@ -107,6 +106,8 @@ class Assistant {
     mood(name) { this.#mood.set(name, performance.now()); }
     mouth(open) { this.#mood.mouth(open); }
     pace(value) { this.#pace = value; }
+    /** Into the box, but not where it would bring up a keyboard nobody asked for. */
+    write() { if (matchMedia('(hover: hover) and (pointer: fine)').matches) this.#box.focus({ preventScroll: true }); }
     /** To the newest message, whatever was being read. */
     bottom() { this.#stick = true; this.#scrolled?.(); }
 
