@@ -487,6 +487,11 @@ final class OfflineArt {
 
         for change in ArtChanges.sendable(changes) {
             let vault = vaults.vault(change.vaultId)
+            // Closed to this person after it was handed over, it would wait for good and never say why.
+            if change.shared == true, vaults.refuses(change.vaultId) {
+                edit(change.id) { $0.error = "You can\u{2019}t change this design doc any more. The file is kept on this device." }
+                continue
+            }
             // A download that never got through has nothing to say about what may be sent.
             guard vault.flatMap({ $0.ready ? !$0.unavailable && $0.canWrite : nil }) ?? (change.shared == true),
                   // The note has to be there before its art can be, and so does the design doc.

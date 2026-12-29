@@ -440,11 +440,11 @@ struct ReceivedArtSheet: View {
         }
         // The rest of a design doc that isn't here can't be seen, but what was taken from it can go back.
         // By whether anybody answered: that a request failed is known well before the instance is taken for gone.
-        // Not to one that is here and known to take nothing from this person: it would wait there for good.
         for item in taken where session.isOffline && !heard.contains(item.projectId) && !found.contains(where: { $0.id == item.vaultId }) {
-            if let vault = offline.vault(item.vaultId), vault.ready, vault.unavailable || !vault.canWrite { continue }
             found.append(Place(projectId: item.projectId, projectName: item.projectName, id: item.vaultId, name: item.vaultName))
         }
+        // A download that is closed to this person is in its project's list like any other.
+        found.removeAll { offline.refuses($0.id) }
         let there = Set(found.map(\.id))
         taken.removeAll { !there.contains($0.vaultId) }
         placeId = TakenArts.likely(taken, for: received.name)?.vaultId ?? showing.flatMap { there.contains($0) ? $0 : nil } ?? found.first?.id
@@ -487,6 +487,11 @@ struct ReceivedArtSheet: View {
 
     private func confirm() async {
         guard let place else { return }
+        // It may have been closed to them since it was chosen.
+        if session.docsOffline.refuses(place.id) {
+            session.toasts.show("You can\u{2019}t change \u{201C}\(place.name)\u{201D} any more. Choose another design doc.", .warning)
+            return await findPlaces()
+        }
         busy = true
         defer { busy = false }
         if way == .add {

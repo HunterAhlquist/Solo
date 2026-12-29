@@ -317,6 +317,25 @@ import ZIPFoundation
         second.art.stop()
     }
 
+    @Test(arguments: [(true, true, false), (true, false, false), (true, true, true), (false, false, false)])
+    func whatADesignDocWillNotTakeSaysSo(_ ready: Bool, _ canWrite: Bool, _ unavailable: Bool) async throws {
+        let (first, folder) = try made(), refused = ready && (unavailable || !canWrite)
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        first.art.stop()
+        let vault = OfflineVault(id: UUID(), projectId: UUID(), projectAlias: "game", name: "Bible", ready: ready, canWrite: canWrite, unavailable: unavailable)
+        try JSONEncoder().encode([vault]).write(to: folder.deletingLastPathComponent().appending(path: "vaults.json"))
+
+        let vaults = OfflineVaults(api: api, userId: person)
+        defer { vaults.art.stop() }
+        #expect(vaults.refuses(vault.id) == refused)
+        #expect(!vaults.refuses(UUID()))
+        _ = try vaults.art.replace(art, with: try await ArtFiles.write(Data("work".utf8), as: "Boss.psd"), name: "Boss.psd", size: 4, preview: nil, kept: nil,
+                                   shared: true, in: vault.id, of: vault.projectId)
+        for _ in 0..<40 where vaults.art.changes.first?.error == nil { try await Task.sleep(for: .milliseconds(50)) }
+        #expect((vaults.art.changes.first?.error != nil) == refused)
+        #expect(try files(folder).count == 1)
+    }
+
     @Test func aListDamagedTwiceIsSetAsideTwice() async throws {
         let (first, folder) = try made(), record = folder.appending(path: "changes.json")
         defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
