@@ -18,6 +18,7 @@
     "test:glass-loading": "node scripts/check-glass-loading.mjs",
     "test:network-recovery": "node scripts/check-network-recovery.mjs",
     "test:network-reset": "node scripts/check-server-network-reset.mjs",
+    "test:stream": "node scripts/check-server-stream.mjs",
     "test:static-paths": "node scripts/check-server-static-paths.mjs",
     "test:host-guard": "node scripts/check-server-host-guard.mjs",
     "test:desktop-auth": "node scripts/check-desktop-auth.mjs",

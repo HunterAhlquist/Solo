@@ -30,14 +30,22 @@ public static class SoloMarkdownPipeline
     /// <summary>Where a rejected destination points instead: nowhere.</summary>
     private const string NeutralisedUrl = "about:blank#unsafe-link-removed";
 
-    public static MarkdownPipeline Instance { get; } = new MarkdownPipelineBuilder()
+    public static MarkdownPipeline Instance { get; } = Builder().Build();
+
+    /// <summary>
+    /// The same, with every image shown as a link to it. The content security
+    /// policy lets an image come from any https address, so drawing one is a
+    /// request to a stranger that nobody chose to make.
+    /// </summary>
+    public static MarkdownPipeline WithoutImages { get; } = Builder().Use<ImagesAsLinksExtension>().Build();
+
+    private static MarkdownPipelineBuilder Builder() => new MarkdownPipelineBuilder()
         .UseAdvancedExtensions()
         .UsePreciseSourceLocation()
         // Drops the raw-HTML block and inline parsers, so markup in user text
         // renders as the literal characters the author typed.
         .DisableHtml()
-        .Use<SafeUriExtension>()
-        .Build();
+        .Use<SafeUriExtension>();
 
     /// <summary>
     /// True when a link or image destination is safe to hand to the browser:
@@ -113,6 +121,56 @@ public static class SoloMarkdownPipeline
                     definition.Url = NeutralisedUrl;
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// Works on the parsed document, so it covers every way to write an image:
+    /// inline, by reference, and the media embeds that are images to Markdig.
+    /// </summary>
+    private sealed class ImagesAsLinksExtension : IMarkdownExtension
+    {
+        public void Setup(MarkdownPipelineBuilder pipeline)
+        {
+            pipeline.DocumentProcessed -= Replace;
+            pipeline.DocumentProcessed += Replace;
+        }
+
+        public void Setup(MarkdownPipeline pipeline, IMarkdownRenderer renderer)
+        {
+        }
+
+        private static void Replace(MarkdownDocument document)
+        {
+            foreach (var image in document.Descendants<LinkInline>().Where(l => l.IsImage).ToList())
+            {
+                // Its description may be markup of its own; the text is enough.
+                var text = string.Concat(image.Descendants<LiteralInline>().Select(l => l.Content.ToString()));
+                var label = new LiteralInline(string.IsNullOrWhiteSpace(text) ? image.Url ?? string.Empty : text);
+                if (InsideLink(image))
+                {
+                    // A link can't hold another. Where the outer one goes is what counts.
+                    image.ReplaceBy(label, copyChildren: false);
+                    continue;
+                }
+
+                image.IsImage = false;
+                image.Clear();
+                image.AppendChild(label);
+            }
+        }
+
+        private static bool InsideLink(Inline inline)
+        {
+            for (var parent = inline.Parent; parent is not null; parent = parent.Parent)
+            {
+                if (parent is LinkInline)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 }

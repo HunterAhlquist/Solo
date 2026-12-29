@@ -59,11 +59,39 @@ public interface ISoloClientApi
     Task<T> SendBytesAsync<T>(HttpMethod method, string path, byte[] content, string contentType,
         CancellationToken ct = default);
 
+    /// <summary>
+    /// Sends a request and yields the server-sent events of the response as they
+    /// arrive (contract 1.19).
+    /// </summary>
+    /// <remarks>
+    /// <para>For an answer that is written while the reader watches. For telling
+    /// open pages that something changed, use live topics: those reach everyone,
+    /// and survive a dropped connection.</para>
+    ///
+    /// <para>A non-success status throws <see cref="SoloApiException"/> before
+    /// the first event. After that the status has been sent, so a failure has to
+    /// be an event of your own. Leaving the loop, or cancelling, closes the
+    /// connection, which the endpoint sees as <c>RequestAborted</c>. A stream
+    /// that ends without the event you end yours with was cut off on the way.</para>
+    ///
+    /// <para>It has a body here, unlike its neighbours, because an extension may
+    /// wrap this interface in a class of its own. One built before 1.19 has no
+    /// such method, and without a default its type would fail to load. A wrapper
+    /// passes the call on once its package requires 1.19, and not before: naming
+    /// <see cref="SoloServerEvent"/> stops its type loading on an older client.</para>
+    /// </remarks>
+    IAsyncEnumerable<SoloServerEvent> StreamAsync(
+        HttpMethod method, string path, object? body = null, CancellationToken ct = default) =>
+        throw new NotSupportedException($"{GetType().Name} does not pass on streamed responses.");
+
     /// <summary>A call whose response body is discarded — a 204, typically.</summary>
     Task SendAsync(HttpMethod method, string path, object? body = null, CancellationToken ct = default);
 }
 
 public sealed record SoloBinary(byte[] Content, string? ContentType);
+
+/// <summary>One server-sent event (contract 1.19). <paramref name="Type"/> is "message" when the server named none.</summary>
+public sealed record SoloServerEvent(string Type, string Data);
 
 /// <summary>
 /// A non-success response from the Solo API, carrying its ProblemDetails.

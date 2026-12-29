@@ -122,10 +122,17 @@ namespace Solo.Shared.Extensibility;
 /// so a package that stores files needs 1.18 in both ranges. The DTOs of
 /// <c>api/files</c> and <c>FileLimits</c> are core's own, and shared with its
 /// clients.</para>
+/// <para>1.19.0 adds two client seams: <c>ISoloClientApi.StreamAsync</c>, for an
+/// endpoint that answers with server-sent events, and
+/// <c>ISoloMarkdownRenderer</c>, core's own Markdown. A package using either
+/// needs 1.19 in <c>soloClientVersion</c>. On the server it adds a behaviour and
+/// no type: a package may carry a library named like the framework's that the
+/// host doesn't have. One that does needs 1.19 in <c>soloApiVersion</c>, since
+/// an older host fails to load it.</para>
 /// </remarks>
 public static class ContractVersion
 {
-    public const string Current = "1.18.0";
+    public const string Current = "1.19.0";
 
     /// <summary>
     /// <see cref="Current"/> as the loader compares it. Derived rather than
