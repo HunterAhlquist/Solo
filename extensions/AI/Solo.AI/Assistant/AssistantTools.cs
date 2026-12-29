@@ -64,6 +64,12 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
                 throw Excluded();
             }
 
+            if (about.Told)
+            {
+                // Before it is asked, and not once it has answered: a refusal can name things of the project too.
+                scope.Reads(about.Project);
+            }
+
             var result = await tool.Handler(args, ct);
             switch (name)
             {
@@ -83,16 +89,13 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
 
                     scope.Reads(home);
                     break;
-                default:
-                    scope.Reads(about.Project);
-                    break;
             }
 
             if (McpPicture.Of(tool, result) is { } found)
             {
                 var (picture, refusal) = pictures!.Take(found);
                 return refusal is null
-                    ? new Result(found.About.ToJsonString(Plain), Label(name, args, scope, found.About), Picture: picture)
+                    ? new Result(Cut(found.About.ToJsonString(Plain), limit), Label(name, args, scope, found.About), Picture: picture)
                     : new Result(refusal, Describe(name, args, scope, found.About, "Couldn't read", "Couldn't search"), Failed: true);
             }
 

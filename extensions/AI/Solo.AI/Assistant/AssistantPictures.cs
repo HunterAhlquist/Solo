@@ -84,6 +84,24 @@ public sealed class AssistantPictures
         _ => MostTokens,
     };
 
+    public static bool Any(IEnumerable<ChatMessage> messages) => In(messages).Any();
+
+    /// <summary>
+    /// Puts words in the place of what these messages show. Only for ones no model has answered yet: what
+    /// one has seen can't be taken back.
+    /// </summary>
+    public static void TakeOut(IEnumerable<ChatMessage> messages)
+    {
+        foreach (var result in messages.SelectMany(m => m.Contents).OfType<FunctionResultContent>())
+        {
+            if (result.Result is IEnumerable<AIContent> parts && parts.OfType<DataContent>().Any())
+            {
+                result.Result = string.Join('\n', parts.OfType<TextContent>().Select(t => t.Text)
+                    .Append("[The picture itself couldn't be shown: the model's provider refused it. Say so if it matters, and that it can be opened in Design Docs.]"));
+            }
+        }
+    }
+
     private static IEnumerable<DataContent> In(IEnumerable<ChatMessage> messages) => messages.SelectMany(m => m.Contents)
         .OfType<FunctionResultContent>().SelectMany(r => r.Result as IEnumerable<AIContent> ?? []).OfType<DataContent>();
 }

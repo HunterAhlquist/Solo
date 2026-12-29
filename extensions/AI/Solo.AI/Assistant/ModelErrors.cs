@@ -20,7 +20,7 @@ public static class ModelErrors
             _ => "The model server",
         };
         var said = Said(error);
-        if (TooLong(said))
+        if (TooLong(error))
         {
             return new("full", "This conversation is too long for the model. Start a new chat to go on.", error);
         }
@@ -56,6 +56,17 @@ public static class ModelErrors
         return said is null ? null : Short(string.IsNullOrEmpty(key) ? said : said.Replace(key, "•••", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Whether it may be for a picture that this was refused. Few say so: a server that reads PNG and not
+    /// WebP, or a file that is damaged, comes back as any other bad request.
+    /// </summary>
+    public static bool MayBeForPictures(Exception error) =>
+        (int?)Status(error) is 400 or 413 or 415 or 422 && Said(error)?.Contains("credit balance", StringComparison.OrdinalIgnoreCase) != true;
+
+    /// <summary>The same from a server of one's own, where a picture it can't take is as often a fault of the server's.</summary>
+    public static bool MayBeForPictures(Exception error, AssistantSettings settings) =>
+        MayBeForPictures(error) || (ModelClients.IsOwnServer(settings) && (error is ModelStreamException || (int?)Status(error) >= 500));
+
     public static HttpStatusCode? Status(Exception error) => error switch
     {
         AnthropicApiException e => e.StatusCode,
@@ -64,7 +75,7 @@ public static class ModelErrors
         _ => null,
     };
 
-    private static bool TooLong(string? said) => said is not null && new[]
+    public static bool TooLong(Exception error) => Said(error) is { } said && new[]
     {
         "context length", "context_length", "context size", "context window", "prompt is too long", "maximum context", "n_ctx", "too many tokens",
     }.Any(phrase => said.Contains(phrase, StringComparison.OrdinalIgnoreCase));
