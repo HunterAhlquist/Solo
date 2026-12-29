@@ -185,6 +185,8 @@ extension APIClient: AssistantServing {}
     // Of the answer being given.
     @ObservationIgnored private var hearing: Task<(End, String?), Never>?
     @ObservationIgnored private var stopping = false
+    /// The instance has the question, and what is added to it can be sent there.
+    @ObservationIgnored private var taken = false
     /// The rest is to be said at once.
     @ObservationIgnored private var hurry = false
     /// The instance has told all of it, and it is only still being said.
@@ -313,6 +315,10 @@ extension APIClient: AssistantServing {}
     }
 
     func forget(_ one: AssistantConversation) async {
+        // Left before it is gone, and not after: by then something else may have been asked, which
+        // is a chat of its own and has nothing to do with this one.
+        let kept = one.id == conversation && !busy ? turns : nil
+        if kept != nil { (conversation, turns) = (nil, []) }
         do {
             try await server.assistantForget(one.id)
         } catch let error as APIError where error.isNotFound {
@@ -320,12 +326,14 @@ extension APIClient: AssistantServing {}
         } catch {
             past = nil
             pastProblem = "That one couldn't be deleted. Go back and try again in a moment."
+            if let kept, !busy, conversation == nil, greeting == nil { (conversation, turns) = (one.id, kept) }
             return
         }
         past?.removeAll { $0.id == one.id }
-        if one.id == conversation {
-            conversation = nil
-            turns = []
+        // Opened again while it was being deleted.
+        if one.id == conversation, !busy {
+            (conversation, turns) = (nil, [])
+            if isOpen, !remembering { await greet() }
         }
     }
 
@@ -349,7 +357,8 @@ extension APIClient: AssistantServing {}
         if allHeard {
             // The answer is over and only being said. It says the rest at once, and this is asked next.
             hurry = true
-        } else if conversation != nil {
+        } else if taken {
+            // Until then it waits with the rest, which are sent when the instance has the question.
             Task { await steer(text) }
         }
     }
@@ -376,7 +385,7 @@ extension APIClient: AssistantServing {}
         while true {
             greetingNumber += 1
             (greeting, refusal, busy) = (nil, nil, true)
-            (stopping, hurry, allHeard, unsaid) = (false, false, false, 0)
+            (stopping, hurry, taken, allHeard, unsaid) = (false, false, false, false, 0)
             let asked = AssistantTurn.asked(text)
             turns += [asked, AssistantTurn(mine: false)]
             toNewest += 1
@@ -433,7 +442,7 @@ extension APIClient: AssistantServing {}
                 ended = ended || event.type == "done" || event.type == "error"
                 if event.type == "text" { unsaid += event.text?.count ?? 0 }
                 if event.type == "started" {
-                    conversation = event.conversationId
+                    (conversation, taken) = (event.conversationId, true)
                     // What was added before there was anything to add it to.
                     for early in waiting { await steer(early.text) }
                 }

@@ -141,6 +141,8 @@ import Testing
     var steered: [String] = []
     var forgotten: [UUID] = []
     var steerFails = false
+    var forgetsSlowly = false
+    private(set) var forgetting: CheckedContinuation<Void, any Error>?
     private var telling: [AsyncThrowingStream<AssistantEvent, any Error>.Continuation] = []
     static let conversation = UUID()
 
@@ -158,7 +160,11 @@ import Testing
             AssistantMessage(id: UUID(), fromUser: false, parts: [.init(text: "Read your projects", tool: "list_projects"), .init(text: "Rest.")], state: "Stopped"),
         ])
     }
-    func assistantForget(_ id: UUID) async throws { forgotten.append(id) }
+    func assistantForget(_ id: UUID) async throws {
+        forgotten.append(id)
+        guard forgetsSlowly else { return }
+        try await withCheckedThrowingContinuation { forgetting = $0 }
+    }
     func assistantSteer(_ conversation: UUID, _ text: String) async throws {
         steered.append(text)
         if steerFails { throw URLError(.badServerResponse) }
@@ -262,6 +268,72 @@ import Testing
         await until { !chat.busy }
         #expect(chat.waiting.isEmpty && chat.turns.map(\.mine) == [true, false, true, false])
         #expect(instance.asked.count == 1)
+    }
+
+    /// In a chat that has begun there is somewhere to add it to before the instance says it has the
+    /// question. Added then and again when it does, it would be in the answer twice.
+    @Test func whatIsAddedEarlyIsAddedOnce() async {
+        await ask("Go on")
+        instance.tell("started")
+        instance.tell("done")
+        instance.hangUp()
+        await until { !chat.busy }
+        await ask("And after?")
+        chat.draft = "only mine"
+        chat.send()
+        // Long enough for it to have been sent, if it were going to be.
+        for _ in 0..<20 { await Task.yield() }
+        #expect(instance.steered.isEmpty && chat.waiting.map(\.text) == ["only mine"])
+        instance.tell("started")
+        // Told in order: once this is said, whatever was to be added has been.
+        instance.tell("text", "Yours, then.")
+        await until { chat.turns.last?.words == "Yours, then." }
+        #expect(instance.steered == ["only mine"])
+        chat.draft = "and this"
+        chat.send()
+        await until { instance.steered.count == 2 }
+        #expect(instance.steered == ["only mine", "and this"])
+        chat.end()
+    }
+
+    @Test(arguments: [true, false])
+    func whatIsAskedWhileTheChatBeforeItIsDeletedBeginsAnother(deleted: Bool) async {
+        let one = AssistantConversation(id: UUID(), title: "Before", lastMessageAt: .now)
+        instance.past = [one]
+        instance.forgetsSlowly = true
+        chat.open()
+        chat.remember()
+        await chat.recall(one)
+        chat.remember()
+        let forgetting = Task { await chat.forget(one) }
+        await until { instance.forgetting != nil }
+        chat.back()
+        await ask("What next?")
+        if deleted { instance.forgetting?.resume() } else { instance.forgetting?.resume(throwing: URLError(.timedOut)) }
+        await forgetting.value
+        instance.tell("started")
+        instance.tell("text", "The dragon.")
+        instance.tell("done")
+        instance.hangUp()
+        await until { !chat.busy }
+        #expect(instance.asked.map(\.0) == [nil])
+        #expect(chat.turns.map(\.words) == ["What next?", "The dragon."])
+        #expect(chat.conversation == ScriptedInstance.conversation)
+    }
+
+    @Test func oneThatCouldNotBeDeletedIsStillThere() async {
+        let one = AssistantConversation(id: UUID(), title: "Before", lastMessageAt: .now)
+        instance.past = [one]
+        instance.forgetsSlowly = true
+        chat.open()
+        chat.remember()
+        await chat.recall(one)
+        chat.remember()
+        let forgetting = Task { await chat.forget(one) }
+        await until { instance.forgetting != nil }
+        instance.forgetting?.resume(throwing: URLError(.timedOut))
+        await forgetting.value
+        #expect(chat.conversation == one.id && chat.turns.count == 2 && chat.pastProblem != nil)
     }
 
     /// Too late for this answer, it is the next question.
