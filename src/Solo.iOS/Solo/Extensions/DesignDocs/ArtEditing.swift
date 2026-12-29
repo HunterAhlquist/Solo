@@ -335,8 +335,8 @@ final class ArtEditing {
 
     /// `asking` for what was changed while nobody was looking. It may be days old, so it isn't sent by itself.
     private func look(_ id: UUID, asking: Bool = false) async {
-        guard let edit = edit(id), let file = place(edit) else { return }
-        lookBeside(edit, file.deletingLastPathComponent())
+        guard let before = edit(id), let file = place(before) else { return }
+        lookBeside(before, file.deletingLastPathComponent())
         // In the middle of being put in the old one's place, or deleted: the folder says when it is back.
         guard let now = Self.stamp(file), now.size > 0, now != looked[id] else { return }
         guard let copy = try? await ArtFiles.copy(file), let hash = try? await Self.hash(copy), Self.stamp(file) == now else {
@@ -344,7 +344,8 @@ final class ArtEditing {
             return stir(id)
         }
         let folder = copy.deletingLastPathComponent()
-        guard self.edit(id) != nil else {
+        // As it is by now: an upload may have finished while this was read, and what is a change goes by that.
+        guard let edit = edit(id), edit.name == before.name else {
             try? FileManager.default.removeItem(at: folder)
             return
         }

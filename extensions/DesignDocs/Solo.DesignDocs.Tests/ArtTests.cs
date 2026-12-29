@@ -176,6 +176,12 @@ public sealed partial class VaultTests
         // And the side of a conflict that isn't chosen goes into the history then, not back to when it arrived.
         (await _writer.DeleteAsync($"{url}/conflicts/{conflict.Id}")).EnsureSuccessStatusCode();
         history=await _reader.GetJson<List<ArtVersionDto>>(url+"/versions");Assert.Equal(11,history.Count);Assert.Contains(history,v=>v.Id==conflict.Id);
+        // Asked for again much later, that changes nothing: the next one out is still the one put aside first.
+        for(var i=0;i<9;i++)now=await ReplaceArt(_writer,vault,art,now.Current.Id);
+        history=await _reader.GetJson<List<ArtVersionDto>>(url+"/versions");Assert.Contains(history,v=>v.Id==conflict.Id);
+        (await _writer.DeleteAsync($"{url}/conflicts/{conflict.Id}")).EnsureSuccessStatusCode();now=await ReplaceArt(_writer,vault,art,now.Current.Id);
+        var left=await _reader.GetJson<List<ArtVersionDto>>(url+"/versions");Assert.DoesNotContain(left,v=>v.Id==conflict.Id);
+        Assert.All(history.Where(v=>v.Id!=conflict.Id),v=>Assert.Contains(left,l=>l.Id==v.Id));
     }
     [SkippableFact]
     public async Task Only_your_own_finished_uploads_in_this_project_can_be_attached()
