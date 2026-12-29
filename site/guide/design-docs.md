@@ -1,6 +1,6 @@
 ---
 title: Design Docs
-lede: Keep Markdown notes, task links, images, and sketches together in a project.
+lede: Keep Markdown notes, task links, images, sketches, and concept art together in a project.
 ---
 
 Design Docs is an optional extension. An administrator must install `solo-design-docs` before its pages appear. See [Themes and extensions](../admin/packages.md#install-an-extension).
@@ -139,7 +139,7 @@ The server refuses it if someone else changed the attachment first.
 
 ### Find every attachment
 
-Select **Attachments** in the palette to list every image and sketch in the design doc.
+Select **Attachments** in the palette to list every image, sketch, and piece of concept art in the design doc.
 **This note** lists attachments that were created in or are embedded in the open note. **Other notes** lists the rest, with the note that created each one.
 **Not embedded** marks an attachment that no note embeds, for example after you remove it from its only note.
 Type in the filter box to find an attachment by its name or its note's name.
@@ -149,9 +149,88 @@ Writers can do these actions from the list:
 - **Insert** adds the attachment's embed at the cursor. You can insert an attachment from any note.
 - **View** opens the attachment in the viewer.
 - **Edit sketch** opens the sketch. **Replace image** uploads a new file in place of the image.
+- **Rename** changes the title of concept art. Notes that show it do not change.
 - **Delete permanently** deletes the attachment after you confirm. Its embeds in the open note are removed, and other notes show it as unavailable.
 
 The list uses the last saved copy of the other notes, so an embed added a few seconds ago in another note can show as **Not embedded**.
+
+## Keep concept art with a note
+
+Concept art is a file from a drawing app, such as a PSD. Solo stores the original file and shows its picture in the note.
+Use it for work that you draw in another app. For a diagram or a level layout, use a [sketch](design-docs-sketches.md).
+
+A super admin must turn on [file storage](../admin/configuration.md#file-storage) first. Without it, **Add concept art** does not appear.
+
+1. Select **Add concept art** in the palette.
+2. Choose the file. The picture appears at the cursor when the upload is complete.
+
+You can continue to write during the upload. Keep the note open until the upload is complete.
+
+### Which files work
+
+You can keep a file from any app. This table shows what Solo does with each format.
+
+| Format | Picture in the note |
+|---|---|
+| PNG, JPEG, WebP | The file itself |
+| PSD | The full picture, if the app saved one in the file |
+| Krita (`.kra`), OpenRaster (`.ora`) | The full picture |
+| Procreate, Affinity (`.af`, `.afphoto`, `.afdesign`) | The small picture that the app keeps in the file |
+| TIFF | The full picture, in the app for iPhone, iPad, and Mac |
+| Clip Studio Paint (`.clip`), PSB, and others | None. Solo asks you for a PNG. |
+
+Use PSD to move a drawing between apps, and for the sharpest picture. Procreate, Clip Studio Paint, Krita, and Affinity can all export it.
+Use the app's own format when you need a feature that PSD does not keep.
+
+If Solo can't read a picture, export a PNG from the drawing app and add it as the preview. You can also add the file without one.
+The original does not change in either case.
+
+### Replace concept art
+
+1. Select the picture to open the viewer.
+2. Select **Download original**, and open the file in your drawing app.
+3. Save your work in the drawing app.
+4. In the viewer, select **Replace concept art** and choose the new file.
+
+Everyone who has the note open sees the new picture. The art keeps its title, also when the new file has a different name or format.
+Downloads use the title as their file name. To change the title, use **Rename** in [the attachments list](#find-every-attachment).
+
+Select **Version history** in the viewer to download an earlier version or make it current. Solo keeps the 10 versions before the current one.
+
+If someone else replaced the art after you opened it, Solo keeps both files. The viewer then shows both pictures and asks which one to use.
+The other file stays in the version history.
+
+### Edit concept art in its app
+
+The desktop app for Windows and Linux and the app for Mac can open concept art in your drawing app and upload each save. A web browser can't do this. There, use **Replace concept art**.
+
+1. Select the picture to open the viewer.
+2. Select **Edit in app**. On a Mac, select the app from the **Edit In** menu.
+3. Work in the drawing app, and save as usual.
+
+Each save becomes the current version, and the picture in the note changes. Saves less than 10 minutes apart count as one version.
+
+- The first time, Solo asks which app opens that format, and remembers it. To choose again, select **Change app…** next to **Edit in app**, or another app in the Mac's menu.
+- On a Mac, the menu lists each installed app that can open the file. The first time, you also choose a folder for the working copies.
+- If your app saves a new file next to the original, such as an Affinity document next to a PSD, Solo asks if it is the new version.
+- If you saved while Solo was closed, Solo asks to upload the change the next time it opens.
+- Solo deletes a working copy 7 days after its last upload. A copy with changes that were not uploaded stays.
+
+Solo opens only the file types of drawing apps this way. For any other type, use **Download original**.
+
+### Send a drawing to Solo from an iPad or iPhone
+
+The Solo app accepts drawings from the share sheet of other apps, so you do not have to save the file first.
+
+1. In the drawing app, export the drawing and share it. In Procreate, select **Share**, then **PSD** or **Procreate**.
+2. Select **Solo**.
+3. Select the art to replace, and select **Replace**. To make new concept art instead, select **Add to a Note** and select the note.
+
+Solo first selects the art with the same title as the file, or else the art that you downloaded last.
+You can return to the drawing app immediately. The upload continues in the background.
+Without a connection, a replacement stays on the device and uploads when Solo can reach the instance again.
+
+On a Mac, right-click the file in the Finder and select **Open With**, then **Solo**.
 
 ## Work with other people
 
@@ -169,6 +248,12 @@ Select **Keep this vault offline** in the vault header while connected.
 Wait until the synchronization menu says **ready offline**.
 The download includes every note, sketch, image, and the files needed to open the app.
 Offline use requires a Solo client build with offline support.
+The pictures of concept art are always included. If the vault has concept art, Solo shows the size of the original files and asks if you want them too.
+The originals download after everything else, so you can start to work before they are complete. The synchronization menu shows how many are left.
+In that menu you can also change your choice later.
+
+You can add and replace concept art without a connection. The files stay on the device and upload when the connection returns.
+**Version history** needs a connection, and so does an original that is not on the device.
 
 Downloaded vaults support creating, reading, editing, moving, renaming, and deleting content without a connection.
 Changes save on the device before the editor closes.
@@ -193,6 +278,7 @@ A new account cannot upload another account's queue.
 A server permission change can prevent uploads. The local work remains available for recovery.
 
 Safari can remove website storage under disk pressure.
+On an iPad or iPhone, use the Solo app for vaults with large concept art. It keeps the files in its own storage, and transfers continue when you leave the app.
 Solo requests persistent storage, but a download does not replace a backup.
 See [WebKit's storage policy](https://webkit.org/blog/14403/updates-to-storage-policy/).
 **Remove download** is available after pending changes finish synchronizing.

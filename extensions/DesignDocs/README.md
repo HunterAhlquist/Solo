@@ -1,8 +1,9 @@
 # Design Docs
 
-Project vaults with collaborative Markdown, task links, images, sketches, and
-Obsidian ZIP import/export. Complete offline downloads include notes, sketches, and images.
-Requires Solo client contract 1.11 or later.
+Project vaults with collaborative Markdown, task links, images, sketches, concept art, and
+Obsidian ZIP import/export. Complete offline downloads include notes, sketches, images, and,
+if chosen, the original files of concept art.
+Requires Solo client contract 1.18 or later. Concept art also needs the instance's file storage.
 Offline startup also requires the updated Solo client. The foreground agent saves locally and synchronizes queued changes across pages.
 
 Read the [user guide](../../site/guide/design-docs.md),
@@ -28,5 +29,8 @@ The extension owns the `ext_design_docs` PostgreSQL schema.
 Removing the package keeps its data. The host's purge action deletes that schema.
 Core has no dependency on Design Docs.
 
+Three clients show concept art: `js/media/art*.js` in this package, the desktop shell's file bridge
+(`src/Solo.Desktop/main/edit-files.js`) for **Edit in app**, and the native app (`src/Solo.iOS`), which
+has its own code. See the [concept art plan](../../docs/concept-art-plan.md) for the design and what is not tested.
 See the [design record](../../docs/design-docs-plan.md#implementation-summary) for sync invariants and pending device checks.
 See [preview builds](../../docs/prereleases.md) for isolated release channels.

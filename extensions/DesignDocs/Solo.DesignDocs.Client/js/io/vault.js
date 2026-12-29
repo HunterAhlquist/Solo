@@ -3,7 +3,8 @@ import { unzipSync,zipSync } from 'fflate';
 import { parser } from '@lezer/markdown';
 import * as Y from 'yjs';
 import { decode,encode } from '../sync/protocol.js';
-import { normalizePath,resolvePath,imageTargets,mediaType } from '../media/vault-paths.js';
+import { embeds,normalizePath,resolvePath,imageTargets,mediaType } from '../media/vault-paths.js';
+import { openArt } from '../offline/art.js';
 import { pageSize,paint } from '../sketch/render.js';
 import { loadFont } from '../sketch/font.js';
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
@@ -56,6 +57,29 @@ export function exportSketch(markdown,sketch,notePath=''){
     });
     return {path,markdown};
 }
+// Hands out names in the ZIP that no other file there has, on disks that ignore case as well.
+export function zipNames(taken){
+    const used=new Set([...taken].map(path=>path.toLowerCase()));
+    return (folder,title,extension)=>{
+        // What Windows refuses in a name; a title already holds nothing that an embed can't.
+        const name=title.replace(/[*?"<>]/g,'-');
+        for(let n=1;;n++){const path=`${folder}${name}${n>1?' '+n:''}${extension}`;if(!used.has(path.toLowerCase())){used.add(path.toLowerCase());return path;}}
+    };
+}
+// Points every embed of concept art at the file that stands for it in the ZIP. `files` maps the one to the other.
+export function exportArt(markdown,files,notePath=''){
+    const paths=[...files.keys()],up='../'.repeat(Math.max(0,notePath.split('/').length-1));
+    for(const {raw,from,to} of embeds(markdown).reverse()){
+        const path=mediaType(raw)==='art'?resolvePath(paths,raw,notePath):null;if(!path)continue;
+        const text=markdown.slice(from,to),old=raw.split('|')[0],wiki=text.startsWith('![['),file=files.get(path);
+        const target=wiki?file:text.includes(`<${raw}>`)?up+file:encodeURI(up+file).replace('#','%23').replace(/[()]/g,c=>c==='('?'%28':'%29');
+        const at=text.indexOf(old,wiki?3:text.indexOf(']('));
+        markdown=markdown.slice(0,from)+text.slice(0,at)+target+text.slice(at+old.length)+markdown.slice(to);
+    }
+    return markdown;
+}
+const imageExtension=b=>b[0]===0xff&&b[1]===0xd8?'.jpg':b[0]===0x52&&b[1]===0x49&&b[8]===0x57?'.webp':b[0]===0x47&&b[1]===0x49?'.gif':'.png';
+const LIMIT=512*1024*1024,tooLarge=()=>new Error('Export exceeds the 512 MB browser memory limit.');
 async function originalImage(image){
     const type=/\.png$/i.test(image.path)?'image/png':/\.jpe?g$/i.test(image.path)?'image/jpeg':/\.gif$/i.test(image.path)?'image/gif':'image/webp';
     const source=URL.createObjectURL(new Blob([image.bytes],{type}));
@@ -75,7 +99,7 @@ export async function chooseImport(existing){return await new Promise((resolve,r
         }catch(e){reject(e);}
     },{once:true});input.click();
 });}
-export function createTransfer(bridge,options){let plan,disposed=false;const urls=[];
+export function createTransfer(bridge,options){let plan,disposed=false;const urls=[],stop=new AbortController();
     return {
         async inspect(existing){const selected=await chooseImport(existing);plan=selected?.plan;return selected?.summary??null;},
         async import(){if(!plan)return;let done=0,total=plan.notes.length+plan.images.length;
@@ -84,18 +108,32 @@ export function createTransfer(bridge,options){let plan,disposed=false;const url
             plan=null;
         },
         async export(manifest){const files=Object.create(null);let bytes=0;const font=await loadFont();
+            const add=(path,data,packed)=>{bytes+=data.length;if(bytes>LIMIT)throw tooLarge();files[path]=packed?[data,{level:0}]:data;};
+            // Art first: what its preview is called depends on what kind of picture it turns out to be.
+            const art=manifest.art??[],artFiles=new Map(),claim=zipNames(manifest.images.map(i=>i.path).concat(manifest.sketches.map(s=>s.path+'.png')));
+            const stored=async id=>new Uint8Array(await (await openArt(id,{signal:stop.signal})).arrayBuffer());
+            for(const item of art){
+                if(disposed)return;const folder=item.path.slice(0,item.path.lastIndexOf('/')+1);await bridge.invokeMethodAsync('Progress',`Exporting ${item.fileName}`);
+                if(item.previewFileId){const data=await stored(item.previewFileId),path=claim(folder,item.title,imageExtension(data));add(path,data,true);artFiles.set(item.path,path);}
+                if(manifest.originals){
+                    if(bytes+item.size>LIMIT)throw tooLarge();
+                    const path=claim(folder,item.title,item.fileName.slice(item.title.length));add(path,await stored(item.fileId),true);if(!artFiles.has(item.path))artFiles.set(item.path,path);
+                }
+            }
             for(const note of manifest.notes){if(disposed)return;const state=await bridge.invokeMethodAsync('State',note.id);let markdown=markdownFromState(state);
                 for(const sketch of manifest.sketches.filter(s=>s.noteId===note.id)){
                     const state=await bridge.invokeMethodAsync('State',sketch.id),doc=new Y.Doc();try{for(const update of state.updates)Y.applyUpdate(doc,decode(update.data));
                         const meta={pageSize:sketch.pageSize,orientation:sketch.orientation,pattern:sketch.pattern,...doc.getMap('meta').toJSON()},canvas=document.createElement('canvas');pageSize(meta);paint(canvas.getContext('2d'),sketchStrokes(doc),[...doc.getMap('texts')].map(([id,text])=>({id,...text.toJSON()})),meta,{font,frame:0,exporting:true});
                         const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png')),data=new Uint8Array(await blob.arrayBuffer());const exported=exportSketch(markdown,sketch,note.path);files[exported.path]=data;bytes+=data.length;markdown=exported.markdown;
                     }finally{doc.destroy();}}
-                const content=encoder.encode(markdown);files[note.path]=content;bytes+=content.length;await bridge.invokeMethodAsync('Progress',`Exporting ${note.path}`);
+                const content=encoder.encode(exportArt(markdown,artFiles,note.path));files[note.path]=content;bytes+=content.length;await bridge.invokeMethodAsync('Progress',`Exporting ${note.path}`);
             }
-            for(const image of manifest.images){if(disposed)return;const data=decode(await bridge.invokeMethodAsync('ImageBytes',image.id));files[image.path]=data;bytes+=data.length;if(bytes>512*1024*1024)throw new Error('Export exceeds the 512 MB browser memory limit.');}
-            if(bytes>512*1024*1024)throw new Error('Export exceeds the 512 MB browser memory limit.');
+            for(const image of manifest.images){if(disposed)return;const data=decode(await bridge.invokeMethodAsync('ImageBytes',image.id));files[image.path]=data;bytes+=data.length;if(bytes>LIMIT)throw tooLarge();}
+            if(bytes>LIMIT)throw tooLarge();
+            await bridge.invokeMethodAsync('Progress','Creating the ZIP…');
             const zipped=zipSync(files,{level:6}),url=URL.createObjectURL(new Blob([zipped],{type:'application/zip'}));urls.push(url);const link=document.createElement('a');link.href=url;link.download=options.name+'.zip';document.body.append(link);link.click();link.remove();
         },
-        dispose(){disposed=true;plan=null;urls.forEach(url=>URL.revokeObjectURL(url));},
+        stop(){disposed=true;stop.abort();},
+        dispose(){disposed=true;stop.abort();plan=null;urls.forEach(url=>URL.revokeObjectURL(url));},
     };
 }

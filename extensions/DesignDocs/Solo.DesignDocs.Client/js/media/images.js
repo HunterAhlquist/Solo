@@ -1,6 +1,14 @@
 import { refreshSketchPreview } from './sketch-preview.js';
 import { decode } from '../sync/protocol.js';
 import { attachmentName } from './vault-paths.js';
+import { artPlaceholder,artTitle,isArt } from './art.js';
+import { openArt,saveArt } from '../offline/art.js';
+export async function encodeImage(canvas) {
+    const blob = await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',.88));
+    const output = blob?.type==='image/webp' ? blob : await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.9));
+    if(!output || output.size>10*1024*1024)throw new Error('The image is too large to upload.');
+    return output;
+}
 export async function prepareImage(file) {
     if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name ?? '')) throw new Error('SVG images are not supported.');
     const source = URL.createObjectURL(file);
@@ -9,9 +17,7 @@ export async function prepareImage(file) {
         const scale = Math.min(1, 2560 / Math.max(image.naturalWidth, image.naturalHeight));
         const canvas = document.createElement('canvas'); canvas.width = Math.max(1,Math.round(image.naturalWidth*scale));canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
         canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
-        const blob = await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',.88));
-        const output = blob?.type==='image/webp' ? blob : await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.9));
-        if(!output || output.size>10*1024*1024)throw new Error('The image is too large to upload.');
+        const output = await encodeImage(canvas);
         return {bytes:new Uint8Array(await output.arrayBuffer()),type:output.type,extension:output.type==='image/webp'?'webp':'jpg'};
     } finally { URL.revokeObjectURL(source); }
 }
@@ -27,13 +33,16 @@ export function imageAngle(path) {let seed=0;for(const c of path)seed=(seed*31+c
 export class Images {
     constructor(bridge,canWrite,insert,status,actions={}) {
         Object.assign(this,{bridge,canWrite,insert,status,actions});
-        this.revisions=new Map();this.cache=new Map();this.identities=new Map();this.cards=new Set();this.inputs=new Set();this.disposed=false;this.dragged=null;
+        this.revisions=new Map();this.cache=new Map();this.identities=new Map();this.art=new Map();this.cards=new Set();this.inputs=new Set();this.disposed=false;this.dragged=null;
     }
     get canWrite(){return this._canWrite;}
     set canWrite(value){this._canWrite=value;for(const entry of this.cards??[]){entry.button.draggable=value;for(const image of entry.button.querySelectorAll('img'))image.draggable=value;}
         const remove=this.dialog?.querySelector('[aria-label="Remove attachment"]');if(remove)remove.hidden=!value||this.viewerFixed;
-        const replace=this.dialog?.querySelector('[aria-label="Replace image"]');if(replace)replace.hidden=!value||!!this.viewerSketch;
+        const replace=this.dialog?.querySelector('.design-docs-viewer-replace');if(replace)replace.hidden=!value||!!this.viewerSketch;
+        const conflict=this.dialog?.querySelector('.design-docs-viewer-conflict');if(conflict&&!value)conflict.hidden=true;
     }
+    // Concept art is known by its title, which can change; its path, which can't, only starts out the same.
+    name(path){return isArt(path)?this.art.get(path)?.title??artTitle(path):attachmentName(path);}
     // The bridge answers 'remove' (the embed only), 'delete' (the stored attachment too) or nothing.
     async remove(reference) {
         if(!this.canWrite||this.disposed)return false;
@@ -59,6 +68,11 @@ export class Images {
                 id=(await refreshSketchPreview(canvas,this.bridge))?.id;
                 blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
                 if(!blob)throw new Error('Sketch preview could not be rendered.');
+            }else if(isArt(path)){
+                const art=await this.bridge.invokeMethodAsync('Art',path);
+                if(!art)throw new Error('This concept art is not available.');
+                id=art.id;blob=await this.artImage(art.current,art.fileName);
+                if(this.cache.get(path)===loading)this.art.set(path,art);
             }else{
                 const data=await this.bridge.invokeMethodAsync('Image',path);id=data.id;
                 blob=new Blob([decode(data.base64)],{type:data.contentType});
@@ -70,17 +84,25 @@ export class Images {
         })().catch(e=>{if(this.cache.get(path)===loading)this.cache.delete(path);throw e;});this.cache.set(path,loading);}
         return this.cache.get(path);
     }
+    async artImage(version,fileName){return version.previewFileId?await (await openArt(version.previewFileId)).blob():artPlaceholder(fileName);}
+    // Runs something that needs the page: a native modal would cover MudBlazor's own dialogs.
+    async beneath(action) {
+        const dialog=this.dialog;if(!dialog?.open)return action();
+        dialog.close();dialog.show();
+        try{return await action();}finally{if(this.dialog===dialog&&dialog.dataset.phase!=='closing'){dialog.close();dialog.showModal();}}
+    }
     card(entries) {
         const button=document.createElement('button');button.type='button';
         button.className=entries.length>1?'design-docs-image-stack':'design-docs-image-card';
-        button.setAttribute('aria-label',entries.length>1?`Open ${entries.length} attachments`:`Open ${attachmentName(entries[0].path)}`);
+        button.setAttribute('aria-label',entries.length>1?`Open ${entries.length} attachments`:`Open ${this.name(entries[0].path)}`);
         button.draggable=this.canWrite;
         button.style.width=`calc(${148+Math.min(entries.length-1,7)*24}px * var(--design-docs-scale, 1))`;
         const references=entries.map(e=>this.actions.reference?.(e)??e),entry={button,entries};this.cards.add(entry);
         for(const [index,item] of entries.entries()){
-            const img=document.createElement('img');img.alt=attachmentName(item.path);img.draggable=this.canWrite;img.dataset.mediaIndex=String(index);
+            const img=document.createElement('img');img.alt=this.name(item.path);img.draggable=this.canWrite;img.dataset.mediaIndex=String(index);
             img.style.transform=`translate(calc(${Math.min(index,7)*24}px * var(--design-docs-scale, 1)),calc(${index%2*6}px * var(--design-docs-scale, 1))) rotate(${imageAngle(item.path)*(entries.length>1?2:1)}deg)`;img.style.zIndex=index;
             this.thumbnail(img,item.path);button.append(img);
+            if(entries.length===1&&isArt(item.path))this.resolve(item.path).then(()=>button.setAttribute('aria-label',`Open ${this.name(item.path)}`),()=>{});
         }
         if(entries.length>1){const count=document.createElement('span');count.className='design-docs-stack-count';count.textContent=String(entries.length);button.append(count);}
         let front=entries.length-1;
@@ -99,7 +121,7 @@ export class Images {
         button.addEventListener('dragend',()=>{this.dragged=null;});
         button.addEventListener('contextmenu',async event=>{
             if(!this.canWrite||entries[0].sketch)return;event.preventDefault();
-            if(await this.bridge.invokeMethodAsync('ImageMenu',entries[0].path,event.clientX,event.clientY))this.choose(entries[0].path);
+            if(await this.bridge.invokeMethodAsync('ImageMenu',entries[0].path,event.clientX,event.clientY))this.replace(entries[0].path);
         });
         return button;
     }
@@ -127,7 +149,7 @@ export class Images {
             return `translate(${from.x+from.width/2-to.x-to.width/2}px,${from.y+from.height/2-to.y-to.height/2}px) rotate(${angle}deg) scale(${scale})`;
         };
         const cleanup=()=>{
-            if(closed)return;closed=true;++request;flight?.cancel();restoreSource();dialog.remove();
+            if(closed)return;closed=true;++request;flight?.cancel();restoreSource();this.actions.viewer?.(null);dialog.remove();
             if(this.dialog===dialog){this.dialog=null;this.refreshViewer=null;this.closeViewer=null;}
         };
         const finish=()=>{if(dialog.open)dialog.close();cleanup();};
@@ -160,21 +182,29 @@ export class Images {
         const remove=control('remove','Remove attachment',async()=>{
             if(!this.canWrite||confirming||closing||closed)return;
             const item=items[index];confirming=true;remove.disabled=true;let removed=false;
-            // A native modal would cover MudBlazor's confirmation dialog.
-            dialog.close();dialog.show();
-            try{removed=await this.remove(item);}catch(e){if(!this.disposed)this.status(e.message);}
+            try{removed=await this.beneath(()=>this.remove(item));}catch(e){if(!this.disposed)this.status(e.message);}
             finally{
                 confirming=false;remove.disabled=false;
-                if(!closed&&!closing){dialog.close();dialog.showModal();remove.focus();}
+                if(!closed&&!closing)remove.focus();
             }
             if(!removed||closing||closed)return;
             items.splice(items.indexOf(item),1);if(!items.length){dismiss();return;}show(Math.min(index,items.length-1));
         });
         remove.classList.add('design-docs-viewer-remove');
         const download=control('download','Download attachment',async()=>{
-            try{const item=items[index],a=document.createElement('a');a.href=await this.resolve(item.path);a.download=item.sketch?attachmentName(item.path).replace(/\.sketch$/i,'.png'):attachmentName(item.path);document.body.append(a);a.click();a.remove();}catch(e){this.status(e.message);}
+            try{const item=items[index];
+                if(isArt(item.path)){const art=this.art.get(item.path);if(art)await saveArt(art.current.fileId,art.fileName);return;}
+                const a=document.createElement('a');a.href=await this.resolve(item.path);a.download=item.sketch?attachmentName(item.path).replace(/\.sketch$/i,'.png'):attachmentName(item.path);document.body.append(a);a.click();a.remove();}catch(e){this.status(e.message);}
         });
-        const replace=control('replace','Replace image',()=>this.choose(items[index].path));
+        const replace=control('replace','Replace image',()=>this.replace(items[index].path));replace.classList.add('design-docs-viewer-replace');
+        const history=control('history','Version history',async()=>{
+            const art=this.art.get(items[index].path);if(!art||closing||closed)return;
+            await this.beneath(()=>this.bridge.invokeMethodAsync('ArtHistory',art.id));if(!closed&&!closing)history.focus();
+        });
+        // In the desktop app, whose shell can hand a file to another app and see it saved.
+        const editIn=(name,choose)=>control(choose?'choose':'brush',name,()=>{const art=this.art.get(items[index].path);if(art&&this.canWrite)this.actions.editArt?.(art,choose);});
+        const brush=editIn('Edit in app',false),choose=editIn('Change app…',true);choose.classList.add('design-docs-viewer-choose');
+        const conflict=document.createElement('div');conflict.className='design-docs-viewer-conflict';conflict.setAttribute('role','group');conflict.setAttribute('aria-label','Two versions');
         // An attachment created in another note links back to it.
         let ownerNote=null;
         const owner=control('owner','Open owning note',async()=>{
@@ -192,12 +222,16 @@ export class Images {
             if(closing||closed)return;
             if(presented){flight?.cancel();restoreSource();dialog.dataset.phase='open';}
             index=(position+items.length)%items.length;const item=items[index],serial=++request;this.viewerSketch=item.sketch;onSelection(references.indexOf(item));
-            label.textContent=attachmentName(item.path);counter.textContent=`${index+1} / ${items.length}`;
-            image.alt=attachmentName(item.path);image.style.visibility='hidden';caption.hidden=true;
-            previous.hidden=next.hidden=items.length<2;edit.hidden=!item.sketch;remove.hidden=!this.canWrite||this.viewerFixed;owner.hidden=true;ownerNote=null;replace.hidden=!this.canWrite||item.sketch;download.setAttribute('aria-label',item.sketch?'Export sketch PNG':'Download image');download.title=download.getAttribute('aria-label');
+            const art=isArt(item.path);label.textContent=this.name(item.path);counter.textContent=`${index+1} / ${items.length}`;
+            image.alt=this.name(item.path);image.style.visibility='hidden';caption.hidden=true;conflict.hidden=true;history.hidden=!art;
+            previous.hidden=next.hidden=items.length<2;edit.hidden=!item.sketch;remove.hidden=!this.canWrite||this.viewerFixed;owner.hidden=true;ownerNote=null;replace.hidden=!this.canWrite||item.sketch;
+            brush.hidden=choose.hidden=!art||!this.canWrite||!this.actions.canEditArt?.();
+            replace.title=art?'Replace concept art':'Replace image';replace.setAttribute('aria-label',replace.title);
+            download.title=item.sketch?'Export sketch PNG':art?'Download original':'Download image';download.setAttribute('aria-label',download.title);
             try{
                 const url=await this.resolve(item.path);if(serial!==request||!dialog.open||closing)return;
                 showOwner(item,serial);
+                if(art){label.textContent=image.alt=this.name(item.path);this.offerChoice(conflict,item.path,image,url);}
                 image.src=url;await image.decode();if(serial!==request||!dialog.open||closing)return;
                 if(!presented){
                     // Raise the selected preview before the background starts to fade.
@@ -211,7 +245,7 @@ export class Images {
                 }else image.style.visibility='';
             }catch(e){if(serial===request&&!closed){caption.textContent=e.message;caption.hidden=false;dialog.classList.add('is-presented');}}
         };
-        header.append(label,counter,close);stage.append(previous,image,caption,next);footer.append(owner,download,replace,edit,remove);dialog.append(header,stage,footer);
+        header.append(label,counter,close);stage.append(previous,image,caption,next);footer.append(owner,download,history,replace,edit,brush,choose,remove);dialog.append(header,conflict,stage,footer);
         dialog.addEventListener('click',event=>{if(event.target===dialog||event.target===stage)dismiss();});
         dialog.addEventListener('cancel',event=>{event.preventDefault();dismiss();});
         dialog.addEventListener('keydown',event=>{
@@ -223,7 +257,33 @@ export class Images {
         image.addEventListener('pointerup',event=>{if(start!==undefined&&Math.abs(event.clientX-start)>40)show(index+(event.clientX<start?1:-1));start=undefined;});
         image.addEventListener('pointercancel',()=>{start=undefined;});
         dialog.addEventListener('close',()=>{if(!dialog.open)cleanup();});
-        document.body.append(dialog);dialog.showModal();close.focus();await show(initialIndex);
+        document.body.append(dialog);dialog.showModal();this.actions.viewer?.(dialog);close.focus();await show(initialIndex);
+    }
+    // Two people replaced the art from the same version. Neither file is lost: the viewer shows
+    // the current one, lets the person look at the other, and asks which one it should be.
+    offerChoice(bar,path,image,url) {
+        const art=this.art.get(path),other=art?.conflicts[0];bar.hidden=!other||!this.canWrite;if(bar.hidden)return;
+        const text=document.createElement('p'),button=(label,action)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=action;return b;};
+        text.textContent=other.mine?`${art.current.author} replaced this before your version arrived. Yours is kept beside it.`:`${other.author} replaced an older version of this. It is kept beside this one.`;
+        const names=other.mine?['Show mine','Show theirs','Use mine','Keep theirs']:['Show the other','Show current','Use the other','Keep current'];
+        let shown=false;const compare=button(names[0],async()=>{
+            try{
+                const next=shown?url:URL.createObjectURL(await this.artImage(other,other.name));if(!bar.isConnected)return;
+                if(image.src!==url)URL.revokeObjectURL(image.src);
+                image.src=next;shown=!shown;compare.textContent=names[shown?1:0];
+            }catch(e){this.status(e.message);}
+        });
+        const settle=method=>async()=>{
+            for(const b of bar.querySelectorAll('button'))b.disabled=true;
+            const {error}=await this.bridge.invokeMethodAsync(method,art.id,other.id,art.current.id);
+            if(error)this.status(error);if(!this.disposed)await this.refresh(item=>item===path);
+        };
+        bar.replaceChildren(text,compare,button(names[2],settle('UseArtVersion')),button(names[3],settle('KeepArt')));
+    }
+    // Which version is being replaced is what the person sees now, not what is current once they found the file.
+    replace(path) {
+        if(!isArt(path))return this.choose(path);
+        const art=this.art.get(path);if(this.canWrite&&art)this.actions.replaceArt?.(art);
     }
     choose(replace=null) {
         const input=document.createElement('input');input.type='file';input.accept='image/*';input.hidden=true;document.body.append(input);this.inputs.add(input);
@@ -248,9 +308,9 @@ export class Images {
     }
     // Until the preview is ready the slot shows a spinner, not the browser's broken-image icon.
     thumbnail(image,path){
-        const revision=this.revisions.get(path),name=attachmentName(path);
+        const revision=this.revisions.get(path),name=this.name(path);
         image.dataset.loading='';image.src=this.spinner();image.alt=`Loading ${name}`;
-        this.resolve(path).then(url=>{if(!this.disposed&&this.revisions.get(path)===revision){image.src=url;image.alt=name;delete image.dataset.loading;}})
+        this.resolve(path).then(url=>{if(!this.disposed&&this.revisions.get(path)===revision){image.src=url;image.alt=this.name(path);delete image.dataset.loading;}})
             .catch(()=>{if(!this.disposed&&this.revisions.get(path)===revision){delete image.dataset.loading;image.removeAttribute('src');image.alt=`Unavailable: ${name}`;}});
     }
     async refresh(matches=()=>true,viewer=true){
@@ -264,5 +324,5 @@ export class Images {
             const images=entry.button.querySelectorAll('img');entry.entries.forEach((item,i)=>{if(matches(item.path))this.thumbnail(images[i],item.path);});
         }
     }
-    dispose(){this.disposed=true;for(const input of this.inputs)input.remove();this.inputs.clear();this.closeViewer?.();for(const promise of this.cache.values())promise.then(url=>URL.revokeObjectURL(url)).catch(()=>{});this.cache.clear();this.identities.clear();this.cards.clear();this.revisions.clear();}
+    dispose(){this.disposed=true;for(const input of this.inputs)input.remove();this.inputs.clear();this.closeViewer?.();for(const promise of this.cache.values())promise.then(url=>URL.revokeObjectURL(url)).catch(()=>{});this.cache.clear();this.identities.clear();this.art.clear();this.cards.clear();this.revisions.clear();}
 }

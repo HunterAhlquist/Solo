@@ -18,6 +18,7 @@ import YSwift
 //   images/<id>            a picture's bytes
 //   commands.json          what was done to a design doc's tree and is still to send
 //   commands/<id>.data     a new or replaced picture's bytes, to go with its command
+//   art/<id>               concept art's previews and originals (OfflineArt.swift)
 //
 // What is done to the tree is in OfflineChanges.swift, and the archive of all of it in
 // OfflineRecovery.swift. What the web's has and this has not: importing notes into a
@@ -73,6 +74,8 @@ nonisolated struct OfflineVault: Codable, Identifiable, Sendable {
     var recovery: OfflineBase?
     /// The version of each picture that is kept.
     var images: [String: UInt32] = [:]
+    /// Whether the original files of its concept art are kept too, or only their previews.
+    var originals: Bool?
     /// What the tree, the documents and the pictures amounted to when the app's own reads of
     /// them were last refreshed.
     var signature = ""
@@ -116,12 +119,13 @@ nonisolated private struct OfflineManifest: Decodable, Sendable {
     var sketches: [DocSketch]
     var images: [DocImage]
     var documents: [String: String]
+    var art: DocArtList?
     var canWrite: Bool
     var canManage: Bool?
     var projectWrite: Bool?
 
     var base: OfflineBase {
-        OfflineBase(tree: tree, sketches: sketches, images: images, canWrite: canWrite, canManage: canManage ?? false,
+        OfflineBase(tree: tree, sketches: sketches, images: images, art: art, canWrite: canWrite, canManage: canManage ?? false,
                     projectWrite: projectWrite ?? canWrite)
     }
 
@@ -131,7 +135,8 @@ nonisolated private struct OfflineManifest: Decodable, Sendable {
         let rest = sketches.map { "\($0.id.api):\($0.version)" }.sorted().joined(separator: ",")
             + "|" + images.map { "\($0.id.api):\($0.version)" }.sorted().joined(separator: ",")
             + "|" + documents.map { "\($0.key):\($0.value)" }.sorted().joined(separator: ",")
-        return tree + "|" + rest + "|\(canWrite)"
+        let art = (art?.art ?? []).map { "\($0.id.api):\($0.version)" }.sorted().joined(separator: ",")
+        return tree + "|" + rest + "|\(canWrite)|" + art
     }
 }
 
@@ -210,6 +215,9 @@ final class OfflineVaults {
     /// Moves whenever what is owed, or what was refused, changes: what a view reads to be told.
     private(set) var revision = 0
 
+    /// Its concept art's files, and what is still to send of them.
+    let art: OfflineArt
+
     /// Told, with a design doc's id, whenever how it is shown has changed: something was done
     /// to its tree here, or the instance was read and had something new.
     @ObservationIgnored let viewChanged = EventSource<UUID>()
@@ -258,15 +266,22 @@ final class OfflineVaults {
     }
 
     /// What the instance refuses for good: asking again gets the same answer.
-    private static let refusals: Set<Int> = [400, 403, 404, 409, 413, 415]
+    static let refusals: Set<Int> = [400, 403, 404, 409, 413, 415]
 
-    init(api: APIClient, userId: UUID) {
+    /// `errand` for one that only sees to what arrived while the app was away.
+    init(api: APIClient, userId: UUID, errand: Bool = false) {
         self.api = api
         disk = OfflineDisk(scope: api.baseURL.absoluteString + "|" + userId.api)
+        let scope = disk.root.lastPathComponent
+        art = OfflineArt(api: api, userId: userId, scope: scope, root: disk.root)
+        disk.save("owner.json", OfflineErrands.Owner(instance: api.baseURL, userId: userId))
         vaults = disk.load("vaults.json", as: [OfflineVault].self) ?? []
         documents = Dictionary((disk.load("documents.json", as: [OfflineDocument].self) ?? []).map { ($0.id, $0) }) { first, _ in first }
         commands = (disk.load("commands.json", as: [OfflineCommand].self) ?? []).sorted(by: OfflineCommand.order)
         held = disk.load("held.json", as: [UUID: HeldWrite].self) ?? [:]
+        art.vaults = self
+        // One made for what arrived while the app was away gives way to this.
+        if !errand { OfflineErrands.opened(self, on: scope) }
     }
 
     // MARK: Reading
@@ -291,6 +306,7 @@ final class OfflineVaults {
             view.tree.notes[index].markdown = text
             view.tree.notes[index].headings = DocMarkdown.headings(text)
         }
+        view.art = view.art.map { art.projected($0, in: vaultId, notes: view.tree.notes) }
         return view
     }
 
@@ -321,6 +337,7 @@ final class OfflineVaults {
     func pending(in vaultId: UUID) -> Int {
         _ = revision
         return documents.values.filter { $0.vaultId == vaultId && owes($0) }.count + commands.filter { $0.vaultId == vaultId }.count
+            + art.changes(in: vaultId).count
     }
 
     func isPending(_ documentId: UUID) -> Bool {
@@ -346,7 +363,9 @@ final class OfflineVaults {
             .filter { $0.vaultId == vaultId && $0.outbox?.error != nil }
             .map { OfflineProblem(id: $0.id, name: names[$0.id] ?? "A document", message: $0.outbox?.error ?? "") }
             .sorted { $0.name < $1.name }
-        return refused + unsent
+        let files = art.changes(in: vaultId).filter { $0.error != nil }
+            .map { OfflineProblem(id: $0.id, name: "\($0.basis == nil ? "New" : "New version of") concept art “\($0.title)”", message: $0.error ?? "", isCommand: true) }
+        return refused + files + unsent
     }
 
     /// What a command was, in a few words, for whoever is asked to decide about it.
@@ -425,18 +444,21 @@ final class OfflineVaults {
         timer?.cancel()
         running?.cancel()
         sendingHeld?.cancel()
+        art.stop()
     }
 
     // MARK: Downloading
 
-    /// Brings a whole design doc onto the device. Returns what went wrong, or nil.
-    func download(projectId: UUID, projectAlias: String, vault: DocVault) async -> String? {
+    /// Brings a whole design doc onto the device, and after it the original files of its
+    /// concept art where those are wanted. Returns what went wrong, or nil.
+    func download(projectId: UUID, projectAlias: String, vault: DocVault, originals: Bool) async -> String? {
         guard !downloading.contains(vault.id) else { return nil }
         downloading.insert(vault.id)
         defer { downloading.remove(vault.id) }
         if self.vault(vault.id) == nil {
             vaults.append(OfflineVault(id: vault.id, projectId: projectId, projectAlias: projectAlias, name: vault.name))
         }
+        change(vault.id) { $0.originals = originals }
         do {
             try await pull(vault.id)
             change(vault.id) { $0.ready = true }
@@ -452,6 +474,13 @@ final class OfflineVaults {
             saveVaults()
             return (error as? LocalizedError)?.errorDescription ?? "The download didn't finish. Try again."
         }
+    }
+
+    /// Whether the original files of its concept art are kept here, or only their previews.
+    func keepOriginals(_ vaultId: UUID, _ keep: Bool) {
+        change(vaultId) { $0.originals = keep }
+        art.tidy()
+        art.wake()
     }
 
     /// Takes a design doc off the device. Refused while it holds anything the instance has not got.
@@ -475,6 +504,7 @@ final class OfflineVaults {
         commands.removeAll { $0.vaultId == vaultId }
         vault.images.keys.compactMap(UUID.init).forEach(disk.removeImage)
         vaults.removeAll { $0.id == vaultId }
+        art.forget(vaultId)
         saveVaults()
         saveDocuments()
         saveCommands()
@@ -818,6 +848,42 @@ final class OfflineVaults {
         enqueue(OfflineCommand(vaultId: vaultId, entity: .image, action: .delete, targetId: id, version: old.version))
     }
 
+    // MARK: Concept art
+
+    /// Keeps a file as new art of a note, or in the place of `replacing`, to be sent.
+    func keepArt(_ file: URL, name: String, size: Int64, preview: URL?, kept: UUID?, to noteId: UUID, replacing: DocArt?,
+                 again: Bool = false, in vaultId: UUID) throws -> DocArt? {
+        _ = try writable(vaultId)
+        guard let vault = vault(vaultId) else { throw OfflineRefusal.gone }
+        guard let replacing else { return try art.add(file, name: name, size: size, preview: preview, to: noteId, in: vault) }
+        return try art.replace(replacing, with: file, name: name, size: size, preview: preview, kept: kept, again: again, in: vault.id, of: vault.projectId)
+    }
+
+    /// The rest about art is about what the instance has: renaming it, choosing a version, deleting it.
+    func onlineArt(_ artId: UUID) throws {
+        if art.isWaiting(artId) { throw OfflineRefusal("This concept art is still being uploaded. Try again when that is done.") }
+    }
+
+    /// The instance's word on one artwork, taken without waiting for the next look at all of it.
+    func learned(_ made: DocArt, in vaultId: UUID) {
+        guard isDownloaded(vaultId) else { return }
+        change(vaultId) { vault in
+            vault.base?.art?.art.removeAll { $0.id == made.id }
+            vault.base?.art?.art.append(made)
+        }
+        artChanged(vaultId)
+    }
+
+    func artDeleted(_ artId: UUID, in vaultId: UUID) {
+        change(vaultId) { $0.base?.art?.art.removeAll { $0.id == artId } }
+        artChanged(vaultId)
+    }
+
+    func artChanged(_ vaultId: UUID) {
+        revision += 1
+        viewChanged.send(vaultId)
+    }
+
     // MARK: What was refused
 
     /// Sends a refused change again. Something written in a document goes as it is. Something
@@ -831,7 +897,11 @@ final class OfflineVaults {
             sync()
             return
         }
-        guard let command = commands.first(where: { $0.id == problem.id }) else { return }
+        guard let command = commands.first(where: { $0.id == problem.id }) else {
+            art.retry(problem.id)
+            revision += 1
+            return
+        }
         try await pull(command.vaultId)
         guard let index = commands.firstIndex(where: { $0.id == problem.id }), let base = vault(command.vaultId)?.base else { return }
         var current: (version: UInt32, name: String?, parent: UUID?)?
@@ -869,7 +939,7 @@ final class OfflineVaults {
     }
 
     private func discardCommand(_ id: UUID) {
-        guard let command = commands.first(where: { $0.id == id }) else { return }
+        guard let command = commands.first(where: { $0.id == id }) else { return art.discard(id) }
         var dropped: Set<UUID> = [id]
         if command.action == .create {
             // What was made here and never arrived takes with it whatever was then done to it.
@@ -931,7 +1001,7 @@ final class OfflineVaults {
     /// Everything of a downloaded design doc that is on the device, as a zip (see
     /// OfflineRecovery.swift): what to take before giving up work the instance refused.
     /// `dark` is the paper its sketches' pictures are drawn on.
-    func recoveryArchive(_ vaultId: UUID, dark: Bool) async throws -> (name: String, data: Data) {
+    func recoveryArchive(_ vaultId: UUID, dark: Bool) async throws -> URL {
         guard let vault = vault(vaultId), let base = vault.base else { throw OfflineRefusal.gone }
         let queued = commands.filter { $0.vaultId == vaultId }
         // What the instance no longer has is still what was on the device.
@@ -976,7 +1046,15 @@ final class OfflineVaults {
             })
         // Written as it would have been sent, so a command in it is the request the instance never got.
         files["solo-recovery.json"] = try SoloJSON.encoder.encode(record)
-        return (OfflineRecovery.archiveName(source.tree.vault.name), try OfflineRecovery.zip(files))
+        // Every version still to send, and of the rest the one that is current, where it is kept.
+        var originals: [(title: String, type: String, file: URL)] = []
+        for change in art.changes(in: vaultId) {
+            if let file = art.file(change.fileId) { originals.append((change.title, (change.name as NSString).pathExtension, file)) }
+        }
+        for item in base.art?.art ?? [] {
+            if let file = art.file(item.current.fileId) { originals.append((item.title, item.current.type, file)) }
+        }
+        return try await OfflineRecovery.zip(files, art: OfflineRecovery.artPaths(originals), as: OfflineRecovery.archiveName(source.tree.vault.name))
     }
 
     // MARK: Keeping in step
@@ -985,13 +1063,19 @@ final class OfflineVaults {
     /// while it is running, it runs once more when it is done.
     func sync() {
         wanted = true
-        guard running == nil, vaults.contains(where: \.ready) else { return }
+        guard running == nil else { return }
+        guard vaults.contains(where: \.ready) else {
+            // Art another app handed over waits here too, whatever is downloaded.
+            art.wake()
+            return
+        }
         running = Task { [weak self] in
             while let self, self.wanted, !Task.isCancelled {
                 self.wanted = false
                 await self.run()
             }
             self?.running = nil
+            self?.art.wake()
         }
     }
 
@@ -1137,6 +1221,7 @@ final class OfflineVaults {
             images[key] = nil
         }
 
+        try await art.fetchPreviews(manifest.art)
         let signature = manifest.signature
         let stale = vault.signature != signature
         let aside = vault.base.flatMap { OfflineRecovery.settingAside($0, gone: manifest.base, into: vault.recovery) } ?? vault.recovery
@@ -1149,6 +1234,7 @@ final class OfflineVaults {
             $0.images = images
             $0.signature = signature
         }
+        art.tidy()
         let view = view(vaultId)
         for (key, document) in documents where document.vaultId == vaultId {
             open[key]?.sync?.setKeptWritable((view?.canWrite ?? manifest.canWrite) && !document.deletedOnline && !document.readonlySeed)

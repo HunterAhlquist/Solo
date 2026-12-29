@@ -69,6 +69,18 @@ public static class ExtensionServiceCollectionExtensions
     }
 
     /// <summary>
+    /// Registers what tells core which stored files this extension still uses
+    /// (contract 1.18). Until there is one, nothing can be uploaded for it.
+    /// </summary>
+    public static IServiceCollection AddFileReferences<TReferences>(this IServiceCollection services)
+        where TReferences : class, ISoloFileReferences
+    {
+        services.AddScoped<TReferences>();
+        services.AddSingleton(new FileReferencesRegistration(typeof(TReferences)));
+        return services;
+    }
+
+    /// <summary>
     /// Registers the revoker for credentials this extension issues, so signing a
     /// user out everywhere reaches them too (contract 1.7).
     /// </summary>

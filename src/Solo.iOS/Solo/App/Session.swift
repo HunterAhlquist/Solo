@@ -25,6 +25,13 @@ final class Session {
     let hosted: HostedCredential
     /// The design docs downloaded to this device (OfflineDocs.swift).
     let docsOffline: OfflineVaults
+    #if os(macOS)
+    /// The concept art open in other apps (ArtEditing.swift).
+    @ObservationIgnored private(set) lazy var artEditing = ArtEditing(session: self, scope: docsOffline.art.scope)
+    #endif
+
+    /// Art another app handed over for a note that is being opened to take it (ArtInbox.swift).
+    var arrivingArt: ArrivingArt?
 
     /// True while requests are failing to reach the instance.
     private(set) var isOffline = false
@@ -54,6 +61,10 @@ final class Session {
         assigned = AssignedTasksStore(api: api, hub: hub, userId: user.id)
         extensions = ExtensionCatalog(api: api)
         docsOffline = OfflineVaults(api: api, userId: user.id)
+        docsOffline.art.delivered = { [weak self] art, beside in
+            self?.toasts.show(beside ? "Someone else replaced \u{201C}\(art.title)\u{201D} while you were working on it. "
+                + "Both versions are kept. Open it to choose one." : "\u{201C}\(art.title)\u{201D} was replaced.", beside ? .warning : .success)
+        }
         kit.session = self
         #if os(macOS)
         settingsNavigator.tab = .account
@@ -176,6 +187,9 @@ final class Session {
         async let version = try? api.instanceVersion()
         _ = await (extensions, projects)
         docsOffline.start(hub: hub)
+        #if os(macOS)
+        Task { await artEditing.start() }
+        #endif
         // The device joining or leaving a network says nothing of the instance — one on this
         // Mac is there with no network at all — but it is when to ask.
         let monitor = NWPathMonitor()
@@ -255,6 +269,9 @@ final class Session {
         watch?.cancel()
         network?.cancel()
         docsOffline.stop()
+        #if os(macOS)
+        artEditing.stop()
+        #endif
         kit.reset()
         hosted.stop()
         await hub.shutDown()

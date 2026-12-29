@@ -13,5 +13,6 @@ public sealed class DesignDocsExtension : ISoloExtension
         services.AddExtensionDbContext<DesignDocsDbContext>(context);
         services.AddSingleton<Sync.RelayState>();
         services.AddLiveMessageHandler<Sync.DocumentRelay>();
+        services.AddFileReferences<ArtFileReferences>();
     }
 }

@@ -43,10 +43,12 @@ final class NoteEditorProxy {
         view.setSelectedRange(NSRange(location: range.location + prefix.utf16.count, length: range.length))
     }
 
-    /// Replaces the selection. `ownLine` gives an embed a line to itself.
-    func insert(_ text: String, ownLine: Bool = false) {
-        guard let view = coordinator?.textView else { return }
-        let range = view.selectedRange()
+    /// Replaces the selection. `ownLine` gives an embed a line to itself. False when the note
+    /// is no longer on the screen, and nothing was inserted.
+    @discardableResult
+    func insert(_ text: String, ownLine: Bool = false, atEnd: Bool = false) -> Bool {
+        guard let view = coordinator?.textView else { return false }
+        let range = atEnd ? NSRange(location: view.string.utf16.count, length: 0) : view.selectedRange()
         var snippet = text
         if ownLine {
             let whole = view.string as NSString
@@ -55,6 +57,7 @@ final class NoteEditorProxy {
         }
         replace(range, with: snippet)
         view.setSelectedRange(NSRange(location: range.location + snippet.utf16.count, length: 0))
+        return true
     }
 
     /// Brings a line of the note — counted from zero — to the top of the view.

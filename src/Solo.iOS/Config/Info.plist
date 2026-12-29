@@ -52,6 +52,169 @@
 			</array>
 		</dict>
 	</array>
+	<!-- What art apps save: the system offers Solo for these in a share sheet, and in a Mac's
+	     Open With, and hands the file over as it does a link (ArtInbox.swift). An alternative
+	     and never the owner, so a double-clicked PSD still opens where it did. An iPhone and iPad
+	     are told in the build settings that a copy is wanted; a Mac gives the file where it
+	     lies whatever is said, and refuses to be told otherwise. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Concept art</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.adobe.photoshop-image</string>
+				<string>com.adobe.photoshop-large-image</string>
+				<string>public.tiff</string>
+				<string>public.png</string>
+				<string>public.jpeg</string>
+				<string>org.webmproject.webp</string>
+				<string>si.savage.procreate.document</string>
+				<string>org.krita.kra</string>
+				<string>org.openraster.ora</string>
+				<string>jp.co.celsys.clipstudio-paint</string>
+				<string>com.canva.affinity.document</string>
+				<string>com.seriflabs.affinityphoto.document</string>
+				<string>com.seriflabs.affinitydesigner.document</string>
+			</array>
+		</dict>
+	</array>
+	<!-- The types of those that are an app's own. Where the app is installed, its word on them stands. -->
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>si.savage.procreate.document</string>
+			<key>UTTypeDescription</key>
+			<string>Procreate Artwork</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>procreate</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.krita.kra</string>
+			<key>UTTypeDescription</key>
+			<string>Krita Document</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>kra</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/x-krita</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.openraster.ora</string>
+			<key>UTTypeDescription</key>
+			<string>OpenRaster Image</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>ora</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>image/openraster</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>jp.co.celsys.clipstudio-paint</string>
+			<key>UTTypeDescription</key>
+			<string>Clip Studio Paint Document</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>clip</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.canva.affinity.document</string>
+			<key>UTTypeDescription</key>
+			<string>Affinity Document</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>af</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.seriflabs.affinityphoto.document</string>
+			<key>UTTypeDescription</key>
+			<string>Affinity Photo Document</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>afphoto</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.seriflabs.affinitydesigner.document</string>
+			<key>UTTypeDescription</key>
+			<string>Affinity Designer Document</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>afdesign</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose a picture to use as an icon or to attach to a design doc.</string>
 	<!-- Where the instance's sign-in page returns to. The sign-in sheet claims

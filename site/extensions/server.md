@@ -220,6 +220,64 @@ Solo applies your migrations at startup, after its own. If a migration fails, So
 - **Expect deleted records.** A task that your row refers to can be gone. Handle that case.
 - **Never add types to `SoloDbContext`.** Solo creates its migrations from a fixed model. An added type breaks them.
 
+## Store files
+
+Contract 1.18 added this. Use file storage for large files that a person replaces as a whole. Keep text and small data in your own tables.
+
+The browser [uploads the file](client.md#move-files) and gets an ID. Your endpoint receives the ID, checks it, and keeps it in your own table:
+
+```csharp
+public sealed class PicturesController(
+    [FromKeyedServices("plans")] ISoloFiles files, ISoloQuery query) : ControllerBase
+{
+    [HttpPut("projects/{projectId:guid}/picture/{fileId:guid}")]
+    [Authorize(Policy = SoloPolicies.ProjectWrite)]
+    public async Task<IActionResult> Set(Guid projectId, Guid fileId, CancellationToken ct)
+    {
+        var caller = await query.CallerAsync(ct);
+        var file = await files.GetAsync(projectId, fileId, ct);
+        if (file is null || file.UploadedBy != caller?.UserId)
+        {
+            return NotFound();
+        }
+
+        // Keep file.Id in your own table.
+        return NoContent();
+    }
+}
+```
+
+| Member of `ISoloFiles` | Purpose |
+|---|---|
+| `IsAvailable` | `false` when the instance has no file storage. Hide the parts of your extension that need it. |
+| `MaxFileBytes` | The size of the largest file that the instance accepts. |
+| `GetAsync(projectId, fileId)` | The file, or `null` when the caller cannot read it or it is not a file of your extension. |
+| `OpenReadAsync(projectId, fileId)` | The content of the file, with the same rules. |
+
+A file does not change after its upload. To replace a file, upload a new one and keep the new ID.
+
+### Tell Solo which files you use
+
+There is no method to delete a file. Solo asks your extension one time each day which files it uses, and deletes a file that has no use for seven days. Implement `ISoloFileReferences` and register it:
+
+```csharp
+services.AddFileReferences<PictureReferences>();
+```
+
+```csharp
+public sealed class PictureReferences(PlansDbContext db) : ISoloFileReferences
+{
+    public async Task<IReadOnlySet<Guid>> InUseAsync(IReadOnlyCollection<Guid> fileIds, CancellationToken ct) =>
+        await db.Pictures.Where(p => fileIds.Contains(p.FileId)).Select(p => p.FileId).ToHashSetAsync(ct);
+}
+```
+
+- **Without this registration, Solo refuses uploads for your extension.**
+- **Include each row that has a file ID**, also old versions and hidden items. Solo deletes the files that you leave out.
+- **Read your own tables only.** The call has no caller, so `ISoloQuery` returns nothing.
+
+Solo deletes nothing of your extension while the extension is not loaded, or when this method throws.
+
 ## Fields on core records
 
 To add a value to a task, an epic or a board, you do not need a table. Each of these records has a JSON field for extensions. Your extension can read and write only its own part of that field.

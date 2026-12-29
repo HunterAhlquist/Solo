@@ -155,6 +155,7 @@ jobs:
           npm run test:desktop-auth
           npm run test:instance-extensions
           npm run test:rotation-gesture
+          npm run test:edit-files
           npm run test:updater
           npm run test:update-progress
 

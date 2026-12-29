@@ -115,10 +115,17 @@ namespace Solo.Shared.Extensibility;
 /// it: <c>UpcomingReminderDto</c>, the deadline reminders the iPhone, iPad and
 /// Mac app schedules ahead, with <c>NotificationDto.Key</c> to match one to the
 /// entry raised for it, and <c>ThemeDto.Background</c>.</para>
+/// <para>1.18.0 adds file storage: <c>ISoloFiles</c>, for the files an extension
+/// keeps outside the database, and <c>ISoloFileReferences</c>, how core learns
+/// which of them are still used, registered with <c>AddFileReferences</c>. The
+/// browser moves the bytes itself, through <c>solo.files</c> in core's client,
+/// so a package that stores files needs 1.18 in both ranges. The DTOs of
+/// <c>api/files</c> and <c>FileLimits</c> are core's own, and shared with its
+/// clients.</para>
 /// </remarks>
 public static class ContractVersion
 {
-    public const string Current = "1.17.0";
+    public const string Current = "1.18.0";
 
     /// <summary>
     /// <see cref="Current"/> as the loader compares it. Derived rather than

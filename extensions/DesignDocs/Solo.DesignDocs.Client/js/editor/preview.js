@@ -5,7 +5,7 @@ import { StateField } from '@codemirror/state';
 import { Decoration, WidgetType, EditorView } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
 import { isSafeUrl, taskBox, inCode, startedBullet } from './markdown.js';
-import { mediaType } from '../media/vault-paths.js';
+import { mediaType,previewable } from '../media/vault-paths.js';
 class Link extends WidgetType {
     constructor(label, url, bridge) { super(); this.label = label; this.url = url; this.bridge=bridge; }
     eq(other) { return this.label === other.label && this.url === other.url; }
@@ -74,14 +74,14 @@ function build(view, bridge, images) {
         const matches=[...line.text.matchAll(/!\[\[([^\]]+)\]\]|!\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+"[^"]*")?\)/g)]
             .filter(m=>!insideCode(line.from+m.index));
         if(!matches.length)continue;
-        const onlyMedia=matches.reduce((text,m)=>text.replace(m[0],''),line.text).trim()===''&&matches.every(m=>['image','sketch'].includes(mediaType(m[1]??m[2]??m[3])));
+        const onlyMedia=matches.reduce((text,m)=>text.replace(m[0],''),line.text).trim()===''&&matches.every(m=>previewable(m[1]??m[2]??m[3]));
         for(const group of onlyMedia?[matches]:matches.map(m=>[m])) {
             const entries=group.map(m=>{
                 let path=(m[1]??m[2]??m[3]).split('|')[0];try{path=decodeURIComponent(path);}catch{}
                 return {path,from:line.from+m.index,to:line.from+m.index+m[0].length,raw:m[0],sketch:/\.sketch$/i.test(path)};
             });
             const from=entries[0].from,to=entries.at(-1).to;
-            const kind=mediaType(entries[0].path),supported=kind==='image'||kind==='sketch';
+            const kind=mediaType(entries[0].path),supported=previewable(entries[0].path);
             if(!supported&&cursorLines.has(number))continue;
             ranges.push(Decoration.replace({widget:supported?new MediaCard(entries,images):new UnsupportedMedia(entries[0].path,kind),media:supported}).range(from,to));
             embedded.push({from,to});

@@ -64,10 +64,12 @@ final class NoteEditorProxy {
         view.selectedRange = NSRange(location: range.location + prefix.utf16.count, length: range.length)
     }
 
-    /// Replaces the selection. `ownLine` gives an embed a line to itself.
-    func insert(_ text: String, ownLine: Bool = false) {
-        guard let view = coordinator?.textView else { return }
-        let range = view.selectedRange
+    /// Replaces the selection. `ownLine` gives an embed a line to itself. False when the note
+    /// is no longer on the screen, and nothing was inserted.
+    @discardableResult
+    func insert(_ text: String, ownLine: Bool = false, atEnd: Bool = false) -> Bool {
+        guard let view = coordinator?.textView else { return false }
+        let range = atEnd ? NSRange(location: view.text.utf16.count, length: 0) : view.selectedRange
         var snippet = text
         if ownLine {
             let whole = view.text as NSString
@@ -76,6 +78,7 @@ final class NoteEditorProxy {
         }
         replace(range, with: snippet)
         view.selectedRange = NSRange(location: range.location + snippet.utf16.count, length: 0)
+        return true
     }
 
     /// Brings a line of the note — counted from zero — to the top of the view.
@@ -837,6 +840,8 @@ struct NoteFormatBar: View {
     var onLinkTask: () -> Void
     var onSketch: () -> Void
     var onImage: () -> Void
+    /// Nil where the instance can't take any.
+    var onArt: (() -> Void)?
     var onAttachments: () -> Void
 
     var body: some View {
@@ -857,6 +862,7 @@ struct NoteFormatBar: View {
             Divider().frame(height: 22)
             button("New sketch", "scribble.variable") { onSketch() }
             button("Add image", "photo.badge.plus") { onImage() }
+            if let onArt { button("Add concept art", "paintpalette", action: onArt) }
             button("Attachments", "paperclip") { onAttachments() }
             // A Mac's keyboard is not on the screen to be put away.
             #if os(iOS)

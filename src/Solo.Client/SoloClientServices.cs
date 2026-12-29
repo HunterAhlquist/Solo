@@ -47,6 +47,7 @@ public static class SoloClientServices
         services.AddSingleton<SessionExpiry>();
         services.AddScoped<GoogleIdentityService>();
         services.AddScoped<IdTokenProvider>();
+        services.AddScoped<BrowserCredential>();
         services.AddScoped<IdTokenMessageHandler>();
         services.AddScoped<OfflineCache>();
         services.AddScoped<OfflineCacheHandler>();

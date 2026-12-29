@@ -16,9 +16,11 @@ const { attachContextMenu, popupClientMenu } = require('./main/context-menu');
 const { DesktopAuth } = require('./main/desktop-auth');
 const { presentAuthSheet } = require('./main/auth-sheet');
 const { openAboutWindow, registerAboutIpc } = require('./main/about');
+const { FileEdits } = require('./main/edit-files');
 const { registerUpdater, checkForUpdates } = require('./main/updater');
 
 let settings = null;
+let fileEdits = null;
 let settingsWindow = null;
 // undefined until a window first wants it, null once it is known not to work.
 let liquidGlass;
@@ -72,6 +74,11 @@ if (!gotLock) {
 
 function onReady() {
     settings = settingsStore.load();
+    fileEdits = new FileEdits({
+        root: path.join(app.getPath('userData'), 'Edited files'),
+        send: (instanceId, event) => windowFor(findInstance(instanceId))?.webContents.send('edit-file:event', event),
+    });
+    app.on('browser-window-focus', () => fileEdits.checkAll());
     registerIpc();
     registerUpdater({ getWindow: focusedWindow, webPreferences: HARDENED_WEB_PREFERENCES });
     refreshInstanceViews();
@@ -1072,6 +1079,7 @@ async function removeInstance(instance) {
     // is nothing left for the page to save to.
     windowFor(instance)?.destroy();
     stopServer(instance);
+    fileEdits.forgetInstance(instance.id);
     await clearLocalStorage(instance);
     refreshInstanceViews();
 }
@@ -1171,6 +1179,7 @@ function registerIpc() {
             return;
         }
 
+        const unsent = await fileEdits.unsent(instance.id);
         const { response } = await dialog.showMessageBox(settingsWindow, {
             type: 'warning',
             buttons: ['Remove', 'Cancel'],
@@ -1179,7 +1188,9 @@ function registerIpc() {
             message: `Remove ${instance.name}?`,
             detail: 'Solo forgets the instance and its sign-in on this computer' +
                 (windowFor(instance) ? ', and closes its window' : '') +
-                '. Nothing on the instance itself changes.',
+                '. Nothing on the instance itself changes.' +
+                (unsent.length ? `\n\nChanges that were never uploaded are deleted: ${unsent.slice(0, 5).join(', ')}` +
+                    `${unsent.length > 5 ? ` and ${unsent.length - 5} more` : ''}.` : ''),
         });
         if (response === 0 && settings.instances.includes(instance)) {
             await removeInstance(instance);
@@ -1212,6 +1223,24 @@ function registerIpc() {
             nativeTheme.themeSource = source;
         }
     });
+
+    // Each answers only about the files of the instance whose page asks.
+    const handleEdit = (action, handler) => ipcMain.handle(`edit-file:${action}`, (event, ...args) => {
+        const instance = instanceOf(event);
+        if (!instance) {
+            throw new Error(`edit-file:${action} is only available to an instance.`);
+        }
+        return handler(instance.id, args, instanceWindowOf(event));
+    });
+    handleEdit('list', id => fileEdits.list(id));
+    handleEdit('begin', (id, [file]) => fileEdits.begin(id, file ?? {}));
+    handleEdit('add', (id, [edit, bytes]) => fileEdits.append(id, edit, bytes));
+    handleEdit('open', (id, [edit, choose], win) => fileEdits.open(id, edit, choose, win));
+    handleEdit('read', (id, [edit, hash, at, length]) => fileEdits.bytes(id, edit, hash, at, length));
+    handleEdit('sent', (id, [edit, hash, tag]) => fileEdits.sent(id, edit, hash, tag));
+    handleEdit('tag', (id, [edit, tag]) => fileEdits.retag(id, edit, tag));
+    handleEdit('beside', (id, [edit, name, use]) => fileEdits.beside(id, edit, name, use));
+    handleEdit('forget', (id, [edit]) => fileEdits.forget(id, edit));
 
     // Asked for once per page load: the window may already be fullscreen when
     // the renderer boots, and the change events above only cover transitions.

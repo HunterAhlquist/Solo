@@ -15,6 +15,7 @@ using Solo.Api;
 using Solo.Api.Auth;
 using Solo.Api.Controllers;
 using Solo.Api.Email;
+using Solo.Api.Files;
 using Solo.Api.Realtime;
 using Solo.Api.Services;
 using Solo.Api.Theming;
@@ -220,6 +221,20 @@ builder.Services.AddScoped<IBoardNotifier, BoardNotifier>();
 builder.Services.AddScoped<Solo.Extensibility.ISoloLiveUpdates, LiveUpdates>();
 builder.Services.AddScoped<IExtensionFieldNotifier, ExtensionFieldNotifier>();
 builder.Services.AddHostedService<AuditRetentionService>();
+// Files extensions keep outside the database. Off until Files:Directory names a volume.
+builder.Services.Configure<FileStorageOptions>(builder.Configuration.GetSection(FileStorageOptions.Section));
+builder.Services.AddSingleton<FileStore>();
+builder.Services.AddSingleton<FileTickets>();
+builder.Services.AddScoped<FileReferences>();
+builder.Services.AddSingleton<FileSweepService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<FileSweepService>());
+foreach (var package in extensions.Packages)
+{
+    // Bound to the extension's own id, as its field store is (AddSoloExtensions).
+    var id = package.Id;
+    builder.Services.AddKeyedScoped<ISoloFiles>(id, (sp, _) =>
+        ActivatorUtilities.CreateInstance<ExtensionFiles>(sp, id));
+}
 builder.Services.AddDataProtection().SetApplicationName("Solo");
 builder.Services.AddOptions<KeyManagementOptions>()
     .Configure<IServiceScopeFactory>((options, scopes) => options.XmlRepository = new DbXmlRepository(scopes));
@@ -367,6 +382,29 @@ if (app.Configuration.GetValue("Database:AutoMigrate", true))
 // extension whose package has been deleted still be named — and its surviving
 // data offered for purge — rather than becoming an orphan schema.
 await app.MigrateExtensionsAsync(extensions);
+
+// File storage checks that its folder is this instance's before anything uses it.
+// Like a theme that can't be read, a folder that can't be used is reported and
+// the instance runs without it.
+if (app.Services.GetRequiredService<FileStore>() is { IsConfigured: true } files)
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    var db = scope.ServiceProvider.GetRequiredService<SoloDbContext>();
+    try
+    {
+        var settings = await db.InstanceSettings.SingleAsync(s => s.Id == InstanceSettings.SingletonId);
+        await files.StartAsync(settings.FileStorageId, async id =>
+        {
+            settings.FileStorageId = id;
+            await db.SaveChangesAsync();
+        });
+    }
+    catch (Exception e)
+    {
+        // Migrations run by hand and not run yet, most likely. The store stays unavailable.
+        app.Logger.LogError(e, "File storage could not start.");
+    }
+}
 
 // Build the theme catalog now rather than on whichever request first asks for a
 // theme. It reads the filesystem, so anything wrong with the themes volume

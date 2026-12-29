@@ -38,6 +38,7 @@ struct NoteView: View {
     /// The page's to say, since on a phone what asks for them is in the page's menu.
     @Binding var showingAttachments: Bool
     @State private var pickingPhoto = false
+    @State private var pickingArt = false
     @State private var uploading = false
     @State private var newSketch: SketchModel?
 
@@ -82,11 +83,13 @@ struct NoteView: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { ArtUploadList(uploads: store.uploads) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // The tools for writing are there while writing, and out of the way of reading.
             if typing, canWrite {
                 NoteFormatBar(proxy: proxy, onLinkNote: { pickingNote = true }, onLinkTask: { pickingTask = true },
                               onSketch: newSketchPrompt, onImage: { pickingPhoto = true },
+                              onArt: store.takesArt ? { pickingArt = true } : nil,
                               onAttachments: { showingAttachments = true })
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -159,11 +162,19 @@ struct NoteView: View {
             })
         }
         .sheet(isPresented: $showingAttachments) {
-            DocAttachmentsSheet(store: store, note: note, canWrite: canWrite, liveText: text,
+            DocAttachmentsSheet(store: store, note: note, canWrite: canWrite, liveText: text, context: mediaContext,
                                 onInsert: canWrite ? { proxy.insert("![[\($0)]]", ownLine: true) } : nil,
                                 onDeleted: { targets in removeEmbeds(targets.map { "![[\($0)]]" }) })
         }
         .picturePicker(isPresented: $pickingPhoto) { await upload($0) }
+        .artPicker(isPresented: $pickingArt) { file in
+            store.addArt(file, to: note.id) { proxy.insert("![[\($0)]]", ownLine: true) }
+        }
+        .task(id: Arrival(id: session.arrivingArt?.noteId == note.id ? session.arrivingArt?.id : nil, ready: canWrite && store.takesArt)) {
+            guard canWrite, store.takesArt, let art = session.arrivingArt, art.noteId == note.id else { return }
+            session.arrivingArt = nil
+            store.addArt(art.file, to: note.id, preview: .some(art.preview)) { proxy.insert("![[\($0)]]", ownLine: true, atEnd: true) }
+        }
         .fullScreenCover(item: $newSketch, onDismiss: { store.sketchChanged() }) { SketchEditor(model: $0).withoutBackdropPicture() }
     }
 
@@ -180,6 +191,7 @@ struct NoteView: View {
         var hasher = Hasher()
         hasher.combine(Set(store.images.map(\.id)))
         hasher.combine(Set(store.sketches.map(\.id)))
+        hasher.combine(Set(store.art.map(\.id)))
         hasher.combine(canWrite)
         hasher.combine(theme.primary)
         // Pictures are drawn to the text's size, as the web's are.
@@ -346,6 +358,12 @@ struct NoteView: View {
         } else if let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) {
             openURL(url)
         }
+    }
+
+    /// Art another app handed over for this note, and whether the note can take it yet.
+    private struct Arrival: Equatable {
+        var id: UUID?
+        var ready: Bool
     }
 
     private func scroll(toHeading wanted: String?) {
@@ -601,11 +619,12 @@ struct DocLinkPicker: View {
 
 // MARK: - Attachments
 
-/// One image or sketch in the vault, with where it is used.
+/// One image, sketch or artwork in the vault, with where it is used.
 private struct AttachmentItem: Identifiable {
     var id: UUID
     var image: DocImage?
     var sketch: DocSketch?
+    var art: DocArt?
     var path: String
     var ownerId: UUID?
     var ownerName: String?
@@ -613,10 +632,12 @@ private struct AttachmentItem: Identifiable {
     /// The raw embed targets in the open note that mean this attachment.
     var targets: [String] = []
 
-    var name: String { path.split(separator: "/").last.map(String.init) ?? path }
+    var kind: String { art != nil ? "concept art" : sketch != nil ? "sketch" : "image" }
+    var symbol: String { art != nil ? "paintpalette" : sketch != nil ? "scribble.variable" : "photo" }
+    var name: String { art?.title ?? path.split(separator: "/").last.map(String.init) ?? path }
 }
 
-/// Every image and sketch in the design doc: what this note uses, what the
+/// Every image, sketch and artwork in the design doc: what this note uses, what the
 /// rest of the vault holds, and what nothing embeds any more.
 struct DocAttachmentsSheet: View {
     @Environment(Session.self) private var session
@@ -627,6 +648,7 @@ struct DocAttachmentsSheet: View {
     var canWrite: Bool
     /// The open note's text, which is ahead of its saved copy.
     var liveText: String
+    var context: NoteMediaContext
     var onInsert: ((String) -> Void)?
     var onDeleted: ([String]) -> Void
 
@@ -634,6 +656,9 @@ struct DocAttachmentsSheet: View {
     @State private var confirmation: Confirmation?
     @State private var viewing: DocImage?
     @State private var drawing: SketchModel?
+    @State private var opened: DocArt?
+    @State private var prompt: TextPrompt?
+    @Namespace private var zoom
 
     var body: some View {
         NavigationStack {
@@ -642,7 +667,7 @@ struct DocAttachmentsSheet: View {
                     let here = items.filter { $0.ownerId == note.id || $0.embeddedIn.contains(note.id) }
                     let elsewhere = items.filter { !($0.ownerId == note.id || $0.embeddedIn.contains(note.id)) }
                     if items.isEmpty {
-                        Text("This design doc has no images or sketches yet.").foregroundStyle(theme.textSecondary)
+                        Text("This design doc has no images, sketches or concept art yet.").foregroundStyle(theme.textSecondary)
                     }
                     if !here.isEmpty {
                         Section("In this note") { ForEach(here) { row($0) } }.themedRow()
@@ -663,17 +688,26 @@ struct DocAttachmentsSheet: View {
                 }
             }
             .confirmation($confirmation)
+            .textPrompt($prompt)
             .fullScreenCover(item: $viewing) { image in
                 DocPictureLoader(image: image, store: store).withoutBackdropPicture()
             }
             .fullScreenCover(item: $drawing) { SketchEditor(model: $0).withoutBackdropPicture() }
+            .fullScreenCover(item: $opened, onDismiss: { Task { await load() } }) { art in
+                // No text of the note's goes with it, so there is no embed to take out.
+                NoteMediaViewer(entries: [NoteMediaEntry(id: art.id.compact, ref: DocEmbedRef(source: "", target: art.path), embed: .art(art))],
+                                context: context, current: art.id.compact, zoom: zoom) { _ in }
+                    .withoutBackdropPicture()
+            }
         }
         .task { await load() }
     }
 
     private func row(_ item: AttachmentItem) -> some View {
         Button {
-            if let image = item.image {
+            if let art = item.art {
+                opened = art
+            } else if let image = item.image {
                 viewing = image
             } else if let sketch = item.sketch {
                 drawing = SketchModel(session: session, projectId: store.projectId, vaultId: store.vaultId, sketch: sketch,
@@ -681,7 +715,7 @@ struct DocAttachmentsSheet: View {
             }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: item.sketch == nil ? "photo" : "scribble.variable")
+                Image(systemName: item.symbol)
                     .font(.title3)
                     .foregroundStyle(theme.primary)
                     .frame(width: 30)
@@ -738,9 +772,19 @@ struct DocAttachmentsSheet: View {
                     dismiss()
                 }
             }
+            if canWrite, let art = item.art {
+                Button("Rename", systemImage: "pencil") { rename(art) }
+            }
             if canWrite {
                 Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete(item) }
             }
+        }
+    }
+
+    private func rename(_ art: DocArt) {
+        prompt = TextPrompt(title: "Rename concept art", placeholder: "Title", initial: art.title, action: "Rename") { title in
+            await store.renameArt(art, to: title)
+            await load()
         }
     }
 
@@ -748,6 +792,10 @@ struct DocAttachmentsSheet: View {
         var parts: [String] = []
         if let image = item.image, image.width > 0 { parts.append("\(image.width) × \(image.height)") }
         if item.sketch != nil { parts.append("Sketch") }
+        if let art = item.art {
+            parts.append("\(art.current.type.uppercased()) \(art.current.size.formatted(.byteCount(style: .file)))".trimmingCharacters(in: .whitespaces))
+            if !art.conflicts.isEmpty { parts.append("Two versions to choose from") }
+        }
         if let owner = item.ownerName, item.ownerId != note.id { parts.append("from \(owner)") }
         return parts.joined(separator: " · ")
     }
@@ -766,11 +814,15 @@ struct DocAttachmentsSheet: View {
             found[sketch.id] = AttachmentItem(id: sketch.id, sketch: sketch, path: sketch.path, ownerId: sketch.noteId,
                                               ownerName: store.note(sketch.noteId)?.name)
         }
+        for art in store.art {
+            found[art.id] = AttachmentItem(id: art.id, art: art, path: art.path, ownerId: art.noteId, ownerName: store.note(art.noteId)?.name)
+        }
         for (noteId, raws) in embeds {
             for raw in raws {
                 let target = DocMarkdown.target(raw)
                 let hit = target.lowercased().hasSuffix(".sketch")
                     ? store.resolveSketch(target, from: noteId)?.id
+                    : target.lowercased().hasSuffix(".art") ? store.resolveArt(target, from: store.note(noteId))?.id
                     : store.resolveImage(target, from: store.note(noteId))?.id
                 guard let hit else { continue }
                 found[hit]?.embeddedIn.insert(noteId)
@@ -788,14 +840,16 @@ struct DocAttachmentsSheet: View {
                 + (others > 0 ? "\(others) other \(others == 1 ? "note shows" : "notes show") it as unavailable." : "")
         }
         confirmation = Confirmation(
-            title: item.sketch == nil ? "Delete image" : "Delete sketch",
-            message: "Delete \"\(item.name)\" permanently? It is deleted from the design doc and cannot be recovered. \(consequence)",
+            title: "Delete \(item.kind)",
+            message: "Delete \"\(item.name)\" permanently? It is deleted from the design doc\(item.art == nil ? "" : " with all its versions") and cannot be recovered. \(consequence)",
             action: "Delete permanently") {
             var done = false
             if let image = item.image {
                 done = await store.deleteImage(image.id)
             } else if let sketch = item.sketch {
                 done = await store.deleteSketch(sketch.id)
+            } else if let art = item.art {
+                done = await store.deleteArt(art.id)
             }
             if done { onDeleted(item.targets) }
             await load()

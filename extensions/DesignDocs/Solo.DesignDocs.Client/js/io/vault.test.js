@@ -1,5 +1,5 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {zipSync} from 'fflate';import * as Y from 'yjs';
-import { inspectZip,batches,markdownFromState,exportSketch } from './vault.js';import { resolvePath } from '../media/vault-paths.js';import {encode} from '../sync/protocol.js';
+import test from 'node:test';import assert from 'node:assert/strict';import {unzipSync,zipSync} from 'fflate';import * as Y from 'yjs';
+import { inspectZip,batches,markdownFromState,exportSketch,exportArt,zipNames,createTransfer } from './vault.js';import { resolvePath } from '../media/vault-paths.js';import {encode} from '../sync/protocol.js';
 const utf8=new TextEncoder();
 test('import keeps BOM, CRLF, front matter and dataview text unchanged',()=>{
     const original='\uFEFF---\r\ntitle: Café\r\n---\r\n# Note\r\n```dataview\r\nLIST\r\n```\r\n';
@@ -48,4 +48,31 @@ test('same-named sketches export into separate note paths with legacy and full e
     assert.ok(a.markdown.endsWith('`![[Plan.sketch]]`\n```\n![[Plan.sketch]]\n```'));
     assert.equal(b.markdown,`![[${b.path}]]`);
     assert.equal(exportSketch('![[attachments/first/Plan.sketch]]',second).markdown,'![[attachments/first/Plan.sketch]]');
+});
+
+test('exported art keeps its title, and every embed of it follows, from any note',()=>{
+    const files=new Map([['attachments/a/boss.art','attachments/a/Boss $& (final).webp']]);
+    const text='![[attachments/a/boss.art|300]] ![[boss.art]] ![boss.art](<attachments/a/boss.art>) ![boss.art](boss.art "boss.art")\n`![[boss.art]]`\n![[other.art]] ![[boss.png]]';
+    assert.equal(exportArt(text,files,'Folder/Note.md'),'![[attachments/a/Boss $& (final).webp|300]] ![[attachments/a/Boss $& (final).webp]] ![boss.art](<../attachments/a/Boss $& (final).webp>) ![boss.art](../attachments/a/Boss%20$&%20%28final%29.webp "boss.art")\n`![[boss.art]]`\n![[other.art]] ![[boss.png]]');
+    assert.equal(exportArt(text,new Map()),text);
+});
+test('names in the ZIP never land on another file',()=>{
+    const claim=zipNames(['attachments/a/Boss.png']);
+    assert.equal(claim('attachments/a/','boss','.png'),'attachments/a/boss 2.png');assert.equal(claim('attachments/a/','Boss','.png'),'attachments/a/Boss 3.png');
+    assert.equal(claim('attachments/b/','Boss','.png'),'attachments/b/Boss.png');assert.equal(claim('attachments/a/','What? "Boss"','.psd'),'attachments/a/What- -Boss-.psd');
+});
+test('an export puts art in the ZIP as its picture, and as its own file when asked',async t=>{
+    const png=Uint8Array.of(0x89,0x50,0x4e,0x47,1),psd=utf8.encode('8BPS'),doc=new Y.Doc(),said=[];let zip,clicks=0;
+    doc.getText('markdown').insert(0,'![[attachments/a/boss.art]]');const update=encode(Y.encodeStateAsUpdate(doc));doc.destroy();
+    const real={solo:globalThis.solo,document:globalThis.document,open:URL.createObjectURL,revoke:URL.revokeObjectURL};
+    t.after(()=>{globalThis.solo=real.solo;globalThis.document=real.document;URL.createObjectURL=real.open;URL.revokeObjectURL=real.revoke;});
+    globalThis.solo={files:{open:async id=>new Response({preview:png,original:psd}[id])}};
+    globalThis.document={createElement:()=>({click(){clicks++;},remove(){}}),body:{append(){}},fonts:{add(){}}};
+    URL.createObjectURL=blob=>{zip=blob;return 'blob:zip';};URL.revokeObjectURL=()=>{};
+    const bridge={invokeMethodAsync:async(name,value)=>name==='State'?{updates:[{data:update}]}:void said.push(value)};
+    const manifest={notes:[{id:'n',path:'Boss.md'}],sketches:[],images:[],art:[{path:'attachments/a/boss.art',title:'Boss',fileName:'Boss.psd',size:psd.length,previewFileId:'preview',fileId:'original'}]};
+    const run=async originals=>{const transfer=createTransfer(bridge,{name:'Vault'});await transfer.export({...manifest,originals});transfer.dispose();return unzipSync(new Uint8Array(await zip.arrayBuffer()));};
+    const plain=await run(false);assert.deepEqual(Object.keys(plain).sort(),['Boss.md','attachments/a/Boss.png']);assert.deepEqual(plain['attachments/a/Boss.png'],png);
+    assert.equal(new TextDecoder().decode(plain['Boss.md']),'![[attachments/a/Boss.png]]');
+    const whole=await run(true);assert.deepEqual(whole['attachments/a/Boss.psd'],psd);assert.equal(clicks,2);assert.ok(said.includes('Exporting Boss.psd'));
 });

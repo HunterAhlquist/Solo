@@ -1,0 +1,23 @@
+@* Only for a vault with concept art, whose originals can be larger than everything else in it together. *@
+
+<MudDialog>
+    <DialogContent>
+        <MudText Typo="Typo.body1">Notes, sketches, images and the previews of concept art are kept on this device.</MudText>
+        <MudCheckBox T="bool" @bind-Value="_originals" Color="Color.Primary" Class="mt-2"
+                     Label="@($"Keep original art files too ({Art.Count} {(Art.Count==1?"file":"files")}, {AttachmentCatalog.FileSize(Size)})")" />
+        <MudText Typo="Typo.body2" Class="mt-1">@(_originals?"They download in the background while Solo is open, and new ones follow.":"Originals can still be downloaded one at a time while you’re online.")</MudText>
+        @if(_originals&&Room is {} room&&room<Size){<MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">This browser has room for about @AttachmentCatalog.FileSize(Math.Max(0,room)) more, so the originals won’t all fit.</MudAlert>}
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialog.Cancel())">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="@(() => Dialog.Close(DialogResult.Ok(_originals)))">Download</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialog {get;set;}=default!;
+    [Parameter,EditorRequired] public required IReadOnlyList<ArtDto> Art {get;set;}
+    [Parameter] public long? Room {get;set;}
+    private bool _originals=true;
+    private long Size=>Art.Sum(a=>a.Current.Size);
+}

@@ -1,0 +1,40 @@
+@* Replacing art keeps what was there. Closes with the id of the version to make current. *@
+@inject IJSRuntime Js
+@inject ISoloClientApi Api
+
+<MudDialog>
+    <DialogContent>
+        <ul class="design-docs-art-versions" aria-label="Versions">
+        @foreach(var (version,author) in Versions){
+            var when=version.CreatedAt.ToLocalTime().ToString("g");
+            <li>
+                <div class="design-docs-attachment-text">
+                    <MudText Typo="Typo.body1" Class="design-docs-attachment-name">@when · @author</MudText>
+                    <MudText Typo="Typo.caption">@version.Name · @AttachmentCatalog.FileSize(version.Size)</MudText>
+                </div>
+                @if(version.Id==Art.Current.Id){<MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">Current</MudChip>}
+                else if(Art.Conflicts.Any(c=>c.Id==version.Id)){<MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">Not chosen yet</MudChip>}
+                <MudTooltip Text="Download"><MudIconButton Icon="@Icons.Material.Filled.Download" Size="Size.Small" OnClick="@(()=>Download(version))" aria-label="@($"Download the version from {when}")" /></MudTooltip>
+                @if(CanWrite&&version.Id!=Art.Current.Id){<MudTooltip Text="Make current"><MudIconButton Icon="@Icons.Material.Filled.Restore" Size="Size.Small" OnClick="@(()=>Dialog.Close(DialogResult.Ok(version.Id)))" aria-label="@($"Make the version from {when} current")" /></MudTooltip>}
+            </li>
+        }
+        </ul>
+        <MudText Typo="Typo.caption" Class="d-block mt-3">The 10 versions before the current one are kept.</MudText>
+        @if(_problem is not null){<MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">@_problem</MudAlert>}
+    </DialogContent>
+    <DialogActions><MudButton OnClick="@(()=>Dialog.Cancel())">Close</MudButton></DialogActions>
+</MudDialog>
+
+@code {
+    public sealed record Row(ArtVersionDto Version,string Author);
+    [CascadingParameter] private IMudDialogInstance Dialog {get;set;}=default!;
+    [Parameter,EditorRequired] public required ArtDto Art {get;set;}
+    [Parameter,EditorRequired] public required IReadOnlyList<Row> Versions {get;set;}
+    [Parameter] public bool CanWrite {get;set;}
+    private string? _problem;
+    private async Task Download(ArtVersionDto version){
+        _problem=null;
+        try{var module=await DesignDocsAssets.ModuleAsync(Js,new DesignDocsApi(Api));await module.InvokeVoidAsync("saveArt",version.FileId,Art.Title+ArtNames.Extension(version.Name));}
+        catch(JSException e){_problem=e.Message.Split('\n')[0];}
+    }
+}

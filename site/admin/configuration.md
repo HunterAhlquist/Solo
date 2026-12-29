@@ -34,6 +34,9 @@ A variable name uses two underscores between its parts, for example `Auth__Clien
 | `Email__Smtp__Host` | None | The SMTP server that `Email__Smtp__Password` is for. Solo sends that password to this server only. Without it, Solo does not use the password. |
 | `Themes__Directory` | `/data/themes` | The directory that Solo scans for theme packages. |
 | `Extensions__Directory` | `/data/extensions` | The directory that Solo scans for extension packages. |
+| `Files__Directory` | None | The directory for [file storage](#file-storage). Without it, extensions cannot store files. |
+| `Files__MaxFileMB` | `500` | The size of the largest file that a person can upload, in MB. |
+| `Files__MinimumFreeGB` | `2` | The free space that Solo keeps on the disk, in GB. Solo refuses an upload that would leave less. |
 | `Extensions__ApiBaseUrl` | The listen address | The address at which background work of an extension reaches the Solo API. |
 | `ForwardedHeaders__KnownProxies` | None | Addresses of proxies on public addresses, with commas between them. |
 | `ForwardedHeaders__ForwardLimit` | `1` | The number of proxies in front of Solo. |
@@ -121,6 +124,7 @@ Solo answers health probes at `/healthz`.
 | `solo-pgdata` | `/var/lib/postgresql/data` (in the `postgres` service) | The database. |
 | `solo-themes` | `/data/themes` | Theme packages that you add. |
 | `solo-extensions` | `/data/extensions` | Extension packages that you add. |
+| `solo-files` | `/data/files` | The files that extensions store. See [File storage](#file-storage). |
 
 The three built-in themes are part of the image. The themes volume is only for themes that you add.
 
@@ -136,6 +140,30 @@ volumes:
 The container runs as a user that is not root, with UID `1654`. Make the host directory readable for that user.
 
 If Solo cannot read the directory, it does not load the packages. Solo then starts with the built-in themes only, and gives the reason in the Admin settings and in the startup log.
+
+Solo writes to the files directory, so make its user the owner:
+
+```bash
+sudo chown 1654:1654 /mnt/tank/apps/solo/files
+```
+
+## File storage
+
+An extension can keep large files outside the database. File storage is off until you give it a volume:
+
+1. Mount an empty volume at `/data/files`.
+2. Set `Files__Directory` to `/data/files`.
+3. Restart Solo.
+
+The Compose file in [Install Solo](install.md) does steps 1 and 2. **File storage** in the [Admin settings](admin-settings.md#file-storage) shows whether it works.
+
+Solo gives each file an ID as its name on the disk. People see the title of a file in Solo. Do not change, rename or add files in this directory.
+
+Solo deletes a file about one week after the last use of it in an extension. The file stays in the `trash` directory for 30 more days.
+
+At the first start, Solo writes the file `.solo-files` in the directory. If this file is not there at a later start, Solo stops file storage and deletes nothing. The usual cause is a volume that is not mounted. Mount the correct volume and restart Solo.
+
+Solo does not encrypt these files. If you need encryption, use the encryption of the disk or the dataset.
 
 ## Database
 
@@ -173,6 +201,10 @@ The first line shows the server version and the commit, for example `Solo server
 
 ## Backup
 
-Make a backup of the database. It holds all projects, the audit log, and the data of each extension. It also holds the key that decrypts the SMTP password: restore the two together.
+Make a backup of the database, and then of the files volume.
+
+The database holds all projects, the audit log, and the data of each extension. It also holds the key that decrypts the SMTP password: restore the two together.
+
+The files volume holds the files that extensions store. The database has only the records of them. Always copy the database **first**. A file does not change after its upload, and Solo keeps a deleted file for 30 days. Thus a later copy of the files has each file that the database needs.
 
 The themes volume and the extensions volume hold only the packages that you copied there. Keep the original package files and you can copy them again.

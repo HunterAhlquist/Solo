@@ -14,7 +14,8 @@ public sealed class OfflineApi(ISoloClientApi host,IJSRuntime js):ISoloClientApi
     {
         var module=await DesignDocsAssets.ModuleAsync(js,new(host));
         try{return await module.InvokeAsync<Response>("offlineRequest",ct,method.Method,path,body is null?null:JsonSerializer.Serialize(body,Json),bytes,type)??new();}
-        catch(JSException e){throw new SoloApiException(System.Net.HttpStatusCode.Conflict,"Offline vault",e.Message);}
+        // The rest of the message is a stack trace.
+        catch(JSException e){throw new SoloApiException(System.Net.HttpStatusCode.Conflict,"Offline vault",e.Message.Split('\n')[0]);}
     }
     public Uri Resolve(string path)=>host.Resolve(path);
     public Uri ResolveExternal(string path)=>host.ResolveExternal(path);

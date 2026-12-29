@@ -1,4 +1,4 @@
-@* Yes/no for a destructive action — this package's own, for the same reason as RoadmapTitleDialog. *@
+@* Yes/no, mostly for a destructive action — this package's own, for the same reason as RoadmapTitleDialog. *@
 
 <MudDialog>
     <DialogContent>
@@ -6,7 +6,7 @@
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="@(() => Dialog.Cancel())">Cancel</MudButton>
-        <MudButton Color="Color.Error" Variant="Variant.Filled"
+        <MudButton Color="ConfirmColor" Variant="Variant.Filled"
                    OnClick="@(() => Dialog.Close(DialogResult.Ok(true)))">
             @ConfirmText
         </MudButton>
@@ -22,4 +22,7 @@
 
     [Parameter]
     public string ConfirmText { get; set; } = "Delete";
+
+    [Parameter]
+    public Color ConfirmColor { get; set; } = Color.Error;
 }

@@ -87,7 +87,7 @@ public sealed class ExtensionRegistry(SoloDbContext db, ILogger<ExtensionRegistr
 
         return offered < seen
             ? $"Package is version {offered} but this database was last migrated by {seen}. " +
-              "Install {seen} or newer, or purge the extension's data first."
+              $"Install {seen} or newer, or purge the extension's data first."
             : null;
     }
 
@@ -133,6 +133,12 @@ public sealed class ExtensionRegistry(SoloDbContext db, ILogger<ExtensionRegistr
         // Background grants live in core too. A reinstall must ask people again
         // rather than inherit permission given to a package that was removed.
         await db.ExtensionGrants.Where(g => g.ExtensionId == registration.ExtensionId).ExecuteDeleteAsync(ct);
+
+        // Its files too: dropping the schema alone would leave them with nobody
+        // to ask about them. The rows go here, and the sweep then finds the
+        // files on disk with no row.
+        await db.FileUploads.Where(f => f.ExtensionId == registration.ExtensionId).ExecuteDeleteAsync(ct);
+        await db.StoredFiles.Where(f => f.ExtensionId == registration.ExtensionId).ExecuteDeleteAsync(ct);
 
         db.ExtensionRegistrations.Remove(
             await db.ExtensionRegistrations.FirstAsync(r => r.ExtensionId == registration.ExtensionId, ct));

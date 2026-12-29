@@ -36,6 +36,32 @@ public sealed class FixtureController(FixtureDbContext db, ISoloQuery query) : C
     [Authorize]
     public string Escape() => "contained";
 
+    [HttpDelete("milestones")]
+    [Authorize]
+    public async Task<IActionResult> Remove([FromQuery] string name, CancellationToken ct)
+    {
+        await db.Milestones.Where(m => m.Name == name).ExecuteDeleteAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>Contract 1.18's files, anonymous so an empty answer is observable.</summary>
+    [HttpGet("files/{projectId:guid}/{fileId:guid}")]
+    [AllowAnonymous]
+    public async Task<IActionResult> StoredFile(
+        Guid projectId, Guid fileId, [FromKeyedServices("fixture")] ISoloFiles files, CancellationToken ct)
+    {
+        if (await files.GetAsync(projectId, fileId, ct) is not { } file ||
+            await files.OpenReadAsync(projectId, fileId, ct) is not { } stream)
+        {
+            return NotFound();
+        }
+
+        await using (stream)
+        {
+            return Ok(new { file.Name, file.Sha256, file.UploadedBy, stream.Length, files.IsAvailable, files.MaxFileBytes });
+        }
+    }
+
     [HttpPost("milestones")]
     [Authorize]
     public async Task<IActionResult> Add([FromQuery] string name, CancellationToken ct)

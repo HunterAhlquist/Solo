@@ -129,8 +129,25 @@ nonisolated enum OfflineRecovery {
         return parts.isEmpty ? "unnamed" : parts.joined(separator: "/")
     }
 
-    static func zip(_ files: [String: Data]) throws -> Data {
-        let archive = try Archive(data: Data(), accessMode: .create)
+    /// Where each original goes in the archive: under the name people know it by, two of one name told apart.
+    static func artPaths(_ files: [(title: String, type: String, file: URL)]) -> [(path: String, file: URL)] {
+        var taken: Set<String> = []
+        return files.map { item in
+            let end = item.type.isEmpty ? "" : ".\(item.type)"
+            var path = "Concept art/\(item.title)\(end)", copy = 1
+            while !taken.insert(path.lowercased()).inserted {
+                copy += 1
+                path = "Concept art/\(item.title) \(copy)\(end)"
+            }
+            return (path, item.file)
+        }
+    }
+
+    /// Written to a file, and never whole in memory: original art doesn't fit there. The file
+    /// is the caller's, in a folder of its own.
+    @concurrent static func zip(_ files: [String: Data], art: [(path: String, file: URL)] = [], as name: String) async throws -> URL {
+        let url = try ArtFiles.folder().appending(path: name)
+        let archive = try Archive(url: url, accessMode: .create)
         // A zip's times have no zone and are read as local ones, and the library writes them
         // as UTC's: the time is moved by the difference, or west of Greenwich every file in
         // the archive is from later today.
@@ -150,7 +167,19 @@ nonisolated enum OfflineRecovery {
                 data.subdata(in: Int(position)..<(Int(position) + size))
             }
         }
-        guard let data = archive.data else { throw OfflineRefusal("The archive couldn't be made.") }
-        return data
+        for (path, file) in art {
+            var name = entryName(path)
+            while !taken.insert(name).inserted { name = "2-" + name }
+            let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            let reader = try FileHandle(forReadingFrom: file)
+            defer { try? reader.close() }
+            // As it is: these formats are compressed already.
+            try archive.addEntry(with: name, type: .file, uncompressedSize: Int64(size), modificationDate: now,
+                                 compressionMethod: .none, bufferSize: 1 << 20) { position, count in
+                try reader.seek(toOffset: UInt64(position))
+                return try reader.read(upToCount: count) ?? Data()
+            }
+        }
+        return url
     }
 }

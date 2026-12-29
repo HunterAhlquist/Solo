@@ -1,0 +1,65 @@
+@*
+    Where extensions' files are kept, and whether that works. Nothing to change
+    here: the folder is a volume of the container, so it is set where that is.
+*@
+@inject ApiClient Api
+
+<MudPaper Elevation="1" Class="pa-4 mt-4 file-storage">
+    <MudText Typo="Typo.h4" Class="mb-1">File storage</MudText>
+    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
+        Large files that extensions keep outside the database.
+    </MudText>
+
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Dense="true">@_error</MudAlert>
+    }
+    else if (_storage is null)
+    {
+        <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+    }
+    else if (_storage.Directory is null)
+    {
+        <MudText Typo="Typo.body2">
+            Off. To switch it on, mount a volume and set <code>Files__Directory</code> to its path, then restart the instance.
+        </MudText>
+    }
+    else
+    {
+        @if (_storage.Problem is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">@_storage.Problem</MudAlert>
+        }
+        <MudText Typo="Typo.body2">
+            @(_storage.FileCount == 1 ? "1 file" : $"{_storage.FileCount:N0} files"), @Bytes(_storage.TotalBytes), in <code>@_storage.Directory</code>@(_storage.FreeBytes is { } free ? $". {Bytes(free)} free." : ".")
+        </MudText>
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mt-1">
+            Files can be up to @Bytes(_storage.MaxFileBytes). Back this folder up as well as the database: the database first, then the files.
+        </MudText>
+    }
+</MudPaper>
+
+@code {
+    private FileStorageDto? _storage;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _storage = await Api.GetFileStorageAsync();
+        }
+        catch (Exception e) when (e is ApiException or HttpRequestException)
+        {
+            _error = $"Couldn't read the state of file storage: {e.Message}";
+        }
+    }
+
+    private static string Bytes(long bytes) => bytes switch
+    {
+        >= 1L << 40 => $"{bytes / (double)(1L << 40):0.#} TB",
+        >= 1L << 30 => $"{bytes / (double)(1L << 30):0.#} GB",
+        >= 1L << 20 => $"{bytes / (double)(1L << 20):0.#} MB",
+        _ => $"{bytes / 1024.0:0.#} KB",
+    };
+}

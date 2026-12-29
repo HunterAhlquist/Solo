@@ -1209,3 +1209,44 @@ Your code still runs in the web client. A client that draws the kit itself, as t
 - **It doesn't administer the instance.** An endpoint behind `SoloPolicies.SuperAdmin` refuses it with 403, even when the person is a super admin. Their access to projects is unchanged. So an `[ExtensionSettings]` panel built from the kit that saves through such an endpoint works on the web, and its save is refused in the app; the app says under the panel that changes needing a super admin are made on the web. A panel that is ordinary Razor and not the kit isn't drawn in the app at all.
 - **It can't grant background access.** `ExtensionBackground.GrantAsync` throws `InvalidOperationException` for it, as it does for background work: a grant outlives the credential that made it. Ask for the grant from a page the web client shows in a browser.
 
+
+## Contract 1.18: file storage
+
+Declare `"soloApiVersion": ">=1.18 <2.0"` for the server half and `"soloClientVersion": ">=1.18 <2.0"` if your script calls `solo.files`.
+
+File storage is for files people replace as a whole and that are too big for a column: a layered PSD, a video, a build. Text people edit together belongs in your own tables. An instance has file storage only once its operator mounts a volume, so check `ISoloFiles.IsAvailable` and leave out what depends on it.
+
+A file goes from the browser straight to core, and your extension only ever handles its id:
+
+```js
+const file = await solo.files.upload(blob, { projectId, extensionId: 'plans', name: blob.name, onProgress, signal });
+// then send file.id to your own endpoint
+```
+
+```csharp
+public sealed class PicturesController(
+    [FromKeyedServices("plans")] ISoloFiles files, ISoloQuery query, PlansDbContext db) : ControllerBase
+{
+    [HttpPut("projects/{projectId:guid}/pictures/{id:guid}/file/{fileId:guid}")]
+    [Authorize(Policy = SoloPolicies.ProjectWrite)]
+    public async Task<IActionResult> SetFile(Guid projectId, Guid id, Guid fileId, CancellationToken ct)
+    {
+        var file = await files.GetAsync(projectId, fileId, ct);
+        if (file is null || file.UploadedBy != (await query.CallerAsync(ct))?.UserId)
+        {
+            return NotFound();
+        }
+        // point your row at file.Id
+    }
+}
+```
+
+- **Register your references, or nothing can be uploaded for you.** `services.AddFileReferences<T>()`, where `T : ISoloFileReferences` answers which of the ids it is handed any of your rows still holds. Core asks once a day and deletes a file nobody has claimed for seven days. Count every row that holds an id: old versions, archived items, things only an export reads.
+- **There is no delete.** Your rows and core's files can't share a transaction, and your rows also go through database cascades you never see. Drop the id and let the sweep do it.
+- **Read your own tables in `InUseAsync`.** It runs outside any request with no caller, so `ISoloQuery` answers with nothing, and "nothing" there means "delete everything". If you can't tell, throw: an extension that throws, is disabled or didn't load loses no files.
+- **A file never changes.** Replacing is uploading another and moving the id, which is what keeps a failed upload from damaging what was there, and lets a client cache by id for good.
+- **Check `UploadedBy` before pointing a row at a file.** `GetAsync` already refuses another extension's file and another project's. What it can't know is whether the id was this caller's to hand you.
+- **Don't trust `Name`.** It is what the uploader's computer called it. It is never a path, but it is text to encode like any other. `ContentType` is what the bytes were seen to be: PNG, JPEG or WebP, and `application/octet-stream` for the rest.
+- **`solo.files.upload` resumes.** `onStarted` hands you the upload's id; pass it back as `resume` with the same file, after a reload even, and only the missing pieces are sent. A different file, or the same one edited since, is told by its content and rejected, so the two never mix; upload it without `resume`. Two tabs carrying on one upload with different versions can't mix either: finishing fails with `status` 409. Telling takes a secure context: on a plain `http` address, resuming sends the whole file again. Unfinished uploads are kept for seven days after their last piece.
+- **`solo.files.save` for a download, `solo.files.open` to read.** A plain link to a file can't work, since a link can't sign itself in; `save` gets a single-use address the browser downloads from directly.
+- **Never send a large file through `ISoloClientApi.SendBytesAsync`.** It takes a `byte[]`, which is the whole file in WebAssembly memory.

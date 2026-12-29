@@ -1,0 +1,18 @@
+@* An edit from before is still on this computer. Starting over deletes it, so that is never done unasked. *@
+
+<MudDialog>
+    <DialogContent>
+        <MudText Typo="Typo.body1">Your copy of “@Title” on this computer has changes that were never uploaded.</MudText>
+        <MudText Typo="Typo.body2" Class="mt-2">Starting from the current version deletes those changes.</MudText>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialog.Cancel())">Cancel</MudButton>
+        <MudButton Color="Color.Error" OnClick="@(() => Dialog.Close(DialogResult.Ok("current")))">Use current version</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="@(() => Dialog.Close(DialogResult.Ok("mine")))">Open my copy</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialog {get;set;}=default!;
+    [Parameter,EditorRequired] public required string Title {get;set;}
+}

@@ -65,6 +65,10 @@ final class AppModel {
     /// True while the sheet that adds an instance is up. One sheet, on the main window, for
     /// every place that offers it.
     var addingInstance = false
+    /// Files other apps handed over, still to be asked about (ArtInbox.swift).
+    private(set) var received: [ReceivedArt] = []
+    /// The one being asked about, on an iPhone or iPad.
+    @ObservationIgnored var asking: UUID?
     /// Where a widget asked to go before there was a session to take it there.
     private var pendingLink: WidgetLink.Destination?
     #if os(macOS)
@@ -162,6 +166,7 @@ final class AppModel {
     // MARK: Launch
 
     func launch() async {
+        Task { await ArtFiles.sweep() }
         #if DEBUG || PERF
         // Simulator verification without a provider round-trip: a session
         // minted straight into a development database is handed in through
@@ -399,8 +404,24 @@ final class AppModel {
     /// A widget was tapped. Before sign-in has finished there is nowhere to go yet, so the
     /// link is kept until there is.
     func open(_ url: URL) {
+        if url.isFileURL {
+            Task {
+                do {
+                    received.append(try await ReceivedArt.take(url))
+                } catch {
+                    session?.toasts.error(error, fallback: "\(url.lastPathComponent) couldn\u{2019}t be read.")
+                }
+            }
+            return
+        }
         guard let destination = WidgetLink.parse(url) else { return }
         if session != nil { follow(destination) } else { pendingLink = destination }
+    }
+
+    /// Someone said where received art goes, or that it goes nowhere.
+    func finished(_ art: ReceivedArt, keeping: Bool = false) {
+        received.removeAll { $0.id == art.id }
+        if !keeping { try? FileManager.default.removeItem(at: art.file.deletingLastPathComponent()) }
     }
 
     private func follow(_ destination: WidgetLink.Destination) {

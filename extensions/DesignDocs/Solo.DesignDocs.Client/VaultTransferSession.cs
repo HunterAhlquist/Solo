@@ -34,7 +34,15 @@ internal sealed class VaultTransferSession(ISoloClientApi api, IJSRuntime js, Gu
         await (await Module()).InvokeVoidAsync("import", _cancel.Token);
     }
 
-    public async Task ExportAsync(TreeDto tree)
+    // Null when it can't be reached: art is not part of an offline copy.
+    public async Task<IReadOnlyList<ArtDto>?> ArtAsync(Guid vaultId)
+    {
+        _vaultId = vaultId;
+        try { return (await api.GetAsync<ArtListDto>(Root + "/art", _cancel.Token)).Art; }
+        catch (HttpRequestException) { return null; }
+    }
+
+    public async Task ExportAsync(TreeDto tree, IReadOnlyList<ArtDto> art, bool originals)
     {
         _vaultId = tree.Vault.Id;
         var current = await api.GetAsync<TreeDto>(Root, _cancel.Token);
@@ -42,7 +50,8 @@ internal sealed class VaultTransferSession(ISoloClientApi api, IJSRuntime js, Gu
         var sketches = await api.GetAsync<List<SketchDto>>(Root + "/sketches", _cancel.Token);
         await (await Module()).InvokeVoidAsync("export", _cancel.Token, new
         {
-            notes = current.Notes.Select(n => new { id = n.Id, path = NotePath(n, current.Folders) }), images, sketches,
+            notes = current.Notes.Select(n => new { id = n.Id, path = NotePath(n, current.Folders) }), images, sketches, originals,
+            art = art.Select(a => new { path = a.Path, title = a.Title, fileName = a.FileName, fileId = a.Current.FileId, previewFileId = a.Current.PreviewFileId, size = a.Current.Size }),
         });
     }
 
@@ -85,7 +94,12 @@ internal sealed class VaultTransferSession(ISoloClientApi api, IJSRuntime js, Gu
     [JSInvokable] public async Task<string> ImageBytes(Guid id) =>
         Convert.ToBase64String((await api.GetBytesAsync(Root + "/images/" + id, _cancel.Token)).Content);
 
-    public void Cancel() => _cancel.Cancel();
+    public void Cancel()
+    {
+        _cancel.Cancel();
+        // An original can be hundreds of megabytes: stop its download, not only the wait for it.
+        _ = _transfer?.InvokeVoidAsync("stop").AsTask();
+    }
     public async ValueTask DisposeAsync()
     {
         _cancel.Cancel();

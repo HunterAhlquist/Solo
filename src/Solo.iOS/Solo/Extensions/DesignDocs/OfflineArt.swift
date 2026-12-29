@@ -1,0 +1,613 @@
+import Foundation
+import Observation
+
+// The concept art of downloaded design docs, as the web's download has it (js/offline/art.js).
+// Its previews come with everything else. Its originals can be larger than all of that
+// together, so they are kept apart — `art/<id>`, each the stored file it is — come after the
+// design doc is ready to use, and only where they are wanted. Art added or replaced here is
+// kept here first and sent when the instance can be reached, whole files going by the courier
+// (ArtCourier.swift). A replacement made from a version that is no longer the current one ends
+// up beside it, for someone to choose between, as it does when it is made online.
+
+/// Art added or replaced on this device, and still to send.
+nonisolated struct ArtChange: Codable, Identifiable, Sendable {
+    /// Also the id of the version it is shown as until the instance has made one of it.
+    var id = UUID()
+    var vaultId: UUID
+    var projectId: UUID
+    var created = Date()
+    /// Nil for new art, or the version it was made from.
+    var basis: UUID?
+    /// Saved on from `basis` in an app it is still open in, which is this person's own.
+    var again: Bool?
+    /// Handed over by another app (ArtInbox.swift). Its design doc need not be on this device.
+    var shared: Bool?
+    var artId: UUID
+    var noteId: UUID
+    var title: String
+    var path: String
+    /// What its file was called.
+    var name: String
+    var size: Int64
+    /// Its file and its preview, under ids of this device's own until they are stored. A
+    /// preview that is kept from the version before may have the instance's.
+    var fileId: UUID
+    var previewId: UUID?
+    var previewName: String?
+    /// The upload under way of the file, and what each became.
+    var upload: UUID?
+    var storedFile: UUID?
+    var storedPreview: UUID?
+    /// Why the instance refused it, when it did.
+    var error: String?
+
+    static func order(_ first: ArtChange, _ second: ArtChange) -> Bool {
+        first.created != second.created ? first.created < second.created : first.id.uuidString < second.id.uuidString
+    }
+
+    fileprivate func version(by user: UUID) -> DocArtVersion {
+        DocArtVersion(id: id, fileId: fileId, previewFileId: previewId, name: name, size: size, createdBy: user, createdAt: created)
+    }
+}
+
+nonisolated enum ArtChanges {
+    /// A design doc's art as it is shown: as the instance last had it, with what is still to send done to it.
+    static func projected(_ art: [DocArt], _ changes: [ArtChange], user: UUID) -> [DocArt] {
+        var art = art
+        for change in changes.sorted(by: ArtChange.order) {
+            let version = change.version(by: user)
+            guard change.basis != nil else {
+                guard !art.contains(where: { $0.path == change.path }) else { continue }
+                art.append(DocArt(id: change.artId, noteId: change.noteId, title: change.title, path: change.path, current: version,
+                                  conflicts: [], version: 0, fileName: fileName(change.title, version)))
+                continue
+            }
+            guard let index = art.firstIndex(where: { $0.id == change.artId }),
+                  !([art[index].current] + art[index].conflicts).contains(where: { $0.fileId == change.storedFile }) else { continue }
+            art[index].current = version
+            art[index].fileName = fileName(art[index].title, version)
+        }
+        return art
+    }
+
+    private static func fileName(_ title: String, _ version: DocArtVersion) -> String {
+        version.type.isEmpty ? title : "\(title).\(version.type)"
+    }
+
+    /// What the instance calls art made from a file of this name (`ArtNames.Title`).
+    static func title(of name: String) -> String {
+        var title = name
+        if let end = name.wholeMatch(of: /(.+)\.[A-Za-z0-9]{1,10}/) { title = String(end.1) }
+        let scalars = title.unicodeScalars.map { scalar -> Unicode.Scalar in
+            CharacterSet.controlCharacters.contains(scalar) || "/\\:#[]|".unicodeScalars.contains(scalar) ? "-" : scalar
+        }
+        title = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespacesAndNewlines)
+        title = String(title.prefix(200)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return ["", ".", ".."].contains(title) ? "Concept art" : title
+    }
+
+    /// The changes that can be sent next to nothing else: not refused, and with nothing before them about the same art.
+    static func sendable(_ changes: [ArtChange]) -> [ArtChange] {
+        let sorted = changes.sorted(by: ArtChange.order)
+        return sorted.enumerated().filter { index, change in
+            change.error == nil && !sorted[..<index].contains { $0.artId == change.artId }
+        }.map(\.element)
+    }
+
+    /// The instance has taken `change`, as `art`: whatever comes after it is told what it became.
+    static func settled(_ change: ArtChange, as art: DocArt, in changes: [ArtChange]) -> [ArtChange] {
+        let mine = ([art.current] + art.conflicts).first { $0.fileId == change.storedFile }
+        // Kept beside another: what was then made from it was made, in the end, from what it was made from.
+        let basis = mine == nil || mine?.id == art.current.id ? art.current.id : change.basis
+        return changes.filter { $0.id != change.id }.map { later in
+            var later = later
+            if later.artId == change.artId { later.artId = art.id }
+            if later.basis == change.id { later.basis = later.again == true ? mine?.id ?? basis : basis }
+            if let stored = change.storedPreview, later.previewId == change.previewId { later.previewId = stored }
+            return later
+        }
+    }
+
+    /// The last of the versions that were each put in the place of the one before.
+    static func latest(from version: UUID, _ replaced: [UUID: UUID]) -> UUID {
+        var version = version, seen: Set<UUID> = []
+        while seen.insert(version).inserted, let next = replaced[version] { version = next }
+        return version
+    }
+
+    /// Without `change`, and without what was only ever done to what it made.
+    static func discarding(_ change: ArtChange, from changes: [ArtChange]) -> [ArtChange] {
+        changes.compactMap { later in
+            guard later.id != change.id, !(change.basis == nil && later.artId == change.artId) else { return nil }
+            var later = later
+            if later.basis == change.id { later.basis = change.basis }
+            return later
+        }
+    }
+}
+
+nonisolated private struct NewUpload: Encodable, Sendable {
+    var projectId: UUID
+    var extensionId = "design-docs"
+    var name: String
+    var size: Int64
+}
+
+@Observable
+final class OfflineArt {
+    struct Transfer: Equatable {
+        var title: String
+        var sending: Bool
+        var share: Double
+    }
+
+    /// The file on its way that was last heard of.
+    private(set) var transfer: Transfer?
+    /// Why originals or uploads are waiting, when it is something a person can do about.
+    private(set) var problem: String?
+    private(set) var changes: [ArtChange] {
+        didSet { try? JSONEncoder().encode(changes).write(to: folder.appending(path: "changes.json"), options: .atomic) }
+    }
+
+    @ObservationIgnored weak var vaults: OfflineVaults?
+    /// Told which version of the instance's a change made here became.
+    @ObservationIgnored var settled: ((ArtChange, DocArt, UUID) -> Void)?
+    /// Told of shared art the instance has now: what it is of, and whether it stands beside someone else's.
+    @ObservationIgnored var delivered: ((DocArt, Bool) -> Void)?
+    @ObservationIgnored private let api: APIClient
+    @ObservationIgnored private let userId: UUID
+    @ObservationIgnored let scope: String
+    @ObservationIgnored private let folder: URL
+    /// The files that are here. What the folder says, read once and kept up with.
+    private var here: Set<UUID>
+    /// What an id this device gave has become, for what is on screen that still knows it by that.
+    @ObservationIgnored private var became: [UUID: UUID] = [:]
+    /// The versions replaced from here, and with which. Nobody else's came between.
+    @ObservationIgnored private var replaced: [UUID: UUID] = [:]
+    @ObservationIgnored private var running: Task<Void, Never>?
+    @ObservationIgnored private var again = false
+    @ObservationIgnored private(set) var stopped = false
+    /// Not asked for again before then: refused, or gone, or there was no room.
+    @ObservationIgnored private var waits: [UUID: Date] = [:]
+    /// The bytes of the upload under way that have arrived, a piece at a time.
+    @ObservationIgnored private var arrived: [ArtErrand: Int64] = [:]
+    @ObservationIgnored private var courier: ArtCourier?
+
+    init(api: APIClient, userId: UUID, scope: String, root: URL) {
+        self.api = api
+        self.userId = userId
+        self.scope = scope
+        folder = root.appending(path: "art", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        changes = (try? Data(contentsOf: folder.appending(path: "changes.json"))).flatMap { try? JSONDecoder().decode([ArtChange].self, from: $0) } ?? []
+        here = Set(((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).compactMap(UUID.init))
+    }
+
+    private func place(_ id: UUID) -> URL { folder.appending(path: id.api) }
+
+    /// A file the instance has too. It can be downloaded again, and is too large to be in a
+    /// backup of the device — which one that is still to send belongs in.
+    private func took(_ id: UUID) {
+        here.insert(id)
+        var values = URLResourceValues(), url = place(id)
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+    }
+
+    // MARK: Reading
+
+    /// A stored file that is on this device.
+    func file(_ id: UUID) -> URL? {
+        let id = became[id] ?? id
+        return here.contains(id) ? place(id) : nil
+    }
+
+    func changes(in vaultId: UUID) -> [ArtChange] { changes.filter { $0.vaultId == vaultId }.sorted(by: ArtChange.order) }
+
+    func projected(_ list: DocArtList, in vaultId: UUID, notes: [DocNote]) -> DocArtList {
+        var list = list
+        let there = Set(notes.map(\.id))
+        list.art = ArtChanges.projected(list.art, changes(in: vaultId), user: userId).filter { there.contains($0.noteId) }
+        return list
+    }
+
+    /// The originals still to come, and how much that is.
+    func left(in vault: OfflineVault) -> (count: Int, bytes: Int64) {
+        let left = originals(vault).filter { !here.contains($0.id) }
+        return (left.count, left.reduce(0) { $0 + $1.size })
+    }
+
+    private func originals(_ vault: OfflineVault) -> [(id: UUID, title: String, size: Int64)] {
+        guard vault.originals == true, vault.ready else { return [] }
+        return (vault.base?.art?.art ?? []).map { ($0.current.fileId, $0.title, $0.current.size) }
+    }
+
+    private static func previews(_ list: DocArtList?) -> [UUID] {
+        (list?.art ?? []).flatMap { [$0.current] + $0.conflicts }.compactMap(\.previewFileId)
+    }
+
+    /// How much more this device has room for.
+    static var room: Int64? {
+        try? URL.applicationSupportDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+    }
+
+    // MARK: With the rest of a download
+
+    /// The pictures notes show, which a design doc isn't ready without.
+    func fetchPreviews(_ list: DocArtList?) async throws {
+        for id in Self.previews(list) where !here.contains(id) {
+            do {
+                try await api.bytes("api/files/\(id.api)").0.write(to: place(id), options: .atomic)
+                took(id)
+            } catch let error as APIError where error.isNotFound {
+                // Replaced since; the next look has another.
+            }
+        }
+    }
+
+    /// Lets go of the files nothing here shows or sends any more.
+    func tidy() {
+        guard let vaults else { return }
+        let kept = Set(vaults.vaults.flatMap { originals($0).map(\.id) + Self.previews($0.base?.art) }
+            + changes.flatMap { [$0.fileId, $0.previewId, $0.storedFile, $0.storedPreview].compactMap(\.self) })
+        for id in here.subtracting(kept) {
+            try? FileManager.default.removeItem(at: place(id))
+            here.remove(id)
+        }
+    }
+
+    /// The design doc's download was removed.
+    func forget(_ vaultId: UUID) {
+        changes.removeAll { $0.vaultId == vaultId }
+        tidy()
+        wake()
+    }
+
+    // MARK: Changing
+
+    /// Takes a file in under an id. `file` is the app's own copy, and is moved.
+    private func keep(_ file: URL) throws -> UUID {
+        let id = UUID()
+        try FileManager.default.moveItem(at: file, to: place(id))
+        here.insert(id)
+        return id
+    }
+
+    private func enqueue(_ change: ArtChange) -> DocArt? {
+        changes.append(change)
+        wake()
+        vaults?.artChanged(change.vaultId)
+        return vaults?.view(change.vaultId)?.art?.art.first { $0.path == change.path }
+    }
+
+    func add(_ file: URL, name: String, size: Int64, preview: URL?, to noteId: UUID, in vault: OfflineVault) throws -> DocArt? {
+        let id = UUID(), title = ArtChanges.title(of: name)
+        // The note embeds this before the instance has seen it, so it can't be a path that someone else takes meanwhile.
+        let path = DocMarkdown.attachmentPath(noteId: noteId, name: "\(title.prefix(180))-\(id.compact.suffix(6)).art")
+        let fileId = try keep(file)
+        return enqueue(ArtChange(id: id, vaultId: vault.id, projectId: vault.projectId, basis: nil, artId: UUID(), noteId: noteId, title: title,
+                                 path: path, name: name, size: size, fileId: fileId, previewId: try preview.map(keep),
+                                 previewName: preview?.lastPathComponent))
+    }
+
+    /// `kept` is the preview of the version before, where that stays.
+    func replace(_ art: DocArt, with file: URL, name: String, size: Int64, preview: URL?, kept: UUID?, again: Bool = false,
+                 shared: Bool = false, in vaultId: UUID, of projectId: UUID) throws -> DocArt? {
+        let artId = became[art.id] ?? art.id, basis = became[art.current.id] ?? art.current.id
+        let fileId = try keep(file), previewId = try preview.map(keep) ?? kept.map { became[$0] ?? $0 }
+        // Saved again before the last save was sent: that one never has to be.
+        if again, let last = changes(in: vaultId).last(where: { $0.artId == artId }), last.id == basis, last.basis != nil,
+           last.upload == nil, last.storedFile == nil {
+            edit(last.id) {
+                $0.fileId = fileId
+                $0.previewId = previewId
+                $0.previewName = preview?.lastPathComponent
+                $0.name = name
+                $0.size = size
+                $0.error = nil
+            }
+            tidy()
+            wake()
+            vaults?.artChanged(vaultId)
+            return vaults?.view(vaultId)?.art?.art.first { $0.path == last.path }
+        }
+        let change = ArtChange(vaultId: vaultId, projectId: projectId, basis: basis, again: again ? true : nil, shared: shared ? true : nil,
+                               artId: artId, noteId: art.noteId, title: art.title, path: art.path, name: name, size: size, fileId: fileId,
+                               previewId: previewId, previewName: preview?.lastPathComponent)
+        TakenArts.wentOn(artId, to: change.id, scope)
+        return enqueue(change)
+    }
+
+    /// What the instance calls something this device had an id of its own for.
+    func known(_ id: UUID) -> UUID { became[id] ?? id }
+
+    /// The version that art made from `version` goes on from: this person's own latest since,
+    /// sent or not, which it is not to end up beside.
+    func latest(of artId: UUID, from version: UUID) -> UUID {
+        let artId = known(artId)
+        if let waiting = changes.filter({ $0.artId == artId }).max(by: { ArtChange.order($0, $1) }) { return waiting.id }
+        return ArtChanges.latest(from: known(version), replaced)
+    }
+
+    /// Whether something about this art is still to send, without which the instance can't be asked about it.
+    func isWaiting(_ artId: UUID) -> Bool { changes.contains { $0.artId == artId && $0.basis == nil } }
+
+    func retry(_ id: UUID) {
+        edit(id) {
+            $0.error = nil
+            $0.upload = nil
+            $0.storedFile = nil
+            $0.storedPreview = nil
+        }
+        wake()
+    }
+
+    func discard(_ id: UUID) {
+        guard let change = changes.first(where: { $0.id == id }) else { return }
+        if let upload = change.upload, change.storedFile == nil { Task { [api] in await api.abandonUpload(upload) } }
+        changes = ArtChanges.discarding(change, from: changes)
+        tidy()
+        vaults?.artChanged(change.vaultId)
+        wake()
+    }
+
+    private func edit(_ id: UUID, _ change: (inout ArtChange) -> Void) {
+        if let index = changes.firstIndex(where: { $0.id == id }) { change(&changes[index]) }
+    }
+
+    // MARK: Carrying
+
+    private func theCourier() -> ArtCourier {
+        if let courier { return courier }
+        let made = ArtCourier.of(scope, folder: folder)
+        made.listen { [weak self] in self?.heard($0) }
+        courier = made
+        return made
+    }
+
+    func stop() {
+        stopped = true
+        running?.cancel()
+        courier?.listen(nil)
+        // Whoever takes over is told of the rest, and nobody has to wait for it here.
+        courier?.stopWaiting()
+    }
+
+    /// The system started the app for what the courier brought: sees to all that is left to do
+    /// about it. `arriving` where the courier has yet to say all of what that is.
+    func catchUp(arriving: Bool) async {
+        let courier = theCourier()
+        if arriving {
+            // It may have been said before this was asked, and there is half a minute for all of it.
+            let limit = Task { try await Task.sleep(for: .seconds(8)); courier.stopWaiting() }
+            await courier.caughtUp()
+            limit.cancel()
+        }
+        wake()
+        while let running { await running.value }
+    }
+
+    func stopCatchingUp() {
+        courier?.stopWaiting()
+        running?.cancel()
+    }
+
+    /// Looks for something to carry. Asked while it is looking, it looks once more.
+    func wake() {
+        guard !stopped, !(changes.isEmpty && courier == nil && (vaults?.vaults.allSatisfy { left(in: $0).count == 0 } ?? true)) else { return }
+        again = true
+        guard running == nil else { return }
+        running = Task { [weak self] in
+            let awake = Awake()
+            defer { awake.end() }
+            while let self, self.again, !self.stopped, !Task.isCancelled {
+                self.again = false
+                await self.look()
+            }
+            self?.running = nil
+        }
+    }
+
+    private func look() async {
+        let courier = theCourier(), underway = await courier.underway()
+        guard !stopped, let vaults else { return }
+        if underway.isEmpty { transfer = nil }
+
+        for change in ArtChanges.sendable(changes) {
+            let vault = vaults.vault(change.vaultId)
+            guard vault.map({ $0.ready && !$0.unavailable && $0.canWrite }) ?? (change.shared == true),
+                  // The note has to be there before its art can be, and so does the design doc.
+                  !vaults.awaitsCreation(change.noteId), !vaults.awaitsCreation(change.vaultId),
+                  (waits[change.id] ?? .distantPast) < .now else { continue }
+            do {
+                // On its way piece by piece, or done and on to the next.
+                if try await send(change, courier, underway) { again = true }
+            } catch is ConnectionError {
+                return
+            } catch let error as APIError where OfflineVaults.refusals.contains(error.status) {
+                guard !stopped else { return }
+                edit(change.id) { $0.error = error.errorDescription ?? "The instance refused this file." }
+                vaults.artChanged(change.vaultId)
+            } catch {
+                guard !stopped, !Task.isCancelled else { return }
+                waits[change.id] = .now + 30
+                problem = error.localizedDescription
+            }
+            break
+        }
+
+        guard !stopped else { return }
+        let wanted = vaults.vaults.filter { !$0.unavailable }.flatMap { originals($0) }.filter { !here.contains($0.id) }
+        let ids = Set(wanted.map(\.id))
+        await courier.drop { if case .fetch(let id) = $0 { !ids.contains(id) } else { false } }
+        var room = Self.room ?? .max, short = false
+        for file in wanted where !underway.contains(.fetch(file.id)) && (waits[file.id] ?? .distantPast) < .now {
+            // Some is left for everything else on the device.
+            guard file.size + 200_000_000 < room else {
+                short = true
+                continue
+            }
+            room -= file.size
+            var request = api.request("GET", "api/files/\(file.id.api)")
+            request.setValue("*/*", forHTTPHeaderField: "Accept")
+            courier.fetch(file.id, request)
+        }
+        if short {
+            problem = "This device has no room for all of the original art files."
+        } else if !changes.contains(where: { (waits[$0.id] ?? .distantPast) > .now }) {
+            problem = nil
+        }
+    }
+
+    /// Takes a change as far as it goes now. True once it is done with.
+    private func send(_ change: ArtChange, _ courier: ArtCourier, _ underway: Set<ArtErrand>) async throws -> Bool {
+        var change = change
+        if change.storedFile == nil {
+            guard let file = file(change.fileId) else {
+                edit(change.id) { $0.error = "The file is no longer on this device." }
+                vaults?.artChanged(change.vaultId)
+                return true
+            }
+            var found: FileUpload?
+            if let id = change.upload {
+                do {
+                    found = try await api.send("GET", "api/files/uploads/\(id.api)")
+                } catch let error as APIError where error.isNotFound {}
+            }
+            let upload: FileUpload
+            if let found {
+                upload = found
+            } else {
+                upload = try await api.send("POST", "api/files/uploads", body: NewUpload(projectId: change.projectId, name: change.name, size: change.size))
+                guard changes.contains(where: { $0.id == change.id && $0.fileId == change.fileId }) else {
+                    // Saved over, or discarded, while that was asked.
+                    await api.abandonUpload(upload.id)
+                    return true
+                }
+                edit(change.id) { $0.upload = upload.id }
+            }
+            guard !stopped else { return false }
+            if !upload.missing.isEmpty {
+                arrived = Dictionary(uniqueKeysWithValues: upload.held.map {
+                    (.piece(upload: upload.id, number: $0.number), Int64(upload.range($0.number).count))
+                })
+                // Each piece is a file of its own while it is on its way. Without room for the
+                // whole file twice they go a few at a time, which only goes on while the app runs.
+                let waiting = upload.missing.sorted().filter { !underway.contains(.piece(upload: upload.id, number: $0)) }
+                let roomy = (Self.room ?? .max) > upload.size + 500_000_000
+                for number in roomy ? waiting[...] : waiting.prefix(3) {
+                    var request = api.request("PUT", "api/files/uploads/\(upload.id.api)/pieces/\(number)")
+                    request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+                    try courier.send(try await FilePieces.read(file, upload.range(number)), of: upload.id, number, request)
+                }
+                if transfer?.sending != true { transfer = Transfer(title: change.title, sending: true, share: share(of: change)) }
+                return false
+            }
+            // The instance's own account of what arrived, which has to be this very file.
+            guard try await FilePieces.match(file, upload) else {
+                edit(change.id) { $0.upload = nil }
+                throw FileTransferError(errorDescription: "The file was damaged on its way.")
+            }
+            let hashes = upload.held.sorted { $0.number < $1.number }.map(\.sha256)
+            let stored: StoredFile = try await api.send("POST", "api/files/uploads/\(upload.id.api)/complete", body: ["pieces": hashes])
+            guard !stopped else { return false }
+            change.storedFile = stored.id
+            edit(change.id) { $0.storedFile = stored.id }
+        }
+        if let preview = change.previewId, change.storedPreview == nil, let name = change.previewName, let file = file(preview) {
+            let stored = try await api.store(file, name: name, projectId: change.projectId, extensionId: "design-docs")
+            guard !stopped else { return false }
+            change.storedPreview = stored.id
+            edit(change.id) { $0.storedPreview = stored.id }
+        }
+        guard let stored = change.storedFile, changes.contains(where: { $0.id == change.id }) else { return true }
+        let preview = change.storedPreview ?? change.previewId
+        let art = if let basis = change.basis {
+            try await api.replaceDocArt(change.projectId, change.vaultId, change.artId, file: stored, preview: preview, basis: basis,
+                                       again: change.again == true)
+        } else {
+            try await api.addDocArt(change.projectId, change.vaultId, noteId: change.noteId, file: stored, preview: preview, path: change.path)
+        }
+        guard !stopped else { return false }
+        settle(change, as: art)
+        return true
+    }
+
+    private func settle(_ change: ArtChange, as art: DocArt) {
+        // The files go on under the ids the instance gave them, without being fetched.
+        for (local, stored) in [(change.fileId, change.storedFile), (change.previewId, change.storedPreview)] {
+            guard let local, let stored, here.contains(local) else { continue }
+            try? FileManager.default.removeItem(at: place(stored))
+            guard (try? FileManager.default.moveItem(at: place(local), to: place(stored))) != nil else { continue }
+            here.remove(local)
+            took(stored)
+            became[local] = stored
+        }
+        let version = art.conflicts.first { $0.fileId == change.storedFile }?.id ?? art.current.id
+        became[change.artId] = art.id
+        became[change.id] = version
+        if let basis = change.basis, version == art.current.id { replaced[basis] = version }
+        TakenArts.settled(change.id, as: version, scope)
+        settled?(change, art, version)
+        if change.shared == true { delivered?(art, version != art.current.id) }
+        vaults?.learned(art, in: change.vaultId)
+        changes = ArtChanges.settled(change, as: art, in: changes)
+        transfer = nil
+        tidy()
+        vaults?.artChanged(change.vaultId)
+    }
+
+    /// How much of it has arrived, once it is on its way.
+    func sent(of change: ArtChange) -> Double? {
+        _ = transfer
+        return change.storedFile != nil ? 1 : change.upload == nil ? nil : share(of: change)
+    }
+
+    private func share(of change: ArtChange) -> Double {
+        guard let upload = change.upload else { return 0 }
+        let bytes = arrived.reduce(Int64(0)) { if case .piece(upload, _) = $1.key { $0 + $1.value } else { $0 } }
+        return min(1, Double(bytes) / Double(max(1, change.size)))
+    }
+
+    private func heard(_ news: ArtCourier.News) {
+        guard !stopped else { return }
+        switch news {
+        case .moved(.fetch(let id), let bytes):
+            // What is being sent is the more pressing to hear about.
+            guard transfer?.sending != true, let vaults else { return }
+            guard let file = vaults.vaults.lazy.flatMap({ self.originals($0) }).first(where: { $0.id == id }) else { return }
+            transfer = Transfer(title: file.title, sending: false, share: min(1, Double(bytes) / Double(max(1, file.size))))
+        case .moved(let errand, let bytes):
+            arrived[errand] = bytes
+            showSending(errand)
+        case .arrived(.fetch(let id)):
+            took(id)
+            transfer = nil
+            wake()
+        case .arrived(let errand):
+            showSending(errand)
+            wakeWhenLanded()
+        case .refused(.fetch(let id), let status):
+            // Gone: the next look at the design doc says what to fetch instead.
+            waits[id] = .now + (status == 404 ? 300 : 30)
+        case .refused, .failed(.piece):
+            wakeWhenLanded(after: .seconds(10))
+        case .failed(.fetch(let id)):
+            waits[id] = .now + 5
+        }
+    }
+
+    private func showSending(_ errand: ArtErrand) {
+        guard case .piece(let upload, _) = errand, let change = changes.first(where: { $0.upload == upload }) else { return }
+        transfer = Transfer(title: change.title, sending: true, share: share(of: change))
+    }
+
+    /// The next step with an upload is only worth asking about once no piece of it is on its way.
+    private func wakeWhenLanded(after pause: Duration = .zero) {
+        Task {
+            try? await Task.sleep(for: pause)
+            let flying = await theCourier().underway().contains { if case .piece = $0 { true } else { false } }
+            if !flying { wake() }
+        }
+    }
+}

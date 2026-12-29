@@ -22,6 +22,24 @@ contextBridge.exposeInMainWorld('soloDesktop', {
     // menu instead: items are { id, label, enabled, separatorBefore }, and the
     // promise settles with the chosen id, or null once it closes without one.
     showContextMenu: items => ipcRenderer.invoke('context-menu:show', items),
+
+    // Opens a file of the page's in another app and says when it was saved
+    // there, as 'solo:edit-file' events on the window (main/edit-files.js).
+    // `begin` answers with the id everything after it is about; `add` takes
+    // the bytes in order, 16 MB at most each time; `open` is false when the
+    // person called it off. A change is { hash, size }, read with `read` and
+    // reported back with `sent` once it is safely where it belongs.
+    editFile: {
+        list: () => ipcRenderer.invoke('edit-file:list'),
+        begin: file => ipcRenderer.invoke('edit-file:begin', file),
+        add: (id, bytes) => ipcRenderer.invoke('edit-file:add', id, bytes),
+        open: (id, chooseApp) => ipcRenderer.invoke('edit-file:open', id, chooseApp === true),
+        read: (id, hash, at, length) => ipcRenderer.invoke('edit-file:read', id, hash, at, length),
+        sent: (id, hash, tag) => ipcRenderer.invoke('edit-file:sent', id, hash, tag),
+        tag: (id, tag) => ipcRenderer.invoke('edit-file:tag', id, tag),
+        beside: (id, name, use) => ipcRenderer.invoke('edit-file:beside', id, name, use === true),
+        forget: id => ipcRenderer.invoke('edit-file:forget', id),
+    },
 });
 
 // ---------------------------------------------------------------------------
@@ -100,4 +118,8 @@ ipcRenderer.on('window:rotate-gesture', (_event, value) => {
     window.dispatchEvent(new CustomEvent('solo:rotate-gesture', {
         detail: { rotation: value.rotation, clientX: value.clientX, clientY: value.clientY },
     }));
+});
+
+ipcRenderer.on('edit-file:event', (_event, detail) => {
+    window.dispatchEvent(new CustomEvent('solo:edit-file', { detail }));
 });

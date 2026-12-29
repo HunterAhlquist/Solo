@@ -4,8 +4,9 @@ namespace Solo.DesignDocs.Client;
 // One row of the attachments dialog. Targets are the raw embed targets in the open note that
 // resolve to it, so deleting it can remove exactly those embeds.
 public sealed record AttachmentItem(Guid Id,bool Sketch,string Path,string Name,Guid? OwnerId,string? OwnerName,
-    IReadOnlyList<Guid> EmbeddedIn,IReadOnlyList<string> Targets,string? Detail)
+    IReadOnlyList<Guid> EmbeddedIn,IReadOnlyList<string> Targets,string? Detail,bool Art=false)
 {
+    public string Kind=>Art?"concept art":Sketch?"sketch":"image";
     public bool InThisNote(Guid note)=>OwnerId==note||EmbeddedIn.Contains(note);
 }
 
@@ -18,6 +19,9 @@ public static class AttachmentCatalog
     public static bool MatchesSketch(SketchDto sketch,string name,Guid note)=>sketch.Path==name+".sketch"||
         sketch.NoteId==note&&(sketch.Name==name||Pending(name,sketch.Id,note));
     public static bool Pending(string path,Guid id,Guid note)=>path.StartsWith(AttachmentPaths.ForNote(note,id+"/"),StringComparison.Ordinal)||path.StartsWith($"offline/{id}/",StringComparison.Ordinal);
+
+    // Decimal units, as file managers show and js/media/art.js does.
+    public static string FileSize(long bytes)=>bytes<1_000_000?$"{Math.Max(1,(bytes+500)/1000)} KB":bytes<10_000_000?$"{bytes/1e6:0.0} MB":bytes<1_000_000_000?$"{bytes/1e6:0} MB":$"{bytes/1e9:0.0} GB";
 
     public static List<AttachmentItem> Build(AttachmentListDto list,TreeDto tree,Guid current,IReadOnlyList<string>? live)
     {
@@ -33,6 +37,9 @@ public static class AttachmentCatalog
                 var target=AttachmentPaths.Target(raw);Guid? hit=null;
                 if(target.EndsWith(".sketch",StringComparison.OrdinalIgnoreCase)){
                     var name=target[..^7];hit=list.Sketches.FirstOrDefault(s=>s.Path==target)?.Id??list.Sketches.FirstOrDefault(s=>MatchesSketch(s,name,noteId))?.Id;
+                }else if(target.EndsWith(".art",StringComparison.OrdinalIgnoreCase)){
+                    // Its path is made when the art is and never changes, so there is nothing to search for.
+                    hit=list.Art.FirstOrDefault(a=>a.Path==target)?.Id;
                 }else{
                     var image=list.Images.FirstOrDefault(i=>i.Path==target)??list.Images.FirstOrDefault(i=>Pending(target,i.Id,noteId));
                     if(image is null&&VaultPaths.ResolveImage(paths,target,notePath) is {} resolved)image=list.Images.First(i=>i.Path==resolved);
@@ -48,6 +55,7 @@ public static class AttachmentCatalog
             embeddedIn.TryGetValue(id,out var where)?[..where]:[],targets.TryGetValue(id,out var raws)?raws.Distinct().ToList():[],detail);
         return list.Images.Select(i=>Item(i.Id,false,i.Path,AttachmentPaths.Owner(i.Path) is {} o&&notes.ContainsKey(o)?o:null,i.Width>0?$"{i.Width} × {i.Height}":null))
             .Concat(list.Sketches.Select(s=>Item(s.Id,true,s.Path,s.NoteId,null)))
+            .Concat(list.Art.Select(a=>Item(a.Id,false,a.Path,a.NoteId,$"{ArtNames.Extension(a.Current.Name).TrimStart('.').ToUpperInvariant()} {FileSize(a.Current.Size)}".Trim()) with{Name=a.Title,Art=true}))
             .OrderBy(i=>i.Name,StringComparer.CurrentCultureIgnoreCase).ToList();
     }
 }

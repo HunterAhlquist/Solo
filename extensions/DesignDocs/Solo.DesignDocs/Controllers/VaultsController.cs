@@ -89,7 +89,7 @@ public sealed class VaultsController(DesignDocsDbContext db, ISoloQuery query, I
         var sketches=(await db.Sketches.AsNoTracking().Where(s=>s.VaultId==vaultId).OrderBy(s=>s.Name).ToListAsync(ct))
             .Select(s=>new SketchDto(s.Id,s.NoteId,s.Name,s.PageSize,s.Orientation,s.Pattern,s.LastEditedBy,s.LastEditedAt,s.Version)).ToList();
         var notes=await db.Notes.AsNoTracking().Where(n=>n.VaultId==vaultId).Select(n=>new{n.Id,n.Markdown,n.SeedMarkdown}).ToListAsync(ct);
-        return new AttachmentListDto(images,sketches,notes.ToDictionary(n=>n.Id,n=>AttachmentPaths.EmbedTargets(n.SeedMarkdown??n.Markdown)));
+        return new AttachmentListDto(images,sketches,notes.ToDictionary(n=>n.Id,n=>AttachmentPaths.EmbedTargets(n.SeedMarkdown??n.Markdown))){Art=await ArtController.ListAsync(db,vaultId,ct)};
     }
     [HttpGet("{vaultId:guid}/notes/{id:guid}"), Authorize(Policy=SoloPolicies.ProjectRead)]
     public async Task<ActionResult<NoteDto>> Note(Guid projectId, Guid vaultId, Guid id, CancellationToken ct)

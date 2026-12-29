@@ -96,6 +96,31 @@ The desktop app serves the client from `http://localhost:41321` and sends API re
 
 If you show `Resolve` output to a person, the address works only on their own computer.
 
+## Move files
+
+Contract 1.18 added this. To send or read a stored file, call `solo.files` from the script of your extension. Do not send a large file through `ISoloClientApi`: it holds the full file in memory.
+
+```js
+const file = await solo.files.upload(blob, {
+    projectId, extensionId: 'plans', name: blob.name,
+    onStarted: id => { /* keep the ID to resume */ },
+    onProgress: (sent, total) => { /* show progress */ },
+});
+```
+
+| Function | Purpose |
+|---|---|
+| `upload(blob, options)` | Send a `File` or a `Blob`. Returns the stored file: `id`, `name`, `size`, `sha256` and more. |
+| `cancel(uploadId)` | Delete an upload that you do not want to complete. |
+| `open(fileId, { offset, signal })` | Read a file. Returns a `Response`. |
+| `save(fileId, { name })` | Download a file to the computer of the person. |
+
+- **Resume.** Give the ID from `onStarted` as the `resume` option, with the same file. Solo then sends only the missing parts. If the file changed, the function throws an error: start again without `resume`. On an `http` address, Solo sends the full file again. An upload stays available for seven days after the last part.
+- **Stop.** Give an `AbortSignal` as the `signal` option.
+- **Errors.** An error has the HTTP `status`. The value `0` means that the instance did not answer. The value `409` means that a different version of the file was sent to the same upload: start again without `resume`. The functions already try again after a lost connection.
+
+An upload alone does not connect the file to your data. Send the ID to your own endpoint and check it there. See [Store files](server.md#store-files).
+
 ## Static content
 
 Files in the `content/` folder of the package are available at:

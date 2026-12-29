@@ -4,16 +4,18 @@ import {VaultStore,projectVault,applyCommand,attachmentPath,noteKey,order} from 
 import {encode,decode} from '../sync/protocol.js';
 import {headings} from '../editor/markdown.js';
 import {imageTargets} from '../media/vault-paths.js';
+import {ArtStore,ArtTransfers,setArtDevice} from './art.js';
 
 let session;
 let markStarted,started;function resetStarted(){started=new Promise(resolve=>markStarted=resolve);}resetStarted();
 async function current(){if(session)return session;return Promise.race([started,new Promise(resolve=>setTimeout(()=>resolve(null),5000))]);}
 const remote=Symbol('offline remote');
-const empty=()=>({tree:{vault:{},folders:[],notes:[]},sketches:[],images:[],documents:{},canWrite:true,canManage:false,projectWrite:true});
+const empty=()=>({tree:{vault:{},folders:[],notes:[]},sketches:[],images:[],documents:{},art:null,canWrite:true,canManage:false,projectWrite:true});
 export class OfflineSession {
     constructor(transport,options){
         this.transport=transport;this.options=options;this.store=options.store??new VaultStore(options.instance+'|'+options.userId);
         this.locks=options.locks??globalThis.navigator?.locks;this.removing=new Set();this.forgetting=new Set();
+        this.art=new ArtTransfers(this,options.artStore??new ArtStore(this.store.scope.slice(0,-1)),options.files);
         this.documents=new Map();this.active=true;this.network=true;this.message='';this.localOperations=new Set();this.removeSaveGuard=globalThis.solo?.offline?.guard(async()=>{await Promise.allSettled([...this.localOperations]);const results=await Promise.all([...this.documents.values()].map(e=>e.flush().then(()=>!e.pending.length,()=>false)));return results.every(Boolean);});
         this.wake=()=>{if(typeof document==='undefined'||!document.hidden)this.sync();};
         this.online=()=>{this.network=true;this.sync();};
@@ -43,14 +45,24 @@ export class OfflineSession {
         held.catch(reject);return ready;
     }
     async view(vaultId){const v=await this.store.get('vaults',vaultId);return v?projectVault(v,await this.store.all('queue')):null;}
-    async notify(){if(!this.active)return;const queue=await this.store.all('queue');const vaults=await this.store.all('vaults');const status={pending:queue.length,conflicts:queue.filter(r=>r.error).length,online:this.network,message:this.message,vaults:vaults.map(v=>({id:v.id,projectId:v.projectId,projectAlias:v.projectAlias,name:v.base.tree.vault.name,ready:v.ready,pending:queue.filter(q=>q.vaultId===v.id).length,conflicts:queue.filter(q=>q.vaultId===v.id&&q.error).length,unavailable:v.unavailable}))};if(!this.active)return;try{await this.options.changed?.(status);}catch(error){if(this.active)throw error;}}
-    async pin(projectId,vaultId){
-        return this.lock(vaultId,'shared',()=>this.download(projectId,vaultId));
+    async notify(){if(!this.active)return;const queue=await this.store.all('queue');const vaults=await this.store.all('vaults');const ops=await this.art.store.all('art'),files=await this.art.store.all('files');
+        const art=new Map();for(const v of vaults)art.set(v.id,await this.art.status(v,files,ops));const moving=this.art.moving,failed=ops.filter(op=>op.error);
+        const status={pending:queue.length+ops.length,conflicts:queue.filter(r=>r.error).length+failed.length,transfer:moving?{name:moving.name,sending:moving.sending,share:moving.share}:null,artMessage:this.art.message,online:this.network,message:this.message,vaults:vaults.map(v=>({id:v.id,projectId:v.projectId,projectAlias:v.projectAlias,name:v.base.tree.vault.name,ready:v.ready,pending:queue.filter(q=>q.vaultId===v.id).length+art.get(v.id).pending,conflicts:queue.concat(failed).filter(q=>q.vaultId===v.id&&q.error).length,unavailable:v.unavailable,art:art.get(v.id)}))};if(!this.active)return;try{await this.options.changed?.(status);}catch(error){if(this.active)throw error;}}
+    // An artwork changed here or was sent: whatever shows it looks again.
+    async artChanged(vaultId,path){globalThis.dispatchEvent?.(new CustomEvent('solo-docs-art',{detail:{vaultId,path}}));await this.notify();}
+    async pin(projectId,vaultId,originals=false){
+        return this.lock(vaultId,'shared',()=>this.download(projectId,vaultId,originals));
     }
-    async download(projectId,vaultId){
+    // Whether the original art files are kept here too, or only their previews.
+    async keepOriginals(vaultId,originals){
+        await this.store.changeVault(vaultId,vault=>{vault.originals=originals;});
+        if(!originals)this.art.moving?.stop.abort(new Error('Only previews are kept.'));
+        const vault=await this.store.get('vaults',vaultId);if(vault&&!originals)await this.art.tidy(vault);await this.notify();this.art.wake(true);
+    }
+    async download(projectId,vaultId,originals){
         if(!globalThis.solo?.offline)throw new Error("Update the Solo client to download vaults for offline use.");
         await globalThis.solo.offline.prepare(this.options.assets??[]);
-        const prior=await this.store.get('vaults',vaultId);const vault=prior??{id:vaultId,projectId,base:empty(),ready:false};
+        const prior=await this.store.get('vaults',vaultId);const vault=prior??{id:vaultId,projectId,base:empty(),ready:false};vault.originals=originals;
         const projects=await this.request('GET','api/projects');vault.projectAlias=projects.find(p=>p.id===projectId)?.alias;vault.list=await this.request('GET',`api/ext/design-docs/projects/${projectId}/vaults`);
         await this.request('GET',`api/projects/${projectId}`);
         await this.request('GET','api/users/me');
@@ -58,7 +70,7 @@ export class OfflineSession {
         vault.color=await this.request('POST',`api/ext/design-docs/projects/${projectId}/colors`,{});vault.colors=await this.request('GET',`api/ext/design-docs/projects/${projectId}/colors`);
         this.message='Downloading the complete vault…';await this.notify();
         try{
-            await this.pull(vault,true);vault.ready=true;await this.store.put('vaults',vault);
+            await this.pull(vault,true);await this.art.previews(vault);vault.ready=true;await this.store.put('vaults',vault);
             await globalThis.navigator?.storage?.persist?.();this.message='Vault ready offline.';
         }catch(error){this.message=error.message;if(!prior)await this.store.put('vaults',vault);throw error;}
         finally{await this.notify();}
@@ -113,11 +125,14 @@ export class OfflineSession {
             for(const group of ['folders','notes'])for(const row of vault.base.tree[group])if(!vault.recovery.tree[group].some(r=>r.id===row.id))vault.recovery.tree[group].push(structuredClone(row));
             for(const row of vault.base.sketches)if(!vault.recovery.sketches.some(r=>r.id===row.id))vault.recovery.sketches.push(structuredClone(row));
         }
-        vault.derived={};vault.base=manifest;await this.store.put('vaults',vault);this.setAccess(vault.id,manifest.canWrite);
+        vault.derived={};manifest.art??=vault.base.art??null;vault.base=manifest;
+        // Changed by the person while this was on its way.
+        vault.originals=(await this.store.get('vaults',vault.id))?.originals??vault.originals;
+        await this.store.put('vaults',vault);this.setAccess(vault.id,manifest.canWrite);await this.art.tidy(vault);
     }
     async sync(){
         if(!this.active||this.running)return this.running;
-        this.running=this.syncCore().catch(error=>{this.message=error.message;}).finally(async()=>{try{if(this.active)await this.notify();}finally{this.running=null;}});
+        this.running=this.syncCore().catch(error=>{this.message=error.message;}).finally(async()=>{try{if(this.active)await this.notify();}finally{this.running=null;this.art.wake();}});
         return this.running;
     }
     async syncCore(){
@@ -212,7 +227,7 @@ export class OfflineSession {
             const saved=await Promise.allSettled(entries.map(e=>e.flush()));
             if(saved.some(r=>r.status==='rejected')||entries.some(e=>e.pending.length))return {ok:false,error:'Saving did not finish. Keep this vault open and try again.'};
             await this.sync();
-            if((await this.store.all('queue')).some(q=>q.vaultId===vaultId))return {ok:false,error:'Sync pending changes before removing this download.'};
+            if((await this.store.all('queue')).some(q=>q.vaultId===vaultId)||(await this.art.ops(vaultId)).length)return {ok:false,error:'Sync pending changes before removing this download.'};
             if(entries.length){
                 if(!this.locks)return {ok:false,error:'Close this vault before removing its download in this browser.'};
                 try{await this.request('GET',this.root(vault)+'/offline');}catch{return {ok:false,error:'Reconnect before removing an open vault’s download.'};}
@@ -221,7 +236,7 @@ export class OfflineSession {
             await Promise.all(entries.map(e=>e.releaseLock()));released=true;
             const result=await this.lock(vaultId,'exclusive',async lock=>{
                 if(!lock)return {ok:false,error:'This vault is busy in another tab. Close it there and try again.'};
-                await this.store.forget(vaultId);
+                await this.store.forget(vaultId);await this.art.forget(vaultId);
                 for(const entry of entries)if(this.documents.get(entry.id)===entry){if(entry.removed)await entry.removed();else entry.close();}
                 this.message='';this.channel?.postMessage(vaultId);return {ok:true};
             },true);
@@ -235,11 +250,16 @@ export class OfflineSession {
         }
     }
     async exportRecovery(vaultId){
-        const archive=await recoveryArchive(this.store,vaultId);
-        const url=URL.createObjectURL(new Blob([archive.bytes],{type:'application/zip'}));const a=document.createElement('a');a.href=url;a.download=archive.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+        const archive=await recoveryArchive(this.store,vaultId,this.art);
+        const url=URL.createObjectURL(archive.blob);const a=document.createElement('a');a.href=url;a.download=archive.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }
-    async problems(vaultId){return (await this.store.all('queue')).filter(q=>q.vaultId===vaultId&&q.error).map(q=>({id:q.id,message:q.error,name:q.command?.name??q.documentId,metadata:!!q.command}));}
+    async problems(vaultId){return (await this.store.all('queue')).filter(q=>q.vaultId===vaultId&&q.error).map(q=>({id:q.id,message:q.error,name:q.command?.name??q.documentId,metadata:!!q.command}))
+        .concat((await this.art.ops(vaultId)).filter(op=>op.error).map(op=>({id:op.id,message:op.error,name:op.title,metadata:true})));}
     async resolve(id,keepLocal){
+        if(await this.art.store.get('art',id)){
+            if(keepLocal)await this.art.store.change('art',id,row=>{delete row.error;row.uploads={};row.sent={};});else await this.art.discard(id);
+            await this.notify();this.art.wake(true);return;
+        }
         const row=await this.store.get('queue',id);if(!row)return;
         if(!keepLocal){await this.store.remove('queue',id);await this.refreshOpenDocuments();return;}
         if(row.command){
@@ -254,21 +274,28 @@ export class OfflineSession {
         delete row.error;await this.store.put('queue',row);await this.notify();this.sync();
     }
 
-    async stop(){if(this.stopped)return;this.stopped=true;this.active=false;this.removeSaveGuard?.();for(const vaultId of new Set([...this.documents.values()].map(e=>e.vaultId)))this.setAccess(vaultId,false);clearInterval(this.timer);globalThis.removeEventListener?.('online',this.online);globalThis.document?.removeEventListener('visibilitychange',this.wake);this.channel?.close();await Promise.allSettled([...this.documents.values()].map(e=>e.flush()));await Promise.allSettled([...this.localOperations]);for(const entry of this.documents.values())entry.close();await this.running;await this.store.close();}
+    async stop(){if(this.stopped)return;this.stopped=true;this.active=false;this.removeSaveGuard?.();for(const vaultId of new Set([...this.documents.values()].map(e=>e.vaultId)))this.setAccess(vaultId,false);clearInterval(this.timer);globalThis.removeEventListener?.('online',this.online);globalThis.document?.removeEventListener('visibilitychange',this.wake);this.channel?.close();await Promise.allSettled([...this.documents.values()].map(e=>e.flush()));await Promise.allSettled([...this.localOperations]);for(const entry of this.documents.values())entry.close();await this.running;await this.art.stop();await this.store.close();}
 }
 export async function startOffline(bridge,options){
     if(session)await session.stop();
-    session=new OfflineSession(async(method,path,body,bytes)=>bridge.invokeMethodAsync('Request',method,path,body?JSON.stringify(body):null,bytes===true,bytes instanceof Uint8Array?bytes:null),{...options,changed:value=>bridge.invokeMethodAsync('Changed',value)});
-    const active=session;markStarted(active);await active.notify();active.sync();return {dispose:async()=>{await active.stop();if(session===active){session=null;resetStarted();}},sync:()=>active.sync()};
+    session=new OfflineSession(async(method,path,body,bytes)=>bridge.invokeMethodAsync('Request',method,path,body?JSON.stringify(body):null,bytes===true,bytes instanceof Uint8Array?bytes:null),{...options,changed:value=>bridge.invokeMethodAsync('Changed',value),moved:value=>bridge.invokeMethodAsync('Moved',value)});
+    const active=session;setArtDevice(active.art);markStarted(active);await active.notify();active.sync();return {dispose:async()=>{await active.stop();if(session===active){session=null;setArtDevice(null);resetStarted();}},sync:()=>active.sync()};
 }
 export const offlineDocument=async(options,doc,access,status)=>(await current())?.openDocument(options,doc,access,status)??null;
-export const offlineAction=async(action,projectId,vaultId)=>{if(!session)throw new Error('The offline service is not ready.');if(action==='pin')return session.pin(projectId,vaultId);if(action==='forget')return session.forget(vaultId);if(action==='export')return session.exportRecovery(vaultId);if(action==='problems')return session.problems(vaultId);if(action==='retry')return session.resolve(vaultId,true);if(action==='discard')return session.resolve(vaultId,false);};
-export const offlineStatus=async vaultId=>{const vault=await session?.store.get('vaults',vaultId);return {available:!!globalThis.solo?.offline,ready:!!vault?.ready};};
+export const offlineAction=async(action,projectId,vaultId,originals=false)=>{if(!session)throw new Error('The offline service is not ready.');if(action==='pin')return session.pin(projectId,vaultId,originals);if(action==='originals')return session.keepOriginals(vaultId,originals);if(action==='forget')return session.forget(vaultId);if(action==='export')return session.exportRecovery(vaultId);if(action==='problems')return session.problems(vaultId);if(action==='retry')return session.resolve(vaultId,true);if(action==='discard')return session.resolve(vaultId,false);};
+export const offlineStatus=async vaultId=>{const vault=await session?.store.get('vaults',vaultId);return {available:!!globalThis.solo?.offline,ready:!!vault?.ready,left:vault?.ready?(await session.art.status(vault,await session.art.store.all('files'),[])).left:0};};
+// How much more this site may keep on this device, or null when the browser won't say.
+export const offlineRoom=async()=>{try{const {quota,usage}=await navigator.storage.estimate();return quota?Math.round(quota-usage):null;}catch{return null;}};
 
 export async function offlineRequest(...args){
     const active=await current();if(!active?.active)return {handled:false};
     const operation=localRequest(active,...args);active.localOperations.add(operation);
     try{return await operation;}finally{active.localOperations.delete(operation);}
+}
+// The same for a script that has something to ask the instance itself.
+export async function docsRequest(method,path,body=null){
+    const local=await offlineRequest(method,path,body&&JSON.stringify(body));if(local.handled)return local.value;
+    const active=await current();if(!active)throw new Error('The offline service is not ready.');return active.request(method,path,body);
 }
 async function localRequest(active,method,path,json=null,bytes=null,contentType=null){
     if(!active?.active)return {handled:false};
@@ -323,11 +350,16 @@ async function localRequest(active,method,path,json=null,bytes=null,contentType=
     const vault=await active.store.get('vaults',vaultId);if(!vault?.ready||vault.projectId!==projectId)return {handled:false};
     const queue=await active.store.all('queue');
     const view=projectVault(vault,queue),tree=view.tree,kind=parts[7],id=parts[8];
+    if(kind==='art'){
+        if(method!=='GET'&&(!view.canWrite||vault.unavailable||tree.vault.isClosed))throw new Error('This vault is read-only.');
+        return active.art.request(vault,view,method,parts,body);
+    }
     if(method==='GET'){
         if(!kind){for(const n of tree.notes){const derived=vault.derived?.[n.id];if(derived)Object.assign(n,derived);}return {handled:true,value:tree};}
         if(kind==='images'&&!id)return {handled:true,value:view.images};
         if(kind==='sketches'&&!id)return {handled:true,value:view.sketches};
         if(kind==='attachments'&&!id)return {handled:true,value:{images:view.images,sketches:view.sketches,
+            art:(await active.art.list(vault,tree.notes)).art,
             embeds:Object.fromEntries(tree.notes.map(n=>[n.id,imageTargets(vault.derived?.[n.id]?.markdown??n.markdown??'')]))}};
         if(kind==='images'&&id){const image=await active.store.get('images',id);if(!image)throw new Error('The image has not finished downloading.');return {handled:true,bytes:image.data,contentType:image.contentType};}
         if(kind==='notes'&&parts[9]==='rename-impact')return {handled:true,value:{references:tree.notes.filter(n=>n.markdown?.includes('[[')).length}};

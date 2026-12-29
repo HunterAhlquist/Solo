@@ -170,6 +170,9 @@ public sealed partial class ApiClient(HttpClient http, InstanceConnection instan
     public Task<InstanceSettingsDto> GetInstanceSettingsAsync(CancellationToken ct = default) =>
         GetAsync<InstanceSettingsDto>("api/settings", ct);
 
+    public Task<FileStorageDto> GetFileStorageAsync(CancellationToken ct = default) =>
+        GetAsync<FileStorageDto>("api/files/storage", ct);
+
     public Task<InstanceSettingsDto> UpdateInstanceSettingsAsync(
         UpdateInstanceSettingsRequest request, CancellationToken ct = default) =>
         SendAsync<InstanceSettingsDto>(HttpMethod.Put, "api/settings", request, ct);

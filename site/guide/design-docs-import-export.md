@@ -63,14 +63,18 @@ Project members can export open or closed vaults.
 The ZIP contains the current Markdown notes, their folders, and stored images.
 Solo renders sketches as PNG files and changes their references in the exported copy.
 The editable sketches and original notes stay in Solo.
-Export stops if its uncompressed output exceeds 512 MB.
+[Concept art](design-docs.md#keep-concept-art-with-a-note) becomes a picture under its title.
+If the vault has concept art, Solo asks whether to add the original files also. It shows their total size first.
+Art without a picture is in the ZIP only when you add the original files.
+Export stops if its uncompressed output exceeds 512 MB. If the original art files are larger than that, download them one at a time from the viewer.
 
 ## Storage and backups
 
 The hierarchy is a database model. Solo does not edit Markdown files on disk.
 The extension stores notes, collaborative updates, sketches, and image bytes in the `ext_design_docs` PostgreSQL schema.
+Concept art is different: its files are in the instance's [file storage](../admin/configuration.md#file-storage).
 
 A ZIP export is a portable copy, not a complete database backup.
 It does not preserve editable sketch history or restore the instance's users and access rules.
-Back up PostgreSQL to preserve the full vault state.
+Back up PostgreSQL to preserve the full vault state, and the file storage directory to preserve concept art.
 See [Install](../admin/install.md) for the deployment's storage configuration.

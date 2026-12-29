@@ -227,6 +227,20 @@ own. The iPad app signs in through this page too, so one registration covers
 both apps. The window itself never runs the provider's pages: this shell's CSP
 allows no provider but Google.
 
+## Files open in another app
+
+`main/edit-files.js` lets a page open a file in another app and hear when it is
+saved (`soloDesktop.editFile` in `preload/desktop.js`). It knows nothing of what
+the file is for; Design Docs uses it for concept art. The page hands the bytes
+over in pieces, the shell keeps them in a folder of their own under `userData`,
+and the page reads them back and uploads them itself, so no credential reaches
+the main process.
+
+Opening a file runs whatever is set to open it, and names and bytes can come
+from someone else. The types that may be opened are therefore a fixed list in
+the main process, and the app is only ever chosen in the shell's own dialog.
+`npm run test:edit-files` checks the rules without opening a window.
+
 ## MCP
 
 The shell no longer serves an MCP endpoint. It moved to the instance, where it

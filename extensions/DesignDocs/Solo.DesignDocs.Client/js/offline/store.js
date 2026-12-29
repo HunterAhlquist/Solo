@@ -1,12 +1,13 @@
 import * as Y from 'yjs';
 import {parser} from '@lezer/markdown';
 
-export class VaultStore {
-    constructor(scope,indexedDB=globalThis.indexedDB){
+// A database on this device, with every row under the account and instance it belongs to.
+export class DeviceStore {
+    constructor(scope,database,names,indexedDB){
         if(!indexedDB)throw new Error('Offline storage is unavailable.');
         this.ready=new Promise((resolve,reject)=>{
-            const request=indexedDB.open('solo-design-docs-offline-v1',1);
-            request.onupgradeneeded=()=>{for(const name of ['vaults','documents','images','queue'])request.result.createObjectStore(name,{keyPath:'key'});};
+            const request=indexedDB.open(database,1);
+            request.onupgradeneeded=()=>{for(const name of names)request.result.createObjectStore(name,{keyPath:'key'});};
             request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
         });this.scope=scope+'|';
     }
@@ -23,6 +24,12 @@ export class VaultStore {
     async all(name){let rows;await this.transaction([name],'readonly',tables=>{tables[name].getAll().onsuccess=e=>rows=e.target.result.filter(r=>r.key.startsWith(this.scope));});return rows;}
     put(name,row){return this.transaction([name],'readwrite',t=>t[name].put({...row,key:this.key(row.id)}));}
     remove(name,id){return this.transaction([name],'readwrite',t=>t[name].delete(this.key(id)));}
+    async close(){(await this.ready).close();}
+}
+export class VaultStore extends DeviceStore {
+    constructor(scope,indexedDB=globalThis.indexedDB){super(scope,'solo-design-docs-offline-v1',['vaults','documents','images','queue'],indexedDB);}
+    // Read and written in one go: a sync that holds an older copy of the vault is never undone by this.
+    changeVault(id,edit){return this.transaction(['vaults'],'readwrite',t=>{t.vaults.get(this.key(id)).onsuccess=e=>{const vault=e.target.result;if(vault){edit(vault);t.vaults.put(vault);}};});}
     async enqueue(command,image){
         let downloaded=false;
         await this.transaction(image?['vaults','queue','images']:['vaults','queue'],'readwrite',t=>{t.vaults.get(this.key(command.vaultId)).onsuccess=e=>{
@@ -112,7 +119,6 @@ export class VaultStore {
         });
         if(!removed)throw new Error('Sync pending changes before removing this download.');
     }
-    async close(){(await this.ready).close();}
 }
 export const order=(a,b)=>a.created-b.created||a.id.localeCompare(b.id);
 export function applyCommand(manifest,c,value=null){

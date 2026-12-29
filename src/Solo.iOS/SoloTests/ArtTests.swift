@@ -1,0 +1,317 @@
+import Foundation
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+import ZIPFoundation
+@testable import Solo
+
+// Concept art: the picture found inside each app's file, and the pieces a file is sent in.
+@Suite struct ArtTests {
+    private func file(_ data: Data, _ name: String = "Boss.art") async throws -> URL { try await ArtFiles.write(data, as: name) }
+
+    /// A picture of one colour, `clear` where it can be seen through.
+    private func png(_ width: Int, _ height: Int, clear: Bool = false) throws -> Data {
+        let picture = PlatformImage.render(size: CGSize(width: width, height: height), opaque: !clear) { context in
+            context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: clear ? width / 2 : width, height: height))
+        }
+        return try #require(picture?.pngRepresentation)
+    }
+
+    private func size(_ data: Data?) throws -> (width: Int, height: Int, type: String) {
+        let data = try #require(data)
+        let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let type = try #require(CGImageSourceGetType(source))
+        return (image.width, image.height, type as String)
+    }
+
+    @Test func aPreviewIsNoLargerThanTheInstanceTakes() async throws {
+        let made = try size(await ArtPreview.make(from: try await file(png(4000, 1000))))
+        #expect(made.width == 2560 && made.height == 640 && made.type == UTType.jpeg.identifier)
+    }
+
+    @Test func artThatCanBeSeenThroughStaysSo() async throws {
+        #expect(try size(await ArtPreview.make(from: try await file(png(20, 10, clear: true)))).type == UTType.png.identifier)
+    }
+
+    /// Whichever picture is the larger one: Krita's whole canvas comes before anybody's thumbnail.
+    @Test func anArchiveGivesItsLargestPicture() async throws {
+        let archive = try Archive(accessMode: .create)
+        for (name, data) in [("Thumbnails/thumbnail.png", try png(10, 10)), ("mergedimage.png", try png(30, 20)), ("maindoc.xml", Data("x".utf8))] {
+            try archive.addEntry(with: name, type: .file, uncompressedSize: Int64(data.count), compressionMethod: .deflate) { position, count in
+                data[Int(position)..<Int(position) + count]
+            }
+        }
+        let bytes = try #require(archive.data)
+        let made = try size(await ArtPreview.make(from: try await file(bytes, "Boss.kra")))
+        #expect(made.width == 30 && made.height == 20)
+    }
+
+    @Test func anAffinityFileGivesTheLastPictureInIt() async throws {
+        let data = Data([0, 0xFF, 0x4B, 0x41, 9, 9, 9, 9]) + (try png(5, 5)) + Data(repeating: 7, count: 50) + (try png(12, 6)) + Data(repeating: 3, count: 40)
+        let made = try size(await ArtPreview.make(from: try await file(data, "Boss.af")))
+        #expect(made.width == 12 && made.height == 6)
+    }
+
+    /// A Photoshop file of one red pixel, whose resources say whether its flattened picture is real.
+    private func psd(real: Bool) -> Data {
+        var data = Data("8BPS".utf8) + Data([0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8, 0, 3])
+        data += Data([0, 0, 0, 0])
+        // One resource with a name of an odd length ahead of the one that is looked for.
+        let named = Data("8BIM".utf8) + Data([0x03, 0xED, 2, 65, 66, 0, 0, 0, 0, 1, 5, 0])
+        let version = Data("8BIM".utf8) + Data([0x04, 0x21, 0, 0, 0, 0, 0, 6, 0, 0, 0, 1, real ? 1 : 0, 0])
+        data += Data([0, 0, 0, UInt8(named.count + version.count)]) + named + version
+        data += Data([0, 0, 0, 0]) + Data([0, 0, 255, 0, 0])
+        return data
+    }
+
+    @Test func aPhotoshopFileWithoutItsWholePictureHasNone() async throws {
+        #expect(await ArtPreview.make(from: try await file(psd(real: true), "Boss.psd")) != nil)
+        #expect(await ArtPreview.make(from: try await file(psd(real: false), "Boss.psd")) == nil)
+    }
+
+    @Test func aFileNobodyElseCanReadHasNoPreview() async throws {
+        #expect(await ArtPreview.make(from: try await file(Data("CSFCHUNK and the rest of it".utf8), "Boss.clip")) == nil)
+    }
+
+    @Test func aFileIsSentInPiecesThatMakeItUp() async throws {
+        let data = Data((0..<250).map(UInt8.init)), url = try await file(data)
+        let upload = FileUpload(id: UUID(), size: 250, pieceSize: 100, missing: [1, 2],
+                                held: [FilePiece(number: 0, sha256: FilePieces.sha256(data[0..<100]))])
+        var whole = Data()
+        for piece in 0..<3 { whole += try await FilePieces.read(url, upload.range(piece)) }
+        #expect(whole == data && upload.range(2).count == 50)
+        #expect(try await FilePieces.match(url, upload))
+    }
+
+    /// The same size, and not the same file: it starts over rather than end as half of each.
+    @Test func anUploadIsNotCarriedOnWithAnotherFile() async throws {
+        let url = try await file(Data(repeating: 1, count: 250))
+        let upload = FileUpload(id: UUID(), size: 250, pieceSize: 100, missing: [1, 2],
+                                held: [FilePiece(number: 0, sha256: FilePieces.sha256(Data(repeating: 2, count: 100)))])
+        #expect(try await FilePieces.match(url, upload) == false)
+    }
+
+    @Test func artIsReadAsTheInstanceWritesIt() async throws {
+        let list = try await SoloJSON.decode(DocArtList.self, from: Data("""
+        {"available":true,"maxFileBytes":500,"art":[{"id":"01a1d76f-1d97-759a-86f7-ae4c9798256b","noteId":"01a1d76f-1d97-759a-86f7-ae4c9798256b",
+        "title":"Boss v2.1","path":"attachments/x/boss.art","current":{"id":"01a1d76f-1d97-759a-86f7-ae4c9798256b","fileId":"01a1d76f-1d97-759a-86f7-ae4c9798256b",
+        "previewFileId":null,"name":"boss_FINAL.PSD","size":7,"width":null,"height":null,"createdBy":"01a1d76f-1d97-759a-86f7-ae4c9798256b",
+        "createdAt":"2026-12-28T13:00:00.1234567+00:00"},"conflicts":[],"version":4,"fileName":"Boss v2.1.psd"}]}
+        """.utf8))
+        let art = try #require(list.art.first)
+        #expect(art.current.type == "psd" && art.fileName(of: art.current) == art.fileName)
+        // What a note shows it as is its title, not the name in its path.
+        #expect(NoteEmbed.art(art).name == "Boss v2.1" && NoteEmbed.art(art).label == "Concept art Boss v2.1")
+    }
+
+    @Test func aDownloadCarriesTheTitle() async throws {
+        let url = try await ArtFiles.name(try await file(Data([1])), "Act 1/2: Boss.psd")
+        #expect(url.lastPathComponent == "Act 1-2- Boss.psd")
+    }
+}
+
+/// Art of a downloaded design doc: what is shown before the instance has it, and what becomes of that when it does.
+@Suite struct ArtChangeTests {
+    private let vault = UUID(), project = UUID(), note = UUID(), me = UUID()
+
+    private func change(_ art: UUID, basis: UUID? = nil, at time: TimeInterval, preview: UUID? = nil) -> ArtChange {
+        ArtChange(vaultId: vault, projectId: project, created: Date(timeIntervalSince1970: time), basis: basis, artId: art, noteId: note, title: "Ogre",
+                  path: "attachments/x/Ogre.art", name: "ogre.PSD", size: 9, fileId: UUID(), previewId: preview, previewName: "preview.png")
+    }
+
+    private func version(_ file: UUID = UUID()) -> DocArtVersion {
+        DocArtVersion(id: UUID(), fileId: file, previewFileId: UUID(), name: "ogre.kra", size: 5, createdBy: UUID(), createdAt: .now)
+    }
+
+    private func art(_ current: DocArtVersion, conflicts: [DocArtVersion] = [], id: UUID = UUID()) -> DocArt {
+        DocArt(id: id, noteId: note, title: "Ogre", path: "attachments/x/Ogre.art", current: current, conflicts: conflicts, version: 3, fileName: "Ogre.kra")
+    }
+
+    @Test func artAddedAndReplacedHereIsShownAsItStands() {
+        let id = UUID(), first = change(id, at: 1), second = change(id, basis: first.id, at: 2)
+        let shown = ArtChanges.projected([], [second, first], user: me)
+        #expect(shown.count == 1 && shown[0].current.id == second.id && shown[0].fileName == "Ogre.psd" && shown[0].current.createdBy == me)
+        // Once the instance lists it, before this device has heard so, it isn't there twice.
+        #expect(ArtChanges.projected([art(version())], [first], user: me).count == 1)
+    }
+
+    @Test func whatWasMadeFromAnUploadFollowsWhatItBecame() {
+        let id = UUID(), preview = UUID(), stored = UUID(), storedPreview = UUID()
+        var first = change(id, at: 1, preview: preview)
+        let second = change(id, basis: first.id, at: 2, preview: preview)
+        first.storedFile = stored
+        first.storedPreview = storedPreview
+        let made = art(version(stored)), left = ArtChanges.settled(first, as: made, in: [first, second])
+        #expect(left.count == 1 && left[0].artId == made.id && left[0].basis == made.current.id && left[0].previewId == storedPreview)
+    }
+
+    /// Someone else's came first, so the first replacement is beside it. The second was made
+    /// from that, not from theirs, and may not take the place of theirs unseen.
+    @Test func afterAConflictTheNextReplacementIsAConflictToo() {
+        let theirs = version(), base = UUID(), stored = UUID()
+        let made = art(theirs, conflicts: [version(stored)])
+        var first = change(made.id, basis: base, at: 1)
+        let second = change(made.id, basis: first.id, at: 2)
+        first.storedFile = stored
+        #expect(ArtChanges.settled(first, as: made, in: [first, second]).first?.basis == base)
+    }
+
+    /// Saved on in an art app, though, it goes on from this person's own, so that there is one
+    /// version of theirs to choose and not one for every save.
+    @Test func savedOnBesideSomeoneElsesItGoesOnFromItsOwn() {
+        let mine = version(UUID()), made = art(version(), conflicts: [mine])
+        var first = change(made.id, basis: UUID(), at: 1), second = change(made.id, basis: first.id, at: 2)
+        first.storedFile = mine.fileId
+        second.again = true
+        #expect(ArtChanges.settled(first, as: made, in: [first, second]).first?.basis == mine.id)
+    }
+
+    @Test func aRefusedChangeHoldsBackOnlyItsOwnArt() {
+        let id = UUID()
+        var first = change(id, at: 1)
+        let second = change(id, basis: first.id, at: 2), other = change(UUID(), basis: UUID(), at: 3)
+        first.error = "No."
+        #expect(ArtChanges.sendable([second, other, first]).map(\.id) == [other.id])
+        #expect(ArtChanges.discarding(first, from: [first, second, other]).map(\.id) == [other.id])
+        // A replacement given up leaves the next one made from what it was itself made from.
+        let base = UUID(), replaced = change(id, basis: base, at: 1), later = change(id, basis: replaced.id, at: 2)
+        #expect(ArtChanges.discarding(replaced, from: [replaced, later]).map(\.basis) == [base])
+    }
+
+    @Test func titlesAreWhatTheInstanceWouldCallThem() {
+        #expect(["Boss.psd", "a/b:c.kra", ".psd", "..", "  x .af"].map(ArtChanges.title) == ["Boss", "a-b-c", ".psd", "Concept art", "x"])
+    }
+
+    @Test func anErrandIsReadBackFromItsTask() {
+        for errand in [ArtErrand.fetch(UUID()), .piece(upload: UUID(), number: 12)] { #expect(ArtErrand(errand.text) == errand) }
+        #expect(ArtErrand("fetch|x") == nil && ArtErrand(nil) == nil)
+    }
+
+    @Test func theArchiveHasTheOriginalsUnderTheirTitles() async throws {
+        let one = try await ArtFiles.write(Data(repeating: 1, count: 3_000_000), as: "one"), two = try await ArtFiles.write(Data([2]), as: "two")
+        let paths = OfflineRecovery.artPaths([("Ogre", "psd", one), ("Ogre", "psd", two), ("Imp", "", two)])
+        #expect(paths.map(\.path) == ["Concept art/Ogre.psd", "Concept art/Ogre 2.psd", "Concept art/Imp"])
+        let archive = try Archive(url: try await OfflineRecovery.zip(["Note.md": Data("n".utf8)], art: paths, as: "a.zip"), accessMode: .read)
+        var read = Data()
+        _ = try archive.extract(try #require(archive["Concept art/Ogre.psd"])) { read.append($0) }
+        #expect(try read == Data(contentsOf: one) && archive["Note.md"] != nil)
+    }
+}
+
+@Suite struct SharedArtTests {
+    private func taken(_ title: String, _ basis: UUID = UUID()) -> TakenArt {
+        let version = DocArtVersion(id: basis, fileId: UUID(), name: "\(title).psd", size: 1, createdBy: UUID(), createdAt: .now)
+        return TakenArt(projectId: UUID(), projectName: "Game", vaultId: UUID(), vaultName: "Bible",
+                        art: DocArt(id: UUID(), noteId: UUID(), title: title, path: "\(title).art", current: version, conflicts: [], version: 1,
+                                    fileName: "\(title).psd"), basis: basis)
+    }
+
+    @Test func whatComesBackIsTheArtOfItsNameOrElseTheLastTaken() {
+        let boss = taken("Boss"), tree = taken("Tree")
+        #expect(TakenArts.likely([tree, boss], for: "boss.procreate") == boss)
+        #expect(TakenArts.likely([tree, boss], for: "Untitled Artwork.psd") == tree)
+        #expect(TakenArts.likely([], for: "boss.psd") == nil)
+    }
+
+    @Test func takenArtIsKnownByTheVersionItWasMadeFrom() {
+        let scope = "test-\(UUID().uuidString)", boss = taken("Boss"), tree = taken("Tree"), here = UUID(), there = UUID()
+        defer { UserDefaults.standard.removeObject(forKey: "solo.art.taken.\(scope)") }
+        TakenArts.took(boss, scope)
+        TakenArts.took(tree, scope)
+        TakenArts.wentOn(boss.art.id, to: here, scope)
+        #expect(TakenArts.all(scope).map(\.basis) == [tree.basis, here])
+        TakenArts.settled(here, as: there, scope)
+        #expect(TakenArts.all(scope).map(\.basis) == [tree.basis, there])
+        TakenArts.took(boss, scope)
+        #expect(TakenArts.all(scope) == [boss, tree], "Taken again, it is last, once, and from what it is now")
+        TakenArts.wentOn(UUID(), to: here, scope)
+        #expect(TakenArts.all(scope) == [boss, tree], "Art that was never taken isn't noted for being replaced")
+        for number in 0..<60 { TakenArts.took(taken("\(number)"), scope) }
+        #expect(TakenArts.all(scope).count == 50)
+    }
+
+    @Test func whatIsMadeFromAReplacedVersionGoesOnFromTheLatestOfOnesOwn() {
+        let first = UUID(), second = UUID(), third = UUID(), other = UUID()
+        #expect(ArtChanges.latest(from: first, [first: second, second: third]) == third)
+        #expect(ArtChanges.latest(from: other, [first: second]) == other)
+        #expect(ArtChanges.latest(from: first, [first: second, second: first]) == first, "Put back, it is the current one again")
+    }
+
+    @Test func anUploadGoesOnForNobodyTheInstanceHasNotNamed() async {
+        let owner = OfflineErrands.Owner(instance: URL(string: "https://nobody.invalid/")!, userId: UUID())
+        #expect(await !owner.isSignedIn(with: APIClient(baseURL: owner.instance, token: "someone's")))
+    }
+
+    @Test func onlyOldLeftoversAreSweptAway() async throws {
+        let old = try ArtFiles.folder(), new = try ArtFiles.folder()
+        try FileManager.default.setAttributes([.creationDate: Date.now - 90_000], ofItemAtPath: old.path)
+        await ArtFiles.sweep()
+        #expect(!FileManager.default.fileExists(atPath: old.path))
+        #expect(FileManager.default.fileExists(atPath: new.path))
+        try FileManager.default.removeItem(at: new)
+    }
+
+    /// iOS starts the app for an upload before anyone is signed in, and it has to find the token for itself.
+    @Test(arguments: ["https://solo.example.com/", "http://10.0.0.4:5000", "https://example.com/solo/"])
+    func anUploadsOwnerIsKnownByTheAddressTheTokenIsKeptUnder(_ typed: String) throws {
+        let address = try #require(AppModel.normalize(typed))
+        let owner = OfflineErrands.Owner(instance: APIClient(baseURL: address).baseURL, userId: UUID())
+        #expect(owner.account == address.absoluteString)
+    }
+
+    /// Solo is offered for a file only where the type its name gives is one it declares.
+    @Test(arguments: ["psd", "psb", "tif", "png", "jpg", "webp", "procreate", "kra", "ora", "clip", "af", "afphoto", "afdesign"])
+    func theSystemOffersSoloForArt(_ type: String) throws {
+        let documents = try #require(Bundle.main.object(forInfoDictionaryKey: "CFBundleDocumentTypes") as? [[String: Any]])
+        #expect(documents.allSatisfy { $0["LSHandlerRank"] as? String == "Alternate" }, "Never in the place of the app that made it")
+        let declared = documents.flatMap { $0["LSItemContentTypes"] as? [String] ?? [] }
+        let found = UTType.types(tag: type, tagClass: .filenameExtension, conformingTo: nil).map(\.identifier)
+        #expect(!Set(found).isDisjoint(with: declared), "\(type) is \(found)")
+    }
+}
+
+#if os(macOS)
+@Suite struct ArtEditTests {
+    private func edit() -> ArtEdit {
+        ArtEdit(projectId: UUID(), vaultId: UUID(), artId: UUID(), noteId: UUID(), title: "Boss", basis: UUID(), folder: "Boss", name: "Boss.psd", sent: "a")
+    }
+
+    @Test func savesInOneSittingGoOnAsOneVersion() {
+        var edit = edit()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        #expect(!edit.goesOn(start), "The version it was opened from is never written over")
+        edit.saved("b", as: UUID(), beside: false, now: start)
+        #expect(edit.goesOn(start + 9 * 60))
+        edit.saved("c", as: UUID(), beside: false, now: start + 9 * 60)
+        #expect(!edit.goesOn(start + 11 * 60), "The sitting is counted from its first save, not its last")
+        edit.saved("d", as: UUID(), beside: false, now: start + 11 * 60)
+        #expect(edit.goesOn(start + 20 * 60))
+    }
+
+    @Test func besideSomeoneElsesItGoesOnForAsLongAsThatIsOpen() {
+        var edit = edit()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        edit.saved("b", as: UUID(), beside: true, now: start)
+        #expect(edit.goesOn(start + 86_400))
+        edit.saved("c", as: UUID(), beside: false, now: start + 86_400)
+        #expect(edit.goesOn(start + 86_400 + 60) && !edit.goesOn(start + 86_400 + 11 * 60))
+    }
+
+    @Test(arguments: [("Boss/sketch: 2", "Boss-sketch- 2"), ("..hidden", "hidden"), ("  ", "Concept art"), ("a\u{0}b", "a-b"), ("Bösse „1“", "Bösse „1“")])
+    func aTitleMakesANameTheSystemTakes(_ title: String, _ name: String) {
+        #expect(ArtApps.safe(title) == name)
+    }
+
+    @Test func artAppsComeBeforeTheSystemsOwn() {
+        let apps = [("Preview", "com.apple.Preview"), ("Affinity", "com.canva.affinity"), ("Solo", "solo"), ("Krita", "org.krita"), ("Affinity 2", "com.canva.affinity")]
+        #expect(ArtApps.offered(apps.map { (URL(filePath: $0.0), $0.1) }, besides: "solo").map(\.lastPathComponent) == ["Affinity", "Krita", "Preview"])
+    }
+
+    @Test func onlyArtIsEverHandedToAnotherApp() {
+        #expect(ArtApps.types.isDisjoint(with: ["app", "command", "sh", "pkg", "html", "svg", "pdf", "zip", "scpt", "terminal", ""]))
+        #expect(ArtApps.layered.isSubset(of: ArtApps.types))
+    }
+}
+#endif

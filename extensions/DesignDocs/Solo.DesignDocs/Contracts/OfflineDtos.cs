@@ -1,7 +1,7 @@
 namespace Solo.DesignDocs.Contracts;
 
 public sealed record OfflineManifest(TreeDto Tree, IReadOnlyList<SketchDto> Sketches, IReadOnlyList<ImageDto> Images,
-    IReadOnlyDictionary<Guid,string> Documents, bool CanWrite, bool CanManage, bool ProjectWrite = false);
+    IReadOnlyDictionary<Guid,string> Documents, bool CanWrite, bool CanManage, bool ProjectWrite = false, ArtListDto? Art = null);
 public sealed record OfflineDocument(Guid Id, string Seq, IReadOnlyList<byte[]> Updates, string? SeedMarkdown, int UpdateCount = 0);
 public sealed record OfflineWriteResult(string Seq, string PreviousSeq, uint? PreviousVersion, uint? Version);
 public sealed record OfflineWrite(Guid Id, byte[] Data, string? SeedMarkdown = null);

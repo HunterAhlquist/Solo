@@ -28,7 +28,8 @@
     "test:update-progress": "node scripts/check-update-progress.mjs",
     "test:instance-extensions": "node scripts/check-instance-extensions.mjs",
     "test:mac-network-identity": "node scripts/check-mac-network-identity.mjs",
-    "test:rotation-gesture": "node scripts/check-rotation-gesture.mjs"
+    "test:rotation-gesture": "node scripts/check-rotation-gesture.mjs",
+    "test:edit-files": "node scripts/check-edit-files.mjs"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",

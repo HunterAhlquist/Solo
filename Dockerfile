@@ -49,7 +49,9 @@ COPY --from=build /app .
 # way and for the same reason. Unlike themes there is no rescan: controllers and
 # DI are fixed once the host is built, so installing or updating an extension
 # takes a container restart.
-RUN mkdir -p /data/themes /data/extensions && chown -R $APP_UID:$APP_UID /data
+# So is the files folder (Files__Directory), except that nothing is stored there
+# until the setting names it: unmounted, it goes with the container.
+RUN mkdir -p /data/themes /data/extensions /data/files && chown -R $APP_UID:$APP_UID /data
 
 EXPOSE 8080
 USER $APP_UID

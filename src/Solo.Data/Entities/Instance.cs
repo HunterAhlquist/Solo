@@ -68,5 +68,11 @@ public class InstanceSettings : IVersioned
     public Guid? BackgroundImageId { get; set; }
     /// <summary>The light scheme's, on the same terms as <see cref="BackgroundImageId"/>.</summary>
     public Guid? BackgroundLightImageId { get; set; }
+    /// <summary>
+    /// Which files folder is this instance's: the id written in the marker file
+    /// at its root when file storage was first set up. A folder without it is an
+    /// unmounted volume or somebody else's, and is left alone. Null until then.
+    /// </summary>
+    public Guid? FileStorageId { get; set; }
     public uint Version { get; set; }
 }
