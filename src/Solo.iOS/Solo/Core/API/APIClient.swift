@@ -128,8 +128,9 @@ final class APIClient {
     /// As the instance has it now, or an error: never the last answer. A good one is kept as `get` keeps it.
     func getNow<T: Decodable & Sendable>(_ path: String, as type: T.Type = T.self) async throws -> T {
         let data = try await data(for: request("GET", path))
+        let made = try await SoloJSON.decode(type, from: data)
         await cache.store(data, for: path)
-        return try await SoloJSON.decode(type, from: data)
+        return made
     }
 
     func send<T: Decodable & Sendable>(_ method: String, _ path: String, body: (any Encodable & Sendable)? = nil,
