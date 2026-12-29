@@ -143,4 +143,4 @@ If the **Sign in** step shows that the instance has no identity provider, set th
 - [Create a project](../guide/projects.md#create-a-project) and invite your team.
 - Read [Configuration](configuration.md) for the reverse proxy settings and the other options.
 - Install the [Roadmaps and MCP extensions](packages.md#install-an-extension), or a [theme](packages.md#install-a-theme).
-- Give your team the [desktop app](../guide/desktop.md).
+- Give your team the [app for iPhone, iPad and Mac](../guide/app.md) and the [desktop app](../guide/desktop.md) for Windows and Linux.

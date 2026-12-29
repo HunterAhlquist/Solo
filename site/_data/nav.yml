@@ -24,6 +24,8 @@
       icon: archive
     - path: guide/mcp.md
       icon: smart-toy
+    - path: guide/app.md
+      icon: smartphone
     - path: guide/desktop.md
       icon: computer
 

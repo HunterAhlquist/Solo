@@ -201,7 +201,7 @@ public sealed class RoadmapDesignTimeFactory : IDesignTimeDbContextFactory<Roadm
 Add the design package to the project:
 
 ```xml
-<PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.14">
+<PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
   <PrivateAssets>all</PrivateAssets>
 </PackageReference>
 ```

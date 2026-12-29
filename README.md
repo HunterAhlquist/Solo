@@ -160,7 +160,8 @@ compose file.
 
 From there, invite your team and hand out the URL. Optional extras: put it
 behind a reverse proxy or the Cloudflare tunnel the compose file has commented
-out, install the [desktop app](#desktop-app), add [themes](docs/themes.md), or
+out, install the [app for iPhone, iPad and Mac](#app-for-iphone-ipad-and-mac) or
+the [desktop app](#desktop-app) for Windows and Linux, add [themes](docs/themes.md), or
 drop in [extensions](#extensions) such as the bundled MCP server.
 
 >[!IMPORTANT]
@@ -210,7 +211,7 @@ each person picks light or dark for themselves. To add your own, see
 
 ### On a phone
 
-The same client, at phone width.
+The web client at phone width. iPhone and iPad also have [an app of their own](#app-for-iphone-ipad-and-mac).
 
 <p>
   <img width="260" alt="The Vertical Slice board on a phone, one epic lane at a time" src="docs/images/screenshots/mobile-board.png">
@@ -342,9 +343,15 @@ See the [user guide](site/guide/design-docs.md) and [build instructions](extensi
 
 ![A Design Docs vault with folders, Markdown notes, task links, and stacked attachments](docs/images/screenshots/design-docs-notes.png)
 
+## App for iPhone, iPad and Mac
+
+[src/Solo.iOS](src/Solo.iOS) is a native SwiftUI client: one app for iPhone, iPad and Mac, on iOS 26, iPadOS 26 and macOS 26. It talks to the same API and SignalR hub as the web client, and has its own screens for the three first-party extensions. What it adds is what a browser can't do well: design docs kept on the device with background transfers, deadline reminders while it is closed, Home Screen widgets, Apple Pencil, and opening concept art in a drawing app.
+
+On a Mac, download `Solo-<version>-mac.dmg` from [a release](https://github.com/HunterAhlquist/Solo/releases) (2.0 and later). It is signed and notarized, and does not update itself. The iPhone and iPad app is not in the App Store yet. [The guide](https://hunterahlquist.github.io/Solo/guide/app/) covers using it, and [its README](src/Solo.iOS/README.md) how it is built.
+
 ## Desktop app
 
-[src/Solo.Desktop](src/Solo.Desktop) is an Electron shell around the unmodified Solo web client. The shell serves the published Blazor WASM build from a local origin (`http://localhost:41321`) and reverse-proxies `/api/*` and `/hubs/*` (REST, images, SignalR WebSockets) to a Solo instance added in **Settings** — so the client runs byte-for-byte identical to the hosted build, same-origin, with no CORS anywhere and no changes to the API. It can hold several instances, each in a window of its own on a local port of its own; see [its README](src/Solo.Desktop/README.md#instances).
+On Windows and Linux, [src/Solo.Desktop](src/Solo.Desktop) is an Electron shell around the unmodified Solo web client. The shell serves the published Blazor WASM build from a local origin (`http://localhost:41321`) and reverse-proxies `/api/*` and `/hubs/*` (REST, images, SignalR WebSockets) to a Solo instance added in **Settings** — so the client runs byte-for-byte identical to the hosted build, same-origin, with no CORS anywhere and no changes to the API. It can hold several instances, each in a window of its own on a local port of its own; see [its README](src/Solo.Desktop/README.md#instances).
 
 ### Desktop Sign-in
 
@@ -363,7 +370,7 @@ Either way the ID token's `nonce` must be the flow's state, so a token from any 
 
 Signing out revokes the session server-side. Both the desktop app and instance must support the secure loopback flow; incompatible versions fail closed, and the current desktop app identifies an old server response and asks for an update. (The client detects the shell via `window.soloDesktop`, exposed by the preload, and swaps the GIS widget for the plain button — Google's widget never loads inside the app.)
 
-For **other OIDC providers** (code + PKCE redirect) the flow runs in-app: add `http://localhost:41321/authentication/login-callback` as a redirect URI. These providers redirect the whole window rather than a popup; whether that works depends on the provider's webview policy.
+**Other OIDC providers** use the same page: it goes straight to the provider with the authorization code flow and PKCE. Register `https://<instance>/desktop-auth` as a redirect URI of the client — see [App sign-in with other providers](site/admin/configuration.md#app-sign-in-with-other-providers).
 
 ## Development
 
@@ -432,7 +439,7 @@ The same workflow publishes `HunterAhlquist.Solo.Templates`, the `dotnet new` te
 ### Packaging
 
 ```sh
-npm run dist   # electron-builder → dist/ (arm64 dmg, nsis, AppImage)
+npm run dist   # electron-builder → dist/ (nsis, AppImage; on a Mac, an arm64 dmg)
 ```
 
 CI does this automatically: pushing a **`v<version>`** tag runs [release-desktop.yml](.github/workflows/release-desktop.yml), which stamps `package.json` with the version from the tag, packages the Windows and Linux installers, and attaches them to that tag's GitHub release alongside the server and extension artifacts. A manual `workflow_dispatch` run uploads the installers as workflow artifacts without creating a release. The workflow no longer builds the shell for macOS, where the native app takes its place: the same workflow builds that app (`src/Solo.iOS`), signs and notarizes it, and attaches it as `Solo-<version>-mac.dmg`. Each release also carries the last `latest-mac.yml` forward so the copies of the shell already installed keep a working update check.

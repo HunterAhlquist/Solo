@@ -26,9 +26,9 @@ A variable name uses two underscores between its parts, for example `Auth__Clien
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `Auth__SessionDays` | `30` | The number of days that a session lasts with no use. This applies to the desktop app and to browsers that sign in with Google. |
+| `Auth__SessionDays` | `30` | The number of days that a session lasts with no use. This applies to the apps and to browsers that sign in with Google. |
 | `Auth__HostedSessionMinutes` | `60` | The number of minutes that a page shown inside the app for iPhone, iPad and Mac stays signed in before the app gives it a new sign-in. |
-| `Auth__DesktopRedirect` | `false` | Google only. The desktop app goes directly to Google's sign-in, in one window. See [Desktop sign-in with Google](#desktop-sign-in-with-google). |
+| `Auth__DesktopRedirect` | `false` | Google only. The apps go directly to Google's sign-in, in one window. See [Desktop sign-in with Google](#desktop-sign-in-with-google). |
 | `Database__AutoMigrate` | `true` | Apply database migrations at startup. |
 | `Email__Smtp__Password` | None | The SMTP password. When you set it, Solo uses it instead of the password in [Admin settings](admin-settings.md#email). Set `Email__Smtp__Host` with it. |
 | `Email__Smtp__Host` | None | The SMTP server that `Email__Smtp__Password` is for. Solo sends that password to this server only. Without it, Solo does not use the password. |
@@ -78,9 +78,9 @@ Some providers include the `picture` claim only after you configure it. For exam
 
 ### Desktop sign-in with Google
 
-The desktop app signs in to a Google instance on the page `https://<your address>/desktop-auth`. On macOS this page opens in a sign-in window above the app. On other systems it opens in the browser. The page uses the theme of the instance.
+The desktop app and the app for iPhone, iPad and Mac sign in to a Google instance on the page `https://<your address>/desktop-auth`. The desktop app opens this page in the browser. The other app opens it in a sign-in window. The page uses the theme of the instance.
 
-By default, the page shows Google's button, and the button opens the Google account selection in a second window. With redirect mode, the page goes directly to Google's sign-in, in the same window, with no click. Redirect mode applies to the desktop app only. The web sign-in does not change. To use redirect mode:
+By default, the page shows Google's button, and the button opens the Google account selection in a second window. With redirect mode, the page goes directly to Google's sign-in, in the same window, with no click. Redirect mode applies to the apps only. The web sign-in does not change. To use redirect mode:
 
 1. In the Google Cloud console, open your OAuth client.
 2. Add `https://<your address>/desktop-auth` as an authorized redirect URI. Use the exact address: no slash at the end and no query.
@@ -92,7 +92,7 @@ Use an `https` address. With an `http` address, Safari shows a warning about a n
 
 ### App sign-in with other providers
 
-The desktop app and the iPad and iPhone app sign in to every instance on the page `https://<your address>/desktop-auth`. With Microsoft Entra ID or a different OIDC issuer, the page uses the authorization code flow with PKCE. It goes directly to the provider and does not need a client secret.
+The desktop app and the app for iPhone, iPad and Mac sign in to every instance on the page `https://<your address>/desktop-auth`. With Microsoft Entra ID or a different OIDC issuer, the page uses the authorization code flow with PKCE. It goes directly to the provider and does not need a client secret.
 
 1. Open the client of your instance at the provider.
 2. Add `https://<your address>/desktop-auth` as a redirect URI. Use the exact address: no slash at the end and no query. For Microsoft Entra ID, add it under the **Single-page application** platform, next to `https://<your address>/authentication/login-callback`.

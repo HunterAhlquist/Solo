@@ -40,7 +40,7 @@ To turn on device notifications:
 
 If your browser blocks notifications for the site, change the setting in your browser. Solo cannot show the prompt again.
 
-When Solo is closed, your device gets no notifications. The bell holds them for the next time that you open Solo.
+When Solo is closed, your device gets no notifications. The bell holds them for the next time that you open Solo. The [app for iPhone, iPad and Mac](app.md#get-notifications) is different: it can remind you of a deadline while it is closed.
 
 ## Email digest
 
