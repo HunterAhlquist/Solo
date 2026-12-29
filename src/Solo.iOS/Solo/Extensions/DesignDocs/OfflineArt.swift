@@ -428,7 +428,8 @@ final class OfflineArt {
 
     func discard(_ id: UUID) {
         guard var change = changes.first(where: { $0.id == id }) else { return }
-        // This one was itself taken out since: that file was made from what this was made from.
+        // Something was taken out while this was the current one. What counts is what the person saw then,
+        // whichever version they took (`TakenArt.basis`): without this, that is what it was made from.
         if TakenArts.all(scope).contains(where: { $0.art.current.id == id }) { change.taken = change.basis }
         if let upload = change.upload, change.storedFile == nil {
             let courier = theCourier()
