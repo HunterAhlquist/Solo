@@ -289,14 +289,14 @@ Implement them explicitly in `ApiClient`, beside the other extension-seam member
 Per `CLAUDE.md`:
 
 - `build/contract-package.props` `<Version>` → `1.10.0`, with `ContractVersion.Current` in `src/Solo.Shared/Extensibility/ContractVersion.cs` to match (`ContractPackageTests` enforces it). Add a `<para>1.10.0 ...</para>` to its remarks: both halves changed.
-- Every `HunterAhlquist.Solo.*` reference → `1.10.0`: `samples/HelloExtension`, `extensions/Mcp`, `extensions/Roadmap` and `templates/content/`. `build/pack-contract.sh` enforces it.
+- Every `HunterAhlquist.Solo.*` reference → `1.10.0`: `samples/HelloExtension`, `extensions/AI`, `extensions/Roadmap` and `templates/content/`. `build/pack-contract.sh` enforces it.
 - `templates/Solo.Templates.csproj` `<Version>` → `1.10.0`, because the template's major.minor has to match the contract's. Run `build/pack-templates.sh`.
 - `docs/writing-extensions.md`: a "Contract 1.10" section in the style of the 1.8 one, covering client-sent messages, editor actions, link providers, binary calls and `blob:` images.
 - `site/extensions/reference.md` (the version table), `site/extensions/index.md` ("describes contract 1.10"), and the package versions in `site/extensions/client.md`, `server.md` and `first-extension.md`.
 - `docs/extension-plan.md`: a short dated "Update: contract 1.10" note recording why client-sent messages go through a per-extension handler, rather than letting extensions map their own WebSocket or hub. That alternative is in the review's contract table: every live extension would then solve sign-in and reconnects again.
 - **Don't push an `sdk-v1.10.0` or `templates-v1.10.0` tag.** Publishing to nuget.org is permanent. Only Hunter does that.
 
-**Done when:** `dotnet test Solo.slnx` is green, `build/pack-contract.sh` and `build/pack-templates.sh` succeed, and `dotnet test` passes for `extensions/Mcp/Solo.Mcp.slnx` and `extensions/Roadmap/Solo.Roadmap.slnx` on 1.10.
+**Done when:** `dotnet test Solo.slnx` is green, `build/pack-contract.sh` and `build/pack-templates.sh` succeed, and `dotnet test` passes for `extensions/AI/Solo.AI.slnx` and `extensions/Roadmap/Solo.Roadmap.slnx` on 1.10.
 
 ---
 

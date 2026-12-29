@@ -18,7 +18,7 @@ src/Solo.iOS            native SwiftUI client for iPhone, iPad and Mac, with its
                         build to the release as a notarized .dmg
 tests/                  Solo.Data.Tests, Solo.Api.Tests, Solo.Client.Tests, plus the harnesses
                         (Solo.Api.Testing, Solo.Client.Testing) and the fixture extension
-extensions/Mcp          an EXTENSION, not core — the reference example (Solo.Mcp.slnx)
+extensions/AI           an EXTENSION, not core — the MCP server; the reference example (Solo.AI.slnx)
 extensions/Roadmap      an EXTENSION, not core — timelines; uses every 1.3–1.6 seam (Solo.Roadmap.slnx)
 samples/HelloExtension  an EXTENSION built from the NuGet contract packages alone (not in Solo.slnx)
 templates/              the `dotnet new` template package that scaffolds an extension (not in Solo.slnx)
@@ -33,7 +33,7 @@ A `v<version>` tag releases the whole train — server image, desktop installers
 
 `templates/` is published as `HunterAhlquist.Solo.Templates`, the `dotnet new` / Visual Studio / Rider template for a new extension. Its version is its own, in `templates/Solo.Templates.csproj`, but its major.minor has to be the contract's. `build/pack-templates.sh` (after `build/pack-contract.sh`) packs it and builds an extension from each combination of its options; run it after changing anything under `templates/`. The template's sources use `SoloExtension-CSharp` where a project name goes and `SoloExtension_CSharp` where a namespace goes — the engine replaces them separately, so don't "fix" one into the other. A `templates-v<version>` tag publishes it through the same workflow, and is just as permanent.
 
-Build and test core: `dotnet build Solo.slnx` / `dotnet test Solo.slnx`. An extension: `build/pack-contract.sh` first — its output in `artifacts/nuget` is the only source `extensions/nuget.config` allows for the contract packages, published copies on nuget.org included — then `dotnet test extensions/Mcp/Solo.Mcp.slnx`. Run the script again after changing the contract. Integration tests need Docker (Testcontainers Postgres). To run and drive the app locally, use the `verify` skill.
+Build and test core: `dotnet build Solo.slnx` / `dotnet test Solo.slnx`. An extension: `build/pack-contract.sh` first — its output in `artifacts/nuget` is the only source `extensions/nuget.config` allows for the contract packages, published copies on nuget.org included — then `dotnet test extensions/AI/Solo.AI.slnx`. Run the script again after changing the contract. Integration tests need Docker (Testcontainers Postgres). To run and drive the app locally, use the `verify` skill.
 
 ---
 
@@ -60,7 +60,7 @@ The one rule that catches the common failure:
 >
 > The test is removability: uninstall the package and the instance should lose that feature and nothing else. Delete its folder under `extensions/` and core still builds and its tests still pass — no core project knows the extension exists.
 
-**`extensions/Mcp` (`Solo.Mcp` + `Solo.Mcp.Client`) is the reference example.** A complete extension with its own schema and migrations, namespaced endpoints, an authentication scheme, a client page, static content, and a CI-built package. Read it before writing a new one; its csproj comments explain each constraint at the point it applies.
+**`extensions/AI` (`Solo.AI` + `Solo.AI.Client`) is the reference example.** A complete extension with its own schema and migrations, namespaced endpoints, an authentication scheme, a client page, static content, and a CI-built package. Read it before writing a new one; its csproj comments explain each constraint at the point it applies.
 
 Things that will silently not work if you get them wrong:
 

@@ -66,10 +66,10 @@ start in core intending to extract later.
 
 ## Reference package
 
-**`extensions/Mcp`** (`Solo.Mcp` + `Solo.Mcp.Client`, with `Solo.Mcp.slnx`) is the
+**`extensions/AI`** (`Solo.AI` + `Solo.AI.Client`, with `Solo.AI.slnx`) is the
 worked example: own schema and migrations, namespaced endpoints, its own
 authentication scheme, a client page with static content, tests that load the
-package into the real host, packaged by `build/pack-mcp-extension.sh`. Its
+package into the real host, packaged by `build/pack-ai-extension.sh`. Its
 csproj comments explain each constraint where it applies. Read it before writing
 a new extension.
 

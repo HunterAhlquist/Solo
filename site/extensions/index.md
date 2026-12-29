@@ -88,7 +88,7 @@ dotnet nuget add source "$PWD/artifacts/nuget" --name solo-contract
 | Example | What it shows |
 |---|---|
 | [`samples/HelloExtension`](https://github.com/HunterAhlquist/Solo/tree/main/samples/HelloExtension) | The smallest extension with the two halves. [Your first extension](first-extension.md) builds it. |
-| [`extensions/Mcp`](https://github.com/HunterAhlquist/Solo/tree/main/extensions/Mcp) | A full extension: its own schema and migrations, endpoints, an authentication scheme, a page, static content and an audit contributor. |
+| [`extensions/AI`](https://github.com/HunterAhlquist/Solo/tree/main/extensions/AI) | A full extension: its own schema and migrations, endpoints, an authentication scheme, a page, static content and an audit contributor. |
 | [`extensions/Roadmap`](https://github.com/HunterAhlquist/Solo/tree/main/extensions/Roadmap) | An extension that uses most client contributions: sidebar sections, the task drawer, the task picker, menus, live updates and a settings panel. |
 
 ## In this section

@@ -6,7 +6,7 @@ that is the point.
 
 | Folder | Package | Solution |
 |---|---|---|
-| [Mcp](Mcp) | `solo-mcp` — the MCP server, and the reference extension | `Solo.Mcp.slnx` |
+| [AI](AI) | Solo AI, packaged as `solo-mcp` — the MCP server, and the reference extension | `Solo.AI.slnx` |
 | [Roadmap](Roadmap) | `solo-roadmap` — timelines | `Solo.Roadmap.slnx` |
 
 Both build the way a third-party extension does: the server half against the
@@ -18,8 +18,8 @@ repository builds against the contract beside it and not a published one:
 
 ```sh
 build/pack-contract.sh                      # again after changing the contract
-dotnet test extensions/Mcp/Solo.Mcp.slnx
-build/pack-mcp-extension.sh                 # → artifacts/solo-mcp-<version>.zip
+dotnet test extensions/AI/Solo.AI.slnx
+build/pack-ai-extension.sh                 # → artifacts/solo-mcp-<version>.zip
 ```
 
 The test projects are the exception to "nothing from `src/`". They load the

@@ -1,0 +1,15 @@
+{
+  "id": "mcp",
+  "name": "Solo AI",
+  "version": "1.7.0",
+  "soloApiVersion": ">=1.7 <2.0",
+  "soloClientVersion": ">=1.2 <2.0",
+  "server": "server/Solo.AI.dll",
+  "client": "client/Solo.AI.Client.dll",
+  "schema": "ext_mcp",
+  "nav": [
+    { "route": "/mcp", "label": "MCP access", "icon": "Robot" }
+  ],
+  "hooks": [],
+  "failOpen": false
+}

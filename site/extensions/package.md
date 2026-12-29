@@ -52,7 +52,7 @@ cp content/* pkg/content/
 
 An extension from the [project template](template.md#make-the-package) has a `pack.proj` file that does these steps: `dotnet build pack.proj`.
 
-Keep the version in the manifest equal to the version of your two projects. The scripts for the bundled extensions, such as [`build/pack-mcp-extension.sh`](https://github.com/HunterAhlquist/Solo/blob/main/build/pack-mcp-extension.sh), stop when these versions are different.
+Keep the version in the manifest equal to the version of your two projects. The scripts for the bundled extensions, such as [`build/pack-ai-extension.sh`](https://github.com/HunterAhlquist/Solo/blob/main/build/pack-ai-extension.sh), stop when these versions are different.
 
 ## Install
 
@@ -119,7 +119,7 @@ A disabled extension answers with status `503` and the reason.
 
 The bundled extensions have test projects that load the package into the real Solo host. They are the pattern to copy:
 
-- [`extensions/Mcp/Solo.Mcp.Tests`](https://github.com/HunterAhlquist/Solo/tree/main/extensions/Mcp/Solo.Mcp.Tests)
+- [`extensions/AI/Solo.AI.Tests`](https://github.com/HunterAhlquist/Solo/tree/main/extensions/AI/Solo.AI.Tests)
 - [`extensions/Roadmap/Solo.Roadmap.Tests`](https://github.com/HunterAhlquist/Solo/tree/main/extensions/Roadmap/Solo.Roadmap.Tests)
 
 These tests reference projects in `src/`, so they need a checkout of the Solo repository. They use Testcontainers, so they also need Docker.

@@ -346,6 +346,6 @@ services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, MyHandler>("
 services.AddSingleton<IStartupFilter, MyMiddlewareFilter>();
 ```
 
-An extension needs this when it issues its own type of credential. The MCP extension does this for its tokens. See [`extensions/Mcp/Solo.Mcp/Auth`](https://github.com/HunterAhlquist/Solo/tree/main/extensions/Mcp/Solo.Mcp/Auth).
+An extension needs this when it issues its own type of credential. The Solo AI extension does this for its tokens. See [`extensions/AI/Solo.AI/Auth`](https://github.com/HunterAhlquist/Solo/tree/main/extensions/AI/Solo.AI/Auth).
 
 If your extension issues credentials, also register a [credential issuer](hooks-and-events.md#credentials-that-you-issue). Then **Sign out everywhere** revokes them.

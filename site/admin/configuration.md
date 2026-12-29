@@ -48,11 +48,11 @@ A variable name uses two underscores between its parts, for example `Auth__Clien
 | `RateLimiting__Api__TokensPerPeriod` | `100` | The number of API requests that a caller gets back in each period. |
 | `RateLimiting__Api__PeriodSeconds` | `10` | The length of that period, in seconds. |
 
-The MCP extension adds one setting:
+The Solo AI extension adds one setting:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `Mcp__ApiBaseUrl` | The listen address | The address at which the MCP extension reaches the Solo API. |
+| `Mcp__ApiBaseUrl` | The listen address | The address at which it reaches the Solo API. |
 
 Set `Extensions__ApiBaseUrl` or `Mcp__ApiBaseUrl` only when the container cannot connect to its own listen address.
 

@@ -276,13 +276,13 @@ the extension is still loaded.
 
 ### MCP server (bundled extension)
 
-**`solo-mcp`** ([extensions/Mcp](extensions/Mcp)) lets an LLM client read and edit Solo's boards. It is a package like any
+**`solo-mcp`** ([extensions/AI](extensions/AI)) lets an LLM client read and edit Solo's boards. It is a package like any
 other, not part of the image: download `solo-mcp-<version>.zip` from the
 [releases](../../releases), copy it into the extensions directory, and restart.
-`build/pack-mcp-extension.sh` builds the same archive locally.
+`build/pack-ai-extension.sh` builds the same archive locally.
 
-The package carries both halves: the server ([Solo.Mcp](extensions/Mcp/Solo.Mcp)) and
-the pages ([Solo.Mcp.Client](extensions/Mcp/Solo.Mcp.Client)), whose **MCP access**
+The package carries both halves: the server ([Solo.AI](extensions/AI/Solo.AI)) and
+the pages ([Solo.AI.Client](extensions/AI/Solo.AI.Client)), whose **MCP access**
 entry appears in the sidebar once the extension is installed. Each person
 generates their own token there and pastes the connection snippet the page
 produces into Claude Code, Claude Desktop, Cursor, VS Code or any other MCP
@@ -402,7 +402,7 @@ contract:
 
 ```sh
 build/pack-contract.sh
-dotnet test extensions/Mcp/Solo.Mcp.slnx
+dotnet test extensions/AI/Solo.AI.slnx
 dotnet test extensions/Roadmap/Solo.Roadmap.slnx
 ```
 

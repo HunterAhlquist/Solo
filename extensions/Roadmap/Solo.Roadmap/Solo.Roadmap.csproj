@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- The Roadmaps extension's server half: roadmaps, their entries and the
-       timeline settings, in its own ext_roadmap schema. Built the way Solo.Mcp is —
+       timeline settings, in its own ext_roadmap schema. Built the way Solo.AI is —
        it references the contract package and nothing from src/, reads core only
        through ISoloQuery, and never writes a core row. Task dates are set by the
        client half through core's own schedule endpoint.
@@ -21,7 +21,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Pinned and kept private for the reasons in Solo.Mcp.csproj. The host's
+    <!-- Pinned and kept private for the reasons in Solo.AI.csproj. The host's
          copy reaches Solo.Roadmap.Tests through Solo.Api; Solo.Roadmap.Data.Tests,
          which has no host, references the package itself. -->
     <PackageReference Include="HunterAhlquist.Solo.Extensibility" Version="1.19.0" PrivateAssets="all" />

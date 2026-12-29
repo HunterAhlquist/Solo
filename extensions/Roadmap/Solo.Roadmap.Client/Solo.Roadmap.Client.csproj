@@ -3,7 +3,7 @@
   <!-- The Roadmaps extension's client half: the sidebar section, the timeline
        page, the task view's roadmap chips and the Admin settings panel. Packaged
        under client/ and loaded by the browser after sign-in (see Solo.Client's
-       ExtensionLoader), like Solo.Mcp.Client.
+       ExtensionLoader), like Solo.AI.Client.
 
        References only the Solo.Shared contract package, Components.Web and
        MudBlazor — never Solo.Extensibility, whose ASP.NET Core and EF Core
@@ -28,7 +28,7 @@
     <SupportedPlatform Include="browser" />
     <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.16" />
     <PackageReference Include="MudBlazor" Version="9.12.0" />
-    <!-- Pinned and kept private for the reasons in Solo.Mcp.csproj; Solo.Client
+    <!-- Pinned and kept private for the reasons in Solo.AI.csproj; Solo.Client
          supplies the host's copy to Solo.Roadmap.Tests. -->
     <PackageReference Include="HunterAhlquist.Solo.Shared" Version="1.19.0" PrivateAssets="all" />
   </ItemGroup>

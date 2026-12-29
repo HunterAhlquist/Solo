@@ -6,7 +6,7 @@ The recipe for building one. For *why* the system is shaped this way — the tru
 >
 > The test is removability: uninstall the package and the instance loses that feature and nothing else. The bundled extensions live under `extensions/`, each its own solution outside `Solo.slnx`, so deleting one's folder leaves core building and its tests passing — no core project knows it exists.
 
-**`extensions/Mcp` (`Solo.Mcp` + `Solo.Mcp.Client`) is the worked reference.** A complete extension: own schema and migrations, namespaced endpoints, its own authentication scheme, a client page with static content, packaged by `build/pack-mcp-extension.sh` and released by CI. Read it alongside this guide — its csproj comments explain each constraint where it bites.
+**`extensions/AI` (`Solo.AI` + `Solo.AI.Client`) is the worked reference.** A complete extension: own schema and migrations, namespaced endpoints, its own authentication scheme, a client page with static content, packaged by `build/pack-ai-extension.sh` and released by CI. Read it alongside this guide — its csproj comments explain each constraint where it bites.
 
 An extension can add four things, in any combination:
 
@@ -293,7 +293,7 @@ A Razor Class Library. Its `@page` routes join the app's router automatically, a
 
 **Version your `content/` URLs** (`?v=` plus your package version) when the files change with your client code, as a script your pages call into does. The host sends them without cache headers, but a proxy in front of it may add its own, and the desktop app's cache survives a restart. An unversioned URL can then pair a new page with an old script. `Solo.Roadmap.Client`'s `RoadmapApi.Content` does this.
 
-**Don't put a stylesheet in `<HeadContent>`.** Only one `HeadContent` renders at a time, and the host's theme provider already uses it for the theme's font and stylesheet links — a page's own replaces them, and the instance theme vanishes from the whole app while that page is open. Render the `<link rel="stylesheet">` directly in the page markup instead (`Solo.Mcp.Client`'s `McpAccess.razor`), or append it once from a JS module (`ensureStyles` in `Solo.Roadmap`'s `content/roadmap.js`). `<PageTitle>` is fine; it is a separate outlet.
+**Don't put a stylesheet in `<HeadContent>`.** Only one `HeadContent` renders at a time, and the host's theme provider already uses it for the theme's font and stylesheet links — a page's own replaces them, and the instance theme vanishes from the whole app while that page is open. Render the `<link rel="stylesheet">` directly in the page markup instead (`Solo.AI.Client`'s `McpAccess.razor`), or append it once from a JS module (`ensureStyles` in `Solo.Roadmap`'s `content/roadmap.js`). `<PageTitle>` is fine; it is a separate outlet.
 
 **`content/` is served anonymously; the assembly is not.** A `<link>` or `<img>` carries no `Authorization` header, so the host has no way to authenticate a subresource fetch — put nothing in `content/` you would not hand to a stranger, since it is a static file in a package anyone holding the package already has. The inventory and the client assembly are authenticated, so neither is reachable without a signed-in user.
 
@@ -312,7 +312,7 @@ services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, MyHandler>("
 services.AddSingleton<IStartupFilter, MyMiddlewareFilter>();
 ```
 
-`extensions/Mcp/Solo.Mcp/Auth/` does exactly this so an MCP credential authenticates early enough for core's `CurrentUserMiddleware` to resolve the user from it. Prefer this over post-configuring core's OIDC forward selector by scheme name, which couples the package to core's setup.
+`extensions/AI/Solo.AI/Auth/` does exactly this so an MCP credential authenticates early enough for core's `CurrentUserMiddleware` to resolve the user from it. Prefer this over post-configuring core's OIDC forward selector by scheme name, which couples the package to core's setup.
 
 ## 11. Package and install
 
@@ -324,7 +324,7 @@ roadmap.zip
 └── content/                  optional static assets
 ```
 
-**"Private dependencies" means yours alone.** The instance supplies `Solo.Shared`, `Solo.Extensibility`, MudBlazor, ASP.NET Core, EF Core and Npgsql, and a package's own copy of any of them is never the one that runs. A build's output folder contains all of them, so copy out your own assemblies rather than zipping the folder — `build/pack-mcp-extension.sh` filters the same list.
+**"Private dependencies" means yours alone.** The instance supplies `Solo.Shared`, `Solo.Extensibility`, MudBlazor, ASP.NET Core, EF Core and Npgsql, and a package's own copy of any of them is never the one that runs. A build's output folder contains all of them, so copy out your own assemblies rather than zipping the folder — `build/pack-ai-extension.sh` filters the same list.
 
 The instance decides for whole families of names, `System.*` and `Microsoft.Extensions.*` among them. From contract 1.19, a library in one of those that the instance *doesn't* have, `Microsoft.Extensions.AI` for example, is taken from the package. The instance goes by name alone: if it has the library at any version, that is the one you get, and a package built against a newer one fails to load. So check the version of everything your library brings with it against what the instance ships.
 
@@ -354,7 +354,7 @@ curl -H "Authorization: Bearer $SOLO_TOKEN" \
 \dt ext_roadmap.*           -- your tables + your own __EFMigrationsHistory
 ```
 
-**Read `extensions/Mcp` for a real one.** It is a complete extension — schema, migrations, endpoints, its own auth scheme, a client page, static content, CI packaging — and its csproj comments explain each constraint where it applies.
+**Read `extensions/AI` for a real one.** It is a complete extension — schema, migrations, endpoints, its own auth scheme, a client page, static content, CI packaging — and its csproj comments explain each constraint where it applies.
 
 `tests/Solo.Extension.Fixture/` is the other working package, but it is a *test* fixture: a server half with a one-page client half beside it (`tests/Solo.Extension.Fixture.Client/`), and its hook deliberately misbehaves on an `X-Fixture-Hook` header to exercise reject/throw/timeout paths. Copy its structure if you like; don't copy that behavior.
 
@@ -386,7 +386,7 @@ A client component marked `[TaskDetailExtension]` (from
 `OnChanged` after saving so the host refreshes the task's concurrency version.
 Each contribution has an error boundary; only loaded extension assemblies can
 contribute. Eligibility and authorization still belong in your extension API.
-`Solo.Mcp.Client/LlmWork.razor` is the example.
+`Solo.AI.Client/LlmWork.razor` is the example.
 
 Use the keyed `IExtensionFieldStore` with `[FromKeyedServices("your-id")]`.
 `SetVersionedAsync` takes the core entity version and throws
@@ -408,7 +408,7 @@ DbContext crosses this contract, and no core migration is needed.
 are returned in `AuditEntryDto.Annotations`, keyed by the host using the
 extension's id, and rendered by the audit UI. Read failures are logged and do
 not hide the core audit page. Disabled or uninstalled contributors do not run.
-The MCP extension's `McpAuditContributor` and `ext_mcp.AuditAttributions` show the
+The Solo AI extension's `McpAuditContributor` and `ext_mcp.AuditAttributions` show the
 pattern; removing MCP removes these annotations from the UI while preserving
 core audit history.
 
