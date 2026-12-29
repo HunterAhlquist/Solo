@@ -40,6 +40,7 @@ import Testing
         let text = """
         # Thsi headng
         A wrd in **bld**, `cde`, [labl](https://exmaple.com/pth "titl"), <https://bre.exmaple.com> and [[Nte|shwn]].
+        Or [[Othre nmae]] aftr, and [[Plce#Hedng|ther]].
 
         ![[skt/Arna.sketch]] ![altt](pth/Hro.png)
 
@@ -48,8 +49,8 @@ import Testing
         ```
         <dvi>hlo</dvi>
         """
-        let words = ["Thsi", "headng", "wrd", "bld", "labl", "shwn"]
-        let rest = ["cde", "exmaple.com/pth", "bre.exmaple", "Arna", "Hro", "swfit", "lte", "dvi"]
+        let words = ["Thsi", "headng", "wrd", "bld", "labl", "shwn", "aftr", "ther"]
+        let rest = ["Nte", "Othre", "nmae", "Plce", "Hedng", "cde", "exmaple.com/pth", "bre.exmaple", "Arna", "Hro", "swfit", "lte", "dvi"]
         #expect(spelled(words + rest, in: text) == words)
     }
 
@@ -59,9 +60,10 @@ import Testing
         |---|---|
         | `cde` wrng | [labl](docs/pge.md) ![[Arna.sketch]] |
         | ``a ` tck`` aftr | <https://exmaple.com> lst |
+        | [[Othre]] thn | [[Plce\\|ther]] |
         """
-        let words = ["Nme", "Whre", "wrng", "labl", "aftr", "lst"]
-        #expect(spelled(words + ["cde", "pge", "Arna", "tck", "exmaple"], in: text) == words)
+        let words = ["Nme", "Whre", "wrng", "labl", "aftr", "lst", "thn", "ther"]
+        #expect(spelled(words + ["cde", "pge", "Arna", "tck", "exmaple", "Othre", "Plce"], in: text) == words)
     }
 
     @Test func anAddressWrittenOutIsNotSpelled() {
@@ -75,7 +77,7 @@ import Testing
     }
 
     /// It is asked with every few keys, about notes anybody in the project can have written.
-    @Test(arguments: ["`", "``a", "](", "[a]", "a@", "aaaa", "www.", "a:", "|`a", "http://"])
+    @Test(arguments: ["`", "``a", "](", "[a]", "a@", "aaaa", "www.", "a:", "|`a", "http://", "[[", "[[a|", "![["])
     func whatIsNotSpelledIsFoundQuickly(_ piece: String) {
         let text = "| a |\n|---|\n| " + String(repeating: piece, count: 20_000) + " |\n\n" + String(repeating: piece, count: 20_000)
         let started = ContinuousClock.now

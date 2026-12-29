@@ -212,8 +212,6 @@ nonisolated struct LiveMarkdown {
     /// still underline a heading. As the web editor has it (`startedBullet` in `markdown.js`).
     nonisolated(unsafe) private static let startedBullet = regex(#"^ {0,3}-[ \t]*$"#)
     nonisolated(unsafe) private static let quoteMark = regex(#"^ {0,3}(?:>[ \t]?)+"#)
-    nonisolated(unsafe) private static let wikiEmbed = regex(#"!\[\[([^\]\n]+)\]\]"#)
-    nonisolated(unsafe) private static let wiki = regex(#"(?<!!)\[\[([^\]\n]+)\]\]"#)
     nonisolated(unsafe) private static let highlight = regex(#"(?<!=)==(?=[^\s=])([^\n]+?)(?<=[^\s=])==(?!=)"#)
     /// A task item's marker: the list's own, then the box.
     nonisolated(unsafe) private static let task = regex(#"^(?:[-*+]|\d{1,9}[.)])[ \t]+(\[[ xX]\])(?=[ \t])"#)
@@ -240,8 +238,38 @@ nonisolated struct LiveMarkdown {
         return found
     }
 
-    /// What in the note isn't words, and has no spelling to be wrong: code, the names of
-    /// embeds, addresses, and what else is only there as Markdown.
+    private static let linkEnd = CharacterSet(charactersIn: "]\n")
+
+    /// Every `[[link]]` on one line, or every `![[embed]]`, with what is between its brackets.
+    ///
+    /// Looked for by hand: a pattern reads on to the end of the line again from each `[[` that
+    /// nothing closes, and a line of those, which anybody in the project can write, stopped the editor.
+    private func bracketed(embeds: Bool) -> [(range: NSRange, inner: NSRange)] {
+        let opening = embeds ? "![[" : "[["
+        let length = (opening as NSString).length
+        var out: [(range: NSRange, inner: NSRange)] = []
+        var from = 0
+        while from < source.length {
+            let open = source.range(of: opening, options: .literal, range: NSRange(location: from, length: source.length - from))
+            guard open.location != NSNotFound else { break }
+            if !embeds, open.location > 0, source.character(at: open.location - 1) == 33 {
+                from = open.location + 1
+                continue
+            }
+            let start = open.location + length
+            let end = source.rangeOfCharacter(from: Self.linkEnd, options: .literal, range: NSRange(location: start, length: source.length - start))
+            guard end.location != NSNotFound else { break }
+            // Any other opening before this end has the same one, and fares no better.
+            from = NSMaxRange(end)
+            guard end.location > start, from < source.length, source.character(at: end.location) == 93, source.character(at: from) == 93 else { continue }
+            from += 1
+            out.append((NSRange(location: open.location, length: from - open.location), NSRange(location: start, length: end.location - start)))
+        }
+        return out
+    }
+
+    /// What in the note isn't words, and has no spelling to be wrong: code, addresses, the names
+    /// of embeds and of the notes linked to, and what else is only there as Markdown.
     func unspelled() -> [NSRange] {
         // With all of it selected all its syntax is on show, and an embed is its text and not a row.
         let full = NSRange(location: 0, length: source.length)
@@ -253,6 +281,13 @@ nonisolated struct LiveMarkdown {
             case .table: out += Self.inCell.matches(in: string, range: span.range).map(\.range)
             default: break
             }
+        }
+        // The note a link leads to goes by its name as it is, right or wrong: corrected, it would
+        // lead nowhere. What the link is shown as instead is words.
+        for match in bracketed(embeds: false) {
+            let pipe = source.range(of: "|", options: [], range: match.range)
+            let end = pipe.location == NSNotFound ? NSMaxRange(match.range) : NSMaxRange(pipe)
+            out.append(NSRange(location: match.range.location, length: end - match.range.location))
         }
         for match in Self.address.matches(in: string, range: full) {
             // Of a reference only where it leads: what it is called is words.
@@ -478,8 +513,8 @@ nonisolated struct LiveMarkdown {
         }
 
         // What a note adds to Markdown, outside code.
-        for match in Self.wikiEmbed.matches(in: string, range: full) where !inCode(match.range) {
-            embeds.append((match.range, source.substring(with: match.range(at: 1))))
+        for match in bracketed(embeds: true) where !inCode(match.range) {
+            embeds.append((match.range, source.substring(with: match.inner)))
         }
         // A line holding only embeds is a row of pictures; anywhere else an embed is text.
         var rows = Set<Int>()
@@ -499,8 +534,8 @@ nonisolated struct LiveMarkdown {
             !inCode(range) && !taken.contains { NSIntersectionRange($0, range).length > 0 }
         }
 
-        for match in Self.wiki.matches(in: string, range: full) where free(match.range) {
-            let inner = match.range(at: 1)
+        for match in bracketed(embeds: false) where free(match.range) {
+            let inner = match.inner
             // `[[Note|shown as]]` reads as "shown as"; `[[Note]]` as "Note".
             let pipe = source.range(of: "|", options: [], range: inner)
             let named = pipe.location == NSNotFound ? inner : NSRange(location: inner.location, length: pipe.location - inner.location)
