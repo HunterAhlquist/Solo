@@ -164,7 +164,8 @@ public sealed class AssistantSettingsController(
         {
             Provider = request.Provider,
             Address = request.Provider == AssistantProvider.Compatible ? request.Address?.Trim() : null,
-            Model = request.Model?.Trim() ?? "",
+            // Without line breaks, because it is logged, and could be made to look like an entry of its own.
+            Model = request.Model?.ReplaceLineEndings("").Trim() ?? "",
             ContextTokens = request.Provider == AssistantProvider.Compatible ? request.ContextTokens : null,
             DailyTokens = request.DailyTokens,
             ExcludedProjectIds = (request.ExcludedProjectIds ?? []).Distinct().ToArray(),
