@@ -1,5 +1,5 @@
 import { artPanel,artPreview,artRow,fileSize } from './art.js';
-import { artFiles,artId,openArt } from '../offline/art.js';
+import { ELSEWHERE,artFiles,artId,openArt } from '../offline/art.js';
 
 // Art open in an app of the person's own (docs: the desktop shell's editFile, which keeps the file,
 // opens it and says when it was saved). Every save there becomes the art's version here, whatever
@@ -83,7 +83,7 @@ export class ArtEdits {
         return save.done;
     }
     async send(edit,signal) {
-        let tag=tagOf(edit),files,file,preview,source=null,picture=null;const {hash,size}=edit.changed,started=new Map(),pending=new Set();
+        let tag=tagOf(edit),files,file,preview,source=null,picture=null,posting=false,unheard=false;const {hash,size}=edit.changed,started=new Map(),pending=new Set();
         const ui=artRow(tag.title??edit.name),say=(text,share)=>{ui.state.textContent=text;if(share===undefined)ui.bar.removeAttribute('value');else ui.bar.value=share;};
         ui.cancel.hidden=true;signal.addEventListener('abort',()=>ui.row.remove(),{once:true});
         const store=async(blob,name,progress)=>{
@@ -101,28 +101,38 @@ export class ArtEdits {
                     }
                     // The save before this one may have settled what it is based on.
                     const latest=(await this.native.list()).find(e=>e.id===edit.id);if(!latest)return;tag=tagOf(latest);
-                    const art=(await this.ask('GET',this.root(tag))).art.find(a=>a.id===artId(tag.artId));
+                    let art=(await this.ask('GET',this.root(tag))).art.find(a=>a.id===artId(tag.artId));
                     if(!art)throw Object.assign(new Error('This concept art was deleted. Your file is still open in its app; save it somewhere else to keep it.'),{status:404});
                     files??=await this.files(tag.vaultId);
                     if(!files)throw Object.assign(new Error('This instance has no file storage.'),{status:409});
+                    const post=({file,preview,basis,again})=>this.ask('POST',`${this.root(tag)}/${art.id}/versions`,{fileId:file,previewFileId:preview,baseVersionId:basis,again});
+                    // An earlier save was sent and its answer never came. The instance knows the file again if it has it, so asking once
+                    // more says what became of it; what this one is made from isn't known before that.
+                    if(tag.trying&&tag.trying.file!==source){
+                        let answer=null;
+                        if(!files.local)try{answer=await post(tag.trying);}catch(error){if(error.status!==400)throw error;}
+                        tag=await this.landed(edit,tag,answer,tag.trying);art=answer??art;signal.throwIfAborted();
+                    }
                     source??=await store(file,edit.name,files.local?undefined:(done,total)=>done?say(`${fileSize(done)} of ${fileSize(total)}`,done/total):say(`Uploading ${fileSize(size)}…`));
                     const basis=artId(tag.basis),from=[art.current,...art.conflicts].find(v=>v.id===basis)??art.current;
                     // Asking for a picture at every save would be unbearable, so the one there is stays.
                     if(preview)picture??=await store(preview,'preview.'+(preview.type.split('/')[1]??'png'));else picture=from.previewFileId??null;
                     say('Finishing…');signal.throwIfAborted();
-                    const again=!!tag.since&&(tag.beside||Date.now()-tag.since<SITTING);
-                    const result=await this.ask('POST',`${this.root(tag)}/${art.id}/versions`,{fileId:source,previewFileId:picture,baseVersionId:basis,again});
-                    // Someone may have put another in its place before the answer came. That one is still to be seen, and isn't gone on from.
-                    const own=result.conflicts.find(v=>v.fileId===source),made=own??(result.current.fileId===source?result.current:null);
-                    await this.native.sent(edit.id,hash,JSON.stringify({...tag,artId:result.id,title:result.title,basis:artId(made?.id??basis),since:again&&!tag.beside?tag.since:Date.now(),beside:!!own}));
-                    dispatchEvent(new CustomEvent('solo-docs-art',{detail:{vaultId:tag.vaultId,path:result.path}}));
-                    if(own&&!tag.beside)await this.bridge.invokeMethodAsync('EditProblem',`Someone else replaced “${result.title}” while you were working on it. Both versions are kept. Open it to choose one.`);
+                    const attempt=tag.trying??{file:source,preview:picture,basis,again:!!tag.since&&(tag.beside||Date.now()-tag.since<SITTING)};
+                    // What is kept on this device first is never in doubt.
+                    if(!tag.trying&&!files.local){tag={...tag,trying:attempt};await this.native.tag(edit.id,JSON.stringify(tag));}
+                    posting=true;const result=await post(attempt);posting=false;
+                    await this.landed(edit,tag,result,attempt,hash);
                     if(!preview&&picture&&!this.told.has(edit.id)){this.told.add(edit.id);await this.bridge.invokeMethodAsync('EditNotice',`“${result.title}” is saved. Its picture in the note stays as it was, because Solo can’t read one from this type of file.`);}
                     return;
                 }catch(error){
-                    if(signal.aborted||this.disposed)return;
                     // The app is in front, not Solo: what may pass by itself is tried again without being told to.
-                    const refused=error.status>=400&&error.status<500&&error.status!==429;if(refused){source=null;picture=null;}
+                    const refused=error.status>=400&&error.status<500&&![408,429].includes(error.status);
+                    // Refused the first time it was sent, nothing came of it. Refused only after an answer was lost, something may have.
+                    if(posting&&refused&&!unheard){tag={...tag,trying:undefined};await this.native.tag(edit.id,JSON.stringify(tag)).catch(()=>{});}
+                    // Only now, and with nothing to wait for after it: a save that took this one's place meanwhile is waiting for it to end.
+                    if(signal.aborted||this.disposed)return;
+                    unheard=!refused&&(posting||unheard);posting=false;if(refused){source=null;picture=null;}
                     say(readable(error));ui.row.dataset.failed='';ui.retry.hidden=false;ui.cancel.hidden=false;ui.cancel.textContent='Not now';
                     const go=await new Promise(resolve=>{
                         const timer=refused?0:setTimeout(()=>resolve(true),this.again),settle=value=>{clearTimeout(timer);removeEventListener('online',retry);resolve(value);},retry=()=>settle(true);
@@ -134,6 +144,17 @@ export class ArtEdits {
                 }
             }
         }finally{ui.row.remove();for(const id of pending)Promise.resolve(files?.cancel(id)).catch(()=>{});}
+    }
+    // Notes what an upload became: `answer` is the art after it, or null where that can't be told. `hash` is the save's, when it is this one.
+    async landed(edit,tag,answer,{file,again},hash=null) {
+        // Someone may have put another in its place before the answer came. That one is still to be seen, and isn't gone on from;
+        // nor is what this was made from, which they may have gone back to.
+        const own=answer?.conflicts.find(v=>v.fileId===file),made=own??(answer?.current.fileId===file?answer.current:null);
+        const next={...tag,trying:undefined,artId:answer?.id??tag.artId,title:answer?.title??tag.title,basis:made?.id??ELSEWHERE,since:again&&!tag.beside?tag.since:Date.now(),beside:!!own};
+        if(hash)await this.native.sent(edit.id,hash,JSON.stringify(next));else await this.native.tag(edit.id,JSON.stringify(next));
+        if(answer)dispatchEvent(new CustomEvent('solo-docs-art',{detail:{vaultId:tag.vaultId,path:answer.path}}));
+        if(own&&!tag.beside)await this.bridge.invokeMethodAsync('EditProblem',`Someone else replaced “${next.title}” while you were working on it. Both versions are kept. Open it to choose one.`);
+        return next;
     }
     async renamed({ids}) {
         const now=new Map(ids);

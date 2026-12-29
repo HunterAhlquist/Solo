@@ -150,12 +150,12 @@ import ZIPFoundation
     /// Someone else's came first, so the first replacement is beside it. The second was made
     /// from that, not from theirs, and may not take the place of theirs unseen.
     @Test func afterAConflictTheNextReplacementIsAConflictToo() {
-        let theirs = version(), base = UUID(), stored = UUID()
+        let theirs = version(), stored = UUID()
         let made = art(theirs, conflicts: [version(stored)])
-        var first = change(made.id, basis: base, at: 1)
+        var first = change(made.id, basis: UUID(), at: 1)
         let second = change(made.id, basis: first.id, at: 2)
         first.storedFile = stored
-        #expect(ArtChanges.settled(first, as: made, in: [first, second]).first?.basis == base)
+        #expect(ArtChanges.settled(first, as: made, in: [first, second]).first?.basis == DocArt.elsewhere)
     }
 
     /// Someone put another in its place before the instance answered: that one is still to be seen.
@@ -164,7 +164,10 @@ import ZIPFoundation
         var first = change(made.id, basis: base, at: 1)
         first.storedFile = stored
         #expect(made.version(of: stored) == nil && made.version(of: made.current.fileId) == made.current)
-        #expect(ArtChanges.settled(first, as: made, in: [first, change(made.id, basis: first.id, at: 2)]).first?.basis == base)
+        #expect(ArtChanges.settled(first, as: made, in: [first, change(made.id, basis: first.id, at: 2)]).first?.basis == DocArt.elsewhere)
+        // They may have gone back to the very version it was made from, which the instance would then let the next one replace.
+        let back = art(DocArtVersion(id: base, fileId: UUID(), previewFileId: nil, name: "ogre.kra", size: 5, createdBy: UUID(), createdAt: .now), id: made.id)
+        #expect(ArtChanges.settled(first, as: back, in: [first, change(made.id, basis: first.id, at: 2)]).first?.basis == DocArt.elsewhere)
     }
 
     /// The same of art that was new: there is no version before it to name, and theirs is not it.
@@ -204,8 +207,12 @@ import ZIPFoundation
         #expect(ArtChanges.sendable([second, other, first]).map(\.id) == [other.id])
         #expect(ArtChanges.discarding(first, from: [first, second, other]).map(\.id) == [other.id])
         // A replacement given up leaves the next one made from what it was itself made from.
-        let base = UUID(), replaced = change(id, basis: base, at: 1), later = change(id, basis: replaced.id, at: 2)
+        let base = UUID()
+        var replaced = change(id, basis: base, at: 1)
+        let later = change(id, basis: replaced.id, at: 2)
         #expect(ArtChanges.discarding(replaced, from: [replaced, later]).map(\.basis) == [base])
+        replaced.storedFile = UUID()
+        #expect(ArtChanges.discarding(replaced, from: [replaced, later]).map(\.basis) == [DocArt.elsewhere], "It may have arrived unheard of")
     }
 
     @Test func titlesAreWhatTheInstanceWouldCallThem() {
@@ -316,6 +323,38 @@ import ZIPFoundation
         #expect(!edit.goesOn(start + 11 * 60), "The sitting is counted from its first save, not its last")
         edit.saved("d", as: UUID(), beside: false, now: start + 11 * 60)
         #expect(edit.goesOn(start + 20 * 60))
+    }
+
+    /// The answer to one save is lost, and somebody goes back to the version it was made from
+    /// before the next: asked about once more, the instance shows neither as this person's.
+    @Test func anUnheardUploadIsSettledBeforeTheNextSave() async throws {
+        func version(_ id: UUID = UUID(), _ file: UUID = UUID()) -> DocArtVersion {
+            DocArtVersion(id: id, fileId: file, previewFileId: nil, name: "Boss.psd", size: 1, createdBy: UUID(), createdAt: .now)
+        }
+        func art(_ current: DocArtVersion, _ conflicts: [DocArtVersion] = []) -> DocArt {
+            DocArt(id: UUID(), noteId: UUID(), title: "Boss", path: "Boss.art", current: current, conflicts: conflicts, version: 1, fileName: "Boss.psd")
+        }
+        var start = edit()
+        let trying = ArtAttempt(file: UUID(), preview: nil, basis: start.basis, again: false), mine = version(UUID(), trying.file)
+        start.trying = trying
+        start = try JSONDecoder().decode(ArtEdit.self, from: JSONEncoder().encode(start))
+        #expect(start.trying == trying, "It outlives the app")
+        for (answer, basis, beside) in [(art(version(start.basis)), DocArt.elsewhere, false), (art(mine), mine.id, false), (art(version(), [mine]), mine.id, true)] {
+            var edit = start
+            edit.heard(try await ArtEdit.ask(trying) { #expect($0 == trying); return answer })
+            #expect(edit.basis == basis && edit.beside == beside && edit.trying == nil && edit.sent == "a" && edit.goesOn())
+        }
+        var edit = start
+        edit.heard(nil)
+        #expect(edit.basis == DocArt.elsewhere && edit.trying == nil)
+    }
+
+    @Test func onlyTheInstancesOwnNoSettlesAnUpload() {
+        for status in [400, 403, 404, 409, 413] { #expect(ArtAttempt.isRejected(APIError(status: status))) }
+        for status in [408, 429, 500, 502, 504] { #expect(!ArtAttempt.isRejected(APIError(status: status))) }
+        // It took the file, and what it said of that couldn't be read.
+        #expect(!ArtAttempt.isRejected(DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "cut short"))))
+        #expect(!ArtAttempt.isRejected(CancellationError()))
     }
 
     @Test func besideSomeoneElsesItGoesOnForAsLongAsThatIsOpen() {

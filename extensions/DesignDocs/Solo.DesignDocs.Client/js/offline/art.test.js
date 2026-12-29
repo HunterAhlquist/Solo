@@ -12,7 +12,7 @@ const read=async blob=>new Uint8Array(await blob.arrayBuffer());
 
 // An instance small enough to see through: it keeps files whole and art as the real one answers it.
 function instance({online=true}={}){
-    const server={online,stored:new Map(),art:[],calls:[],opened:[],cut:null,refuse:null,uploads:0};
+    const server={online,stored:new Map(),art:[],calls:[],opened:[],cut:null,refuse:null,uploads:0,sent:new Set(),lose:null};
     const unreachable=()=>Object.assign(new Error("Couldn't reach the instance."),{status:0});
     server.store=(data,type='image/webp')=>{const file=id();server.stored.set(file,new Blob([data],{type}));return file;};
     server.files={
@@ -36,10 +36,10 @@ function instance({online=true}={}){
             let art;
             if(path.includes('/art/notes/')){art={id:id(),noteId:path.split('/').at(-1),title:'Ogre',fileName:'Ogre.psd',path:body.path,current:server.version(body.fileId,body.previewFileId,'Ogre.psd',1),conflicts:[],version:1};server.art.push(art);}
             else{
-                art=server.art.find(a=>a.id===path.split('/').at(-2));if(!art)return {status:404,error:'gone'};const version=server.version(body.fileId,body.previewFileId,'Ogre.psd',1);
+                art=server.art.find(a=>a.id===path.split('/').at(-2));if(!art)return {status:404,error:'gone'};if(server.sent.has(body.fileId))return {status:200,value:structuredClone(art)};server.sent.add(body.fileId);const version=server.version(body.fileId,body.previewFileId,'Ogre.psd',1);
                 if(art.current.id===body.baseVersionId)art.current=version;else art.conflicts.push(version);
             }
-            server.taken?.(art);return {status:200,value:structuredClone(art)};
+            server.taken?.(art);if(server.lose){server.lose(art);server.lose=null;return {status:0};}return {status:200,value:structuredClone(art)};
         }
         return {status:200,value:null};
     };
@@ -125,6 +125,19 @@ test('what a person adds goes before a download, which carries on afterwards',as
     const running=d.settle();await stuck;
     await d.request('POST','/art/notes/'+d.noteId,{fileId:await d.keep(bytes(11)),previewFileId:null});await running;await d.art.running;
     assert.equal(server.art.length,2);assert.ok(await d.art.store.blob(file));assert.ok(server.calls.findIndex(c=>c[1].includes('/art/notes/'))>0);
+});
+
+for(const page of [false,true])test(`a version gone back to while an answer was lost is not written over by ${page?'the open page':'what was queued'}`,async t=>{
+    const server=instance(),d=await device(t,{server}),first=server.version(server.store(bytes(5)),null,'Ogre.psd',5);
+    server.art.push({id:id(),noteId:d.noteId,title:'Ogre',fileName:'Ogre.psd',path:'attachments/x/Ogre.art',current:first,conflicts:[],version:1});await d.settle();
+    const artId=server.art[0].id,replace=async(seed,baseVersionId)=>d.request('POST',`/art/${artId}/versions`,{fileId:await d.keep(bytes(20,seed)),previewFileId:null,baseVersionId});
+    server.online=false;d.session.network=false;const second=await replace(2,first.id);if(!page)await replace(3,second.current.id);
+    // The instance takes the first and its answer is lost. Then someone goes back to what was there before.
+    let lost=false;server.lose=art=>{assert.notEqual(art.current.id,first.id);art.current=first;lost=true;};
+    server.online=true;await d.settle();await d.settle();assert.ok(lost);
+    if(page){await replace(3,second.current.id);await d.settle();}
+    assert.deepEqual(await d.art.ops(d.vaultId),[]);assert.equal(server.art[0].current.id,first.id);
+    assert.equal(server.art[0].conflicts.length,1);assert.deepEqual(await read(server.stored.get(server.art[0].conflicts[0].fileId)),bytes(20,3));
 });
 
 test('a refused upload is kept for the person to decide, holds back what builds on it, and can be exported',async t=>{

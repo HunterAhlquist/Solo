@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ArtEdits } from './edit.js';
 import { artPanel } from './art.js';
+import { ELSEWHERE } from '../offline/art.js';
 
 class Element{
     constructor(){this.children=[];this.dataset={};this.hidden=false;this.attributes={};this.isConnected=true;}
@@ -72,8 +73,9 @@ test("beside someone else's version it goes on as one, and says so once",async t
 test('a version that someone put in its place before the answer came is not gone on from',async t=>{
     const d=desk(t);await d.edits.edit(PLACE,d.art);const ask=d.edits.ask;
     d.edits.ask=async(method,...rest)=>{const answer=await ask(method,...rest);if(method==='POST'){d.art.current={id:'theirs',fileId:'their-file',previewFileId:null};return structuredClone(d.art);}return answer;};
-    d.save('edit-1','one');await d.idle();assert.equal(d.tag('edit-1').basis,'v1');
-    d.save('edit-1','two');await d.idle();assert.equal(d.posted.at(-1).baseVersionId,'v1');
+    d.save('edit-1','one');await d.idle();assert.equal(d.tag('edit-1').basis,ELSEWHERE);
+    // Not even where what they put there is the version it was made from.
+    d.save('edit-1','two');await d.idle();assert.equal(d.posted.at(-1).baseVersionId,ELSEWHERE);
 });
 test('without a picture in the file the one in the note stays, and nothing is asked',async t=>{
     const d=desk(t,{preview:async()=>null});await d.edits.edit(PLACE,d.art);
@@ -83,6 +85,45 @@ test('without a picture in the file the one in the note stays, and nothing is as
 test('what fails for want of a connection is tried again by itself, without a second upload',async t=>{
     const d=desk(t,{refuse:[Object.assign(new Error('Offline'),{status:0})]});await d.edits.edit(PLACE,d.art);
     d.save('edit-1','one');await d.idle();assert.equal(d.posted.length,2);assert.equal(d.stored.length,2);assert.equal(d.files.get('edit-1').changed,null);
+});
+// An instance that keeps every version, knows a file it has again, and loses its answers when told to.
+function forgetful(d){
+    const all=[],lost=[];let next=1;d.lose=0;d.versions=all;
+    d.edits.ask=async(method,path,body)=>{
+        if(method==='GET')return {art:[structuredClone(d.art)]};d.posted.push(body);
+        if(!all.some(v=>v.fileId===body.fileId)){
+            const version={id:'v'+ ++next,fileId:body.fileId,previewFileId:body.previewFileId},current=d.art.current.id===body.baseVersionId;all.push(version);
+            const before=body.again&&[d.art.current,...d.art.conflicts].find(v=>v.id===body.baseVersionId);
+            if(before&&!current)d.art.conflicts=d.art.conflicts.filter(v=>v!==before);
+            if(current)d.art.current=version;else d.art.conflicts.push(version);
+        }
+        if(d.lose){d.lose--;d.lost?.();throw Object.assign(new Error('Offline'),{status:0});}return structuredClone(d.art);
+    };return d;
+}
+for(const restart of [false,true])test(`a save after one whose answer was lost doesn’t go over what someone went back to (${restart?'after a restart':'at once'})`,async t=>{
+    const d=forgetful(desk(t));await d.edits.edit(PLACE,d.art);d.edits.again=60000;const first=d.art.current;d.lose=1;d.lost=()=>{d.art.current=first;};
+    d.save('edit-1','one');await until(()=>rows()[0]?.dataset.failed==='');assert.equal(d.tag('edit-1').trying.basis,'v1');
+    if(restart){const ask=d.edits.ask;d.edits.dispose();await d.idle();for(const row of [...rows()])row.remove();d.edits=d.make('me');d.edits.ask=ask;t.after(()=>d.edits.dispose());await d.edits.start();}
+    d.save('edit-1','two');await until(()=>d.files.get('edit-1').changed===null);await until(()=>!rows().length);
+    assert.equal(d.art.current.id,'v1');assert.deepEqual(d.art.conflicts.map(v=>v.id),['v3']);assert.equal(d.posted.at(-1).baseVersionId,ELSEWHERE);
+    assert.equal(d.tag('edit-1').trying,undefined);assert.equal(d.told.filter(c=>c[0]==='EditProblem').length,1);
+});
+for(const arrived of [true,false])test(`a save after one whose answer was lost is no conflict when nobody else was there (${arrived?'it had arrived':'it had not'})`,async t=>{
+    const d=forgetful(desk(t));await d.edits.edit(PLACE,d.art);d.edits.again=60000;d.lose=1;
+    if(!arrived)d.lost=()=>{d.versions.length=0;d.art.current={id:'v1',fileId:'f1',previewFileId:'pic1'};};
+    d.save('edit-1','one');await until(()=>rows()[0]?.dataset.failed==='');d.save('edit-1','two');await until(()=>d.files.get('edit-1').changed===null);
+    assert.deepEqual(d.art.conflicts,[]);assert.equal(d.art.current.id,d.tag('edit-1').basis);assert.equal(d.posted.at(-1).again,true);assert.deepEqual(d.told,[]);
+});
+test('a save made while a refusal is being noted is not held up by the one before',async t=>{
+    const d=desk(t,{refuse:[Object.assign(new Error('No'),{status:400})]});await d.edits.edit(PLACE,d.art);const note=d.native.tag;let saved=false;
+    d.native.tag=async(id,tag)=>{await note(id,tag);if(!JSON.parse(tag).trying&&!saved){saved=true;d.save(id,'two');await new Promise(resolve=>setTimeout(resolve,5));}};
+    d.save('edit-1','one');await until(()=>saved);await d.idle();
+    assert.equal(d.files.get('edit-1').changed,null);assert.deepEqual(d.stored.at(-2),['Boss.psd','two']);assert.equal(rows().length,0);
+});
+test('what was refused outright is not asked about again',async t=>{
+    const d=desk(t,{refuse:[Object.assign(new Error('No'),{status:400})]});await d.edits.edit(PLACE,d.art);
+    d.save('edit-1','one');await until(()=>rows()[0]?.dataset.failed==='');assert.equal(d.tag('edit-1').trying,undefined);
+    d.save('edit-1','two');await until(()=>d.files.get('edit-1').changed===null);assert.deepEqual(d.posted.map(p=>p.baseVersionId),['v1','v1']);
 });
 test('a refusal waits for the person, and what they saved stays theirs',async t=>{
     const d=desk(t,{refuse:[Object.assign(new Error('Design doc is closed'),{status:409})]});await d.edits.edit(PLACE,d.art);

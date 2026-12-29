@@ -7,15 +7,17 @@ import AppKit
 
 // Files dropped on a note, pasted into it or picked for it: what each can become, and where it goes.
 @Suite struct NoteFilesTests {
-    private func art(_ title: String, _ type: String) -> DocArt {
+    private let here = UUID()
+
+    private func art(_ title: String, _ type: String, in note: UUID? = nil) -> DocArt {
         let current = DocArtVersion(id: UUID(), fileId: UUID(), previewFileId: nil, name: "\(title).\(type)", size: 5, createdBy: UUID(), createdAt: .now)
-        return DocArt(id: UUID(), noteId: UUID(), title: title, path: "attachments/x/\(title).art", current: current, conflicts: [], version: 1,
+        return DocArt(id: UUID(), noteId: note ?? here, title: title, path: "attachments/x/\(title).art", current: current, conflicts: [], version: 1,
                       fileName: "\(title).\(type)")
     }
 
     private func offered(_ name: String, size: Int64 = 10, pictured: Bool = true, _ readiness: ArtReadiness = .ready, limit: Int64 = 100,
                          art: [DocArt] = []) -> [NoteFileUse] {
-        NoteFileUses.offered(name: name, size: size, pictured: pictured, readiness: readiness, limit: limit, art: art)
+        NoteFileUses.offered(name: name, size: size, pictured: pictured, readiness: readiness, limit: limit, art: art, in: here)
     }
 
     @Test func aFileIsOfferedAsWhatItMostLikelyIs() {
@@ -46,13 +48,23 @@ import AppKit
     }
 
     @Test func artThatSharesATitleIsNeverReplacedByGuess() {
-        let one = art("Boss", "psd"), two = art("Boss", "psd"), clip = art("Boss", "clip")
+        let one = art("Boss", "psd"), two = art("Boss", "psd"), clip = art("Boss", "clip", in: UUID())
         #expect(offered("Boss.psd", art: [one, two]) == [.art, .replace(one.id), .replace(two.id)])
-        #expect(offered("Boss.kra", art: [one, clip]) == [.art, .replace(one.id), .replace(clip.id)])
+        #expect(offered("Boss.kra", art: [one, art("Boss", "clip")]).first == .art)
         // And it can be told which is which.
-        let all = [one, two, clip], labels = all.map { NoteFileUses.label($0, among: all) { $0 == one.noteId ? "Ogres" : "Trolls" } }
+        let far = art("Boss", "psd", in: UUID()), all = [one, far, clip]
+        let labels = all.map { NoteFileUses.label($0, among: all, in: here) { $0 == here ? "Ogres" : "Trolls" } }
         #expect(Set(labels).count == 3 && labels[0].contains("Ogres") && labels[1].contains("Trolls") && labels[2].contains("clip"))
-        #expect(NoteFileUses.label(one, among: [one]) { _ in "Ogres" } == "\u{201C}Boss\u{201D}")
+        #expect(NoteFileUses.label(one, among: [one], in: here) { _ in "Ogres" } == "\u{201C}Boss\u{201D}")
+    }
+
+    /// The whole design doc's art can be replaced from any note, but not without being asked for.
+    @Test func artOfAnotherNoteIsOnlyReplacedWhenThatIsChosen() {
+        let own = art("Boss", "kra"), far = art("Boss", "psd", in: UUID()), painted = art("Boss", "png", in: UUID())
+        #expect(offered("Boss.psd", art: [far]) == [.art, .replace(far.id)])
+        #expect(offered("Boss.png", art: [painted]) == [.image, .art, .replace(painted.id)])
+        #expect(offered("Boss.psd", art: [far, own]) == [.replace(own.id), .art, .replace(far.id)], "The note's own comes first")
+        #expect(NoteFileUses.label(far, among: [far], in: here) { _ in "Trolls" } == "\u{201C}Boss\u{201D} in Trolls")
     }
 
     /// Somebody else deletes the chosen one while the sheet is up, which leaves the other as the only match.

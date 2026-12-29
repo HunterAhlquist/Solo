@@ -223,7 +223,7 @@
         var source=_adding=new(){Art=ArtList,Picture=async key=>_editor is null||_disposed?null:await _editor.InvokeAsync<string?>("filePicture",key),Steps=_steps,
             Notes=async()=>(await Api.GetAsync<TreeDto>(VaultRoot)).Notes.ToDictionary(n=>n.Id,n=>n.Name)};
         try{
-            var dialog=await Dialogs.ShowAsync<NoteFilesDialog>("Add to note",new DialogParameters<NoteFilesDialog>{{x=>x.Files,files},{x=>x.From,source},{x=>x.CanSetUp,_me is {IsSuperAdmin:true}}},
+            var dialog=await Dialogs.ShowAsync<NoteFilesDialog>("Add to note",new DialogParameters<NoteFilesDialog>{{x=>x.Files,files},{x=>x.NoteId,Note.Id},{x=>x.From,source},{x=>x.CanSetUp,_me is {IsSuperAdmin:true}}},
                 new DialogOptions{MaxWidth=MaxWidth.Small,FullWidth=true});
             var result=await dialog.Result;
             if(result is {Canceled:false,Data:NoteFilesDialog.Settings}){Navigation.NavigateTo("settings");return null;}

@@ -9,6 +9,21 @@ import UniformTypeIdentifiers
 // version here, whatever page Solo is on by then. The Windows and Linux app does the same through
 // its shell (js/media/edit.js and Solo.Desktop's main/edit-files.js).
 
+/// An upload as it was sent, for as long as the instance hasn't said what became of it.
+nonisolated struct ArtAttempt: Codable, Equatable, Sendable {
+    var file: UUID
+    var preview: UUID?
+    var basis: UUID
+    var again: Bool
+
+    /// Whether the instance itself said no. Anything else, an answer nobody can read among them,
+    /// leaves open what it did with the file.
+    static func isRejected(_ error: any Error) -> Bool {
+        guard let error = error as? APIError else { return false }
+        return (400..<500).contains(error.status) && ![408, 429].contains(error.status)
+    }
+}
+
 /// A working copy of one artwork, and what is known of it.
 nonisolated struct ArtEdit: Codable, Identifiable, Sendable {
     var id = UUID()
@@ -29,6 +44,8 @@ nonisolated struct ArtEdit: Codable, Identifiable, Sendable {
     /// Whether that stands beside someone else's, still to be chosen between.
     var beside = false
     var touched = Date()
+    /// The last upload, until its answer comes. What the next save is made from isn't known before that.
+    var trying: ArtAttempt?
     /// Files the app saved beside it that aren't it.
     var ignored: [String] = []
 
@@ -42,11 +59,36 @@ nonisolated struct ArtEdit: Codable, Identifiable, Sendable {
 
     /// The instance has what had this hash, as `version`.
     mutating func saved(_ hash: String, as version: UUID, beside other: Bool, now: Date = .now) {
-        if !goesOn(now) || beside { since = now }
         sent = hash
+        wentOn(to: version, beside: other, now: now)
+    }
+
+    private mutating func wentOn(to version: UUID, beside other: Bool, now: Date) {
+        if !goesOn(now) || beside { since = now }
         basis = version
         beside = other
         touched = now
+        trying = nil
+    }
+
+    /// What became of the upload nobody heard the answer to: `answer` is the art after it was
+    /// asked about once more, or nil where that can't be told.
+    mutating func heard(_ answer: DocArt?, now: Date = .now) {
+        guard let trying else { return }
+        // Out of sight already, someone else's is there, which may be the one this was made from.
+        let mine = answer?.version(of: trying.file)
+        wentOn(to: mine?.id ?? DocArt.elsewhere, beside: answer?.conflicts.contains { $0.id == mine?.id } ?? false, now: now)
+        if let answer { (artId, title) = (answer.id, answer.title) }
+    }
+
+    /// Asks about it by sending it again: the instance knows a file it has, and takes one it
+    /// hasn't as what it was. Nil when the file is gone from there, which says nothing.
+    static func ask(_ trying: ArtAttempt, _ send: (ArtAttempt) async throws -> DocArt) async throws -> DocArt? {
+        do {
+            return try await send(trying)
+        } catch let error as APIError where error.status == 400 {
+            return nil
+        }
     }
 }
 
@@ -392,7 +434,7 @@ final class ArtEditing {
 
     private func send(_ id: UUID, _ copy: URL, _ hash: String) async {
         show(id, .reading)
-        var begun: [URL: UUID] = [:], stored: [URL: UUID] = [:]
+        var begun: [URL: UUID] = [:], stored: [URL: UUID] = [:], posting = false, unheard = false
         let preview: URL? = if let made = await ArtPreview.make(from: copy) {
             try? await ArtFiles.write(made, as: made.first == 0xFF ? "preview.jpg" : "preview.png")
         } else { nil }
@@ -401,17 +443,21 @@ final class ArtEditing {
             if let session { for upload in begun.values { Task { await session.api.abandonUpload(upload) } } }
         }
 
-        while let session, let edit = edit(id), !Task.isCancelled {
+        while let session, var edit = edit(id), !Task.isCancelled {
+            let (projectId, vaultId) = (edit.projectId, edit.vaultId)
+            func post(_ attempt: ArtAttempt, to art: UUID) async throws -> DocArt {
+                try await session.api.replaceDocArt(projectId, vaultId, art, file: attempt.file, preview: attempt.preview, basis: attempt.basis, again: attempt.again)
+            }
             func store(_ url: URL, _ name: String, _ progress: @escaping @MainActor (Double) -> Void) async throws -> UUID {
                 if let id = stored[url] { return id }
-                let made = try await session.api.store(url, name: name, projectId: edit.projectId, extensionId: "design-docs", resuming: begun[url],
+                let made = try await session.api.store(url, name: name, projectId: projectId, extensionId: "design-docs", resuming: begun[url],
                                                        started: { begun[url] = $0 }, progress: progress)
                 begun[url] = nil
                 stored[url] = made.id
                 return made.id
             }
             do {
-                let artId = known(edit.artId), basis = known(edit.basis), goesOn = edit.goesOn()
+                let artId = known(edit.artId)
                 let kept = session.docsOffline.vault(edit.vaultId)?.ready == true
                 let list = if kept { session.docsOffline.view(edit.vaultId)?.art?.art ?? [] } else {
                     try await session.api.docArt(edit.projectId, edit.vaultId).art
@@ -419,6 +465,16 @@ final class ArtEditing {
                 guard var art = list.first(where: { $0.id == artId }) else {
                     throw FileTransferError(errorDescription: "This concept art was deleted. Your file is still in \u{201C}\(edit.folder)\u{201D} in your artwork folder.")
                 }
+                if let trying = edit.trying, trying.file != stored[copy] {
+                    // What this device keeps for itself first can't ask.
+                    let answer = kept ? nil : try await ArtEdit.ask(trying) { try await post($0, to: artId) }, before = edit.beside
+                    change(id) { $0.heard(answer) }
+                    edit.heard(answer)
+                    if let answer { art = answer }
+                    if edit.beside, !before { warnOfTwo(edit.title) }
+                    try Task.checkCancellation()
+                }
+                let basis = known(edit.basis), goesOn = edit.goesOn()
                 // Asking for a picture at every save would be unbearable, so the one there is stays.
                 let old = (([art.current] + art.conflicts).first { $0.id == basis } ?? art.current).previewFileId
                 let made: DocArt, version: UUID, beside: Bool
@@ -439,9 +495,14 @@ final class ArtEditing {
                     show(id, .finishing)
                     let picture = if let preview { try await store(preview, preview.lastPathComponent) { _ in } } else { old }
                     try Task.checkCancellation()
-                    made = try await session.api.replaceDocArt(edit.projectId, edit.vaultId, artId, file: source, preview: picture, basis: basis, again: goesOn)
+                    let attempt = edit.trying ?? ArtAttempt(file: source, preview: picture, basis: basis, again: goesOn)
+                    change(id) { $0.trying = attempt }
+                    posting = true
+                    made = try await post(attempt, to: artId)
+                    posting = false
                     let mine = made.version(of: source)
-                    (version, beside) = (mine?.id ?? basis, made.conflicts.contains { $0.id == mine?.id })
+                    // Out of sight already, someone else's is there, which may be the one this was made from.
+                    (version, beside) = (mine?.id ?? DocArt.elsewhere, made.conflicts.contains { $0.id == mine?.id })
                 }
                 change(id) {
                     $0.saved(hash, as: version, beside: beside)
@@ -449,21 +510,25 @@ final class ArtEditing {
                     $0.title = made.title
                 }
                 if beside, !edit.beside {
-                    session.toasts.show("Someone else replaced \u{201C}\(made.title)\u{201D} while you were working on it. "
-                        + "Both versions are kept. Open it to choose one.", .warning)
+                    warnOfTwo(made.title)
                 } else if preview == nil, old != nil, told.insert(id).inserted {
                     session.toasts.show("\u{201C}\(made.title)\u{201D} is saved. Its picture in the note stays as it was, because Solo can\u{2019}t read one "
                         + "from this type of file.", .info)
                 }
                 return
             } catch {
+                let rejected = ArtAttempt.isRejected(error)
+                // Rejected the first time it was sent, nothing came of it. Rejected only after an answer was lost, something may have.
+                if posting, rejected, !unheard { change(id) { $0.trying = nil } }
                 guard !Task.isCancelled else { return }
                 // The art app is in front, not Solo: what may pass by itself is tried again without being told to.
                 let refused = switch error {
-                case let error as APIError: (400..<500).contains(error.status) && ![408, 429].contains(error.status)
+                case is APIError: rejected
                 case is ConnectionError: false
                 default: true
                 }
+                unheard = !rejected && (posting || unheard)
+                posting = false
                 if refused { stored = [:] }
                 show(id, .failed(error.localizedDescription))
                 let retry = refused ? nil : Task { [weak self] in
@@ -476,6 +541,10 @@ final class ArtEditing {
                 show(id, .reading)
             }
         }
+    }
+
+    private func warnOfTwo(_ title: String) {
+        session?.toasts.show("Someone else replaced \u{201C}\(title)\u{201D} while you were working on it. Both versions are kept. Open it to choose one.", .warning)
     }
 
     /// A save kept on this device was sent, and has an id of the instance's from here on.

@@ -30,16 +30,17 @@ public static class NoteFileUses
     private static readonly HashSet<string> Layered=[..ArtOnly,".tif",".tiff"];
     public static bool Fits(string title,string name)=>string.Equals(title,ArtNames.Title(name),StringComparison.CurrentCultureIgnoreCase);
 
-    // What a file can be added as, the likeliest first. `pictured` is whether a picture could be read from it;
+    // What a file can be added as, the likeliest first. Only art of the note itself, `here`, is ever the likeliest: another
+    // note's of the same name may be of something else altogether, and is there to be chosen. `pictured` is whether a picture could be read from it;
     // `list` is null until the instance has said what it has and takes.
-    public static IReadOnlyList<NoteFileUse> Offered(NoteFileToAdd file,bool pictured,ArtListDto? list)
+    public static IReadOnlyList<NoteFileUse> Offered(NoteFileToAdd file,bool pictured,ArtListDto? list,Guid here)
     {
         if(file.Folder||file.Size<=0)return [];
         var type=ArtNames.Extension(file.Name);var picture=pictured&&file.Image&&!ArtOnly.Contains(type);
         if(list is not {Available:true}||list.MaxFileBytes>0&&file.Size>list.MaxFileBytes)return picture?[NoteFileUse.Image]:[];
-        var named=list.Art.Where(a=>Fits(a.Title,file.Name)).ToList();var same=named.Where(a=>ArtNames.Extension(a.Current.Name)==type).ToList();
+        var named=list.Art.Where(a=>Fits(a.Title,file.Name)).ToList();var own=named.Where(a=>a.NoteId==here).ToList();var same=own.Where(a=>ArtNames.Extension(a.Current.Name)==type).ToList();
         // A plain picture called what the art is may only be a picture of it, unless pictures are what the art is kept as.
-        var fitting=same.Count>0?same:picture?[]:named;
+        var fitting=same.Count>0?same:picture?[]:own;
         // Where more than one fits, which of them is for the person to say.
         var likely=fitting.Count==1?fitting:[];
         return [..likely.Select(a=>NoteFileUse.Replace(a.Id)),
@@ -63,12 +64,13 @@ public static class NoteFileUses
     private static NoteFileUse? First(IEnumerable<NoteFileUse> uses){foreach(var use in uses)return use;return null;}
 
     // What to call an artwork a file could replace. Titles need not differ: where another has the same one,
-    // what else is known of it is said too.
-    public static string Label(ArtDto art,IReadOnlyList<ArtDto> all,Func<Guid,string?> note)
+    // what else is known of it is said too. So is the note of one that isn't `here`.
+    public static string Label(ArtDto art,IReadOnlyList<ArtDto> all,Guid here,Func<Guid,string?> note)
     {
         var twins=all.Where(a=>a.Id!=art.Id&&string.Equals(a.Title,art.Title,StringComparison.CurrentCultureIgnoreCase)).ToList();
-        if(twins.Count==0)return $"“{art.Title}”";
-        string Known(ArtDto a)=>$"“{a.FileName}”"+(note(a.NoteId) is {} name?$" in {name}":"");
+        string In(ArtDto a)=>note(a.NoteId) is {} name?$" in {name}":"";
+        if(twins.Count==0)return $"“{art.Title}”"+(art.NoteId==here?"":In(art));
+        string Known(ArtDto a)=>$"“{a.FileName}”"+In(a);
         var label=Known(art);return twins.Any(a=>Known(a)==label)?$"{label}, changed {art.Current.CreatedAt.ToLocalTime():G}":label;
     }
 
