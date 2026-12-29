@@ -186,9 +186,11 @@ extension View {
         sheet(item: item, onDismiss: nil) { content($0).asSheet() }
     }
 
-    private func asSheet() -> some View {
+    /// For a sheet that has to know when it is gone, and so is SwiftUI's own. `least` is how
+    /// low it may be on a Mac, for one with only a few rows to show.
+    func asSheet(least: CGFloat = 480) -> some View {
         #if os(macOS)
-        frame(minWidth: 540, minHeight: 480).environment(\.backdrop, .none)
+        frame(minWidth: 540, minHeight: least).environment(\.backdrop, .none)
         #else
         // Said outright: left to itself a sheet at its full height is given a solid ground,
         // and only a shorter one the glass.

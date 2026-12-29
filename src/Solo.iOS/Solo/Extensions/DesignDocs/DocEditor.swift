@@ -68,16 +68,39 @@ final class NoteEditorProxy {
     /// is no longer on the screen, and nothing was inserted.
     @discardableResult
     func insert(_ text: String, ownLine: Bool = false, atEnd: Bool = false) -> Bool {
-        guard let view = coordinator?.textView else { return false }
+        guard let view = coordinator?.textView, view.isEditable else { return false }
         let range = atEnd ? NSRange(location: view.text.utf16.count, length: 0) : view.selectedRange
-        var snippet = text
-        if ownLine {
-            let whole = view.text as NSString
-            if range.location > 0, whole.character(at: range.location - 1) != 10 { snippet = "\n" + snippet }
-            if NSMaxRange(range) >= whole.length || whole.character(at: NSMaxRange(range)) != 10 { snippet += "\n" }
-        }
+        let snippet = ownLine ? NotePlace.snippet(text, on: range, in: view.text as NSString) : text
         replace(range, with: snippet)
         view.selectedRange = NSRange(location: range.location + snippet.utf16.count, length: 0)
+        return true
+    }
+
+    /// Where the caret is, or the end of the line at `position`, to insert at later. Nil when
+    /// the note isn't on the screen.
+    func place(at position: Int? = nil) -> NotePlace? {
+        guard let coordinator, let view = coordinator.textView else { return nil }
+        let place = NotePlace(position.map { NotePlace.lineEnd($0, in: view.text as NSString) } ?? NSMaxRange(view.selectedRange))
+        coordinator.places.add(place)
+        return place
+    }
+
+    /// Puts an embed on a line of its own at a place kept from before, and the place after it.
+    /// Whatever is being written elsewhere in the note goes on undisturbed; a caret that was at
+    /// the place goes on after the embed.
+    @discardableResult
+    func insert(_ text: String, at place: NotePlace) -> Bool {
+        guard let coordinator, let view = coordinator.textView, view.isEditable else { return false }
+        let whole = view.text as NSString, selection = view.selectedRange
+        // A place in an editor that has been made again since is no longer known: the end is never the middle of something.
+        let at = coordinator.places.contains(place) ? min(place.location, whole.length) : whole.length
+        let snippet = NotePlace.snippet(text, on: NSRange(location: at, length: 0), in: whole)
+        replace(NSRange(location: at, length: 0), with: snippet)
+        let after = at + snippet.utf16.count
+        place.location = after
+        let moved = TextChange(start: at, removed: 0, inserted: Array(snippet.utf16))
+        view.selectedRange = selection.length == 0 && selection.location == at ? NSRange(location: after, length: 0)
+            : NSRange(location: moved.shift(selection.location), length: moved.shift(NSMaxRange(selection)) - moved.shift(selection.location))
         return true
     }
 
@@ -142,6 +165,8 @@ struct SyncedTextEditor: UIViewRepresentable {
     var layout = NoteLayout()
     /// A link tapped while the note wasn't being typed in.
     var onLink: (String) -> Void = { _ in }
+    /// Files dropped on the note, and where in it.
+    var onFiles: ([NoteFile], NotePlace?) -> Void = { _, _ in }
     var onFocus: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(sync: sync, media: media) }
@@ -183,6 +208,7 @@ struct SyncedTextEditor: UIViewRepresentable {
         coordinator.textView = view
         coordinator.onFocus = onFocus
         coordinator.onLink = onLink
+        coordinator.onFiles = onFiles
         coordinator.fallback = fallback
         // A note that can't be edited never begins editing, so its links need a tap of their own.
         let tap = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.tapped(_:)))
@@ -191,6 +217,9 @@ struct SyncedTextEditor: UIViewRepresentable {
         view.addGestureRecognizer(tap)
         view.ownTap = tap
         view.boxAt = { [weak coordinator] in coordinator?.checkbox(at: $0) }
+        coordinator.placeAt = { [proxy] in proxy.place(at: $0) }
+        view.textDropDelegate = coordinator
+        view.addInteraction(UIDropInteraction(delegate: coordinator))
         coordinator.setAccent(accent)
         coordinator.mediaRevision = mediaRevision
         view.typingAttributes = coordinator.styler.base
@@ -210,6 +239,7 @@ struct SyncedTextEditor: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.onFocus = onFocus
         coordinator.onLink = onLink
+        coordinator.onFiles = onFiles
         coordinator.fallback = fallback
         coordinator.media = media
         proxy.coordinator = coordinator
@@ -237,7 +267,7 @@ struct SyncedTextEditor: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate, NSLayoutManagerDelegate {
+    final class Coordinator: NSObject, UITextViewDelegate, UITextDropDelegate, UIDropInteractionDelegate, UIGestureRecognizerDelegate, NSLayoutManagerDelegate {
         let sync: DocSync
         let styler = NoteStyler()
         var media: NoteEditorMedia
@@ -246,8 +276,12 @@ struct SyncedTextEditor: UIViewRepresentable {
         weak var textView: NoteTextView?
         var onFocus: (Bool) -> Void = { _ in }
         var onLink: (String) -> Void = { _ in }
+        var onFiles: ([NoteFile], NotePlace?) -> Void = { _, _ in }
+        var placeAt: (Int) -> NotePlace? = { _ in nil }
         /// The text as the shared document and the view last agreed on it.
         private var known: [UInt16] = []
+        /// Places somebody means to insert at, moved along with the text they are in.
+        let places = NSHashTable<NotePlace>.weakObjects()
         /// The last text parsed, so moving the caret doesn't parse it again.
         private var parsed: (text: String, markdown: LiveMarkdown)?
         private var mediaHosts: [String: UIHostingController<AnyView>] = [:]
@@ -413,6 +447,7 @@ struct SyncedTextEditor: UIViewRepresentable {
             guard let view = textView else { return false }
             let latest = Array(shownText.utf16)
             guard let change = TextChange.between(known, latest) else { return false }
+            for place in places.allObjects { place.location = change.shift(place.location) }
             let selection = view.selectedRange
             let inserted = NSAttributedString(string: String(decoding: change.inserted, as: UTF16.self), attributes: styler.base)
             view.textStorage.replaceCharacters(in: NSRange(location: change.start, length: change.removed), with: inserted)
@@ -429,12 +464,51 @@ struct SyncedTextEditor: UIViewRepresentable {
             guard let view = textView, sync.canWrite else { return }
             let latest = Array(view.text.utf16)
             guard let change = TextChange.between(known, latest) else { return }
+            for place in places.allObjects { place.location = change.shift(place.location) }
             sync.shared.replaceText(start: change.start, length: change.removed,
                                     with: String(decoding: change.inserted, as: UTF16.self))
             known = latest
             sync.changedLocally()
             restyle()
             publishCaret()
+        }
+
+        // MARK: Files
+
+        // Files and pictures are asked about; words and links the text takes as it always has.
+        // Its own way of taking a drop turns away one with no words in it before anyone is
+        // asked, so those come by an interaction beside it, and what has both by its delegate.
+
+        private func holdsFiles(_ session: any UIDropSession) -> Bool {
+            textView?.isEditable == true && session.items.contains { NoteFile.isFile($0.itemProvider) }
+        }
+
+        private func takeFiles(_ session: any UIDropSession, at position: UITextPosition?) {
+            guard let view = textView, holdsFiles(session) else { return }
+            let files = session.items.compactMap { NoteFile($0.itemProvider) }
+            onFiles(files, placeAt(view.offset(from: view.beginningOfDocument, to: position ?? view.endOfDocument)))
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool { holdsFiles(session) }
+
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
+            UIDropProposal(operation: holdsFiles(session) ? .copy : .cancel)
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
+            guard let view = textView else { return }
+            takeFiles(session, at: view.closestPosition(to: session.location(in: view)))
+        }
+
+        func textDroppableView(_ textDroppableView: any UIView & UITextDroppable, proposalForDrop drop: any UITextDropRequest) -> UITextDropProposal {
+            guard holdsFiles(drop.dropSession) else { return drop.suggestedProposal }
+            let proposal = UITextDropProposal(operation: .copy)
+            proposal.dropPerformer = .delegate
+            return proposal
+        }
+
+        func textDroppableView(_ textDroppableView: any UIView & UITextDroppable, willPerformDrop drop: any UITextDropRequest) {
+            takeFiles(drop.dropSession, at: drop.dropPosition)
         }
 
         // MARK: Carets
@@ -839,9 +913,11 @@ struct NoteFormatBar: View {
     var onLinkNote: () -> Void
     var onLinkTask: () -> Void
     var onSketch: () -> Void
-    var onImage: () -> Void
-    /// Nil where the instance can't take any.
-    var onArt: (() -> Void)?
+    /// Pictures and concept art alike, out of files.
+    var onFiles: () -> Void
+    #if os(iOS)
+    var onPhoto: () -> Void
+    #endif
     var onAttachments: () -> Void
 
     var body: some View {
@@ -861,8 +937,15 @@ struct NoteFormatBar: View {
             button("Link a task", "rectangle.stack.badge.plus") { onLinkTask() }
             Divider().frame(height: 22)
             button("New sketch", "scribble.variable") { onSketch() }
-            button("Add image", "photo.badge.plus") { onImage() }
-            if let onArt { button("Add concept art", "paintpalette", action: onArt) }
+            #if os(iOS)
+            Menu("Add image or art", systemImage: "photo.badge.plus") {
+                Button("From Photos", systemImage: "photo.on.rectangle", action: onPhoto)
+                Button("From Files", systemImage: "folder", action: onFiles)
+            }
+            .menuStyle(.button)
+            #else
+            button("Add image or art", "photo.badge.plus", action: onFiles)
+            #endif
             button("Attachments", "paperclip") { onAttachments() }
             // A Mac's keyboard is not on the screen to be put away.
             #if os(iOS)

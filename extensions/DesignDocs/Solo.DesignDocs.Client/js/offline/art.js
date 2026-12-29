@@ -7,6 +7,8 @@ import {DeviceStore,attachmentPath,order} from './store.js';
 const PIECE=8*1024*1024;
 const HOUR=3600000;
 const REFUSED=[400,403,404,409,413,415];
+// Named as what a version was made from, where that can't be the current one: the instance then keeps the two beside each other.
+const ELSEWHERE='00000000-0000-0000-0000-000000000000';
 const full=error=>error?.name==='QuotaExceededError'||error?.cause?.name==='QuotaExceededError';
 const noRoom=()=>Object.assign(new Error('This device has no room for the file.'),{full:true});
 
@@ -67,9 +69,11 @@ export class ArtStore extends DeviceStore {
     }
     // An uploaded file goes on under the id the instance gave it, without its bytes being copied.
     async sent(op,result){
-        const versions=[result.current,...result.conflicts],mine=versions.find(v=>v.fileId===op.sent.file)??result.current;
+        const versions=[result.current,...result.conflicts],mine=versions.find(v=>v.fileId===op.sent.file);
         // Saved on in an app beside someone else's, it is its own version that the next save takes the place of.
-        const base=row=>mine.id===result.current.id||row.again?mine.id:op.baseVersionId;
+        // Beside someone else's, or under one that came before the answer did, what was then made from it was made,
+        // in the end, from what it was made from: theirs is still to be seen.
+        const base=row=>mine&&(mine.id===result.current.id||row.again)?mine.id:op.baseVersionId??ELSEWHERE;
         await this.transaction(['art','files'],'readwrite',t=>{
             for(const [local,stored] of [[op.fileId,op.sent.file],[op.previewId,op.sent.preview]])if(local&&stored)t.files.get(this.key(local)).onsuccess=e=>{
                 const row=e.target.result;if(!row)return;t.files.delete(row.key);t.files.put({...row,id:stored,key:this.key(stored),local:false});
@@ -183,7 +187,7 @@ export class ArtTransfers {
             await this.session.store.changeVault(op.vaultId,vault=>{
                 const list=vault.base.art??={available:true,maxFileBytes:0,art:[]};list.art=list.art.filter(a=>a.id!==result.id).concat(result);
             });
-            const ids=[[op.artId,result.id],[op.id,(result.conflicts.find(v=>v.fileId===file)??result.current).id],[op.fileId,op.sent.file],[op.previewId,op.sent.preview]].filter(([local,stored])=>local&&stored);
+            const ids=[[op.artId,result.id],[op.id,[result.current,...result.conflicts].find(v=>v.fileId===file)?.id??op.baseVersionId??ELSEWHERE],[op.fileId,op.sent.file],[op.previewId,op.sent.preview]].filter(([local,stored])=>local&&stored);
             for(const [local,stored] of ids)this.aliases.set(local,stored);globalThis.dispatchEvent?.(new CustomEvent('solo-docs-art-sent',{detail:{ids}}));
             await this.store.sent(op,result);await this.session.artChanged(op.vaultId,op.path);
         },async error=>{

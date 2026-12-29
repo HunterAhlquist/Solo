@@ -97,7 +97,8 @@ final class DocVaultStore {
     private(set) var sketches: [DocSketch] = []
     private(set) var art: [DocArt] = []
     /// Whether this instance can take concept art: it has file storage, and a Design Docs new enough to use it.
-    private(set) var takesArt = false
+    var takesArt: Bool { artReadiness == .ready }
+    private(set) var artReadiness = ArtReadiness.unknown
     private(set) var artLimit: Int64 = 0
     let uploads: ArtUploads
     private(set) var loadError: String?
@@ -228,7 +229,7 @@ final class DocVaultStore {
 
     private func show(_ list: DocArtList) {
         art = list.art
-        takesArt = list.available
+        artReadiness = list.available ? .ready : .noStorage
         artLimit = list.maxFileBytes
     }
 
@@ -238,7 +239,7 @@ final class DocVaultStore {
         } catch let error as APIError where error.isNotFound {
             // An instance whose Design Docs came before concept art.
             art = []
-            takesArt = false
+            artReadiness = .outdated
         } catch {}
     }
 
@@ -585,8 +586,9 @@ final class DocVaultStore {
     /// Sends a file to be new art of a note. `insert` puts its embed where the caret is; false
     /// when that note is no longer open. `preview` is given where the person was asked for it
     /// already, as nil when they gave none.
-    func addArt(_ file: URL, to noteId: UUID, preview: Data?? = nil, insert: @escaping (String) -> Bool) {
-        uploads.add(file, to: noteId, limit: artLimit, preview: preview) { [weak self, session] made in
+    /// `owned` says the file is a copy made for this, which is then cleared away with it.
+    func addArt(_ file: URL, to noteId: UUID, preview: Data?? = nil, owned: Bool = false, insert: @escaping (String) -> Bool) {
+        uploads.add(file, to: noteId, limit: artLimit, preview: preview, owned: owned) { [weak self, session] made in
             // Known before its embed is drawn, or the row would be text for a moment.
             await self?.load()
             if !insert(made.path) {
@@ -595,8 +597,8 @@ final class DocVaultStore {
         }
     }
 
-    func replaceArt(_ art: DocArt, with file: URL) {
-        uploads.add(file, to: art.noteId, replacing: art, limit: artLimit) { [weak self] _ in await self?.load() }
+    func replaceArt(_ art: DocArt, with file: URL, preview: Data?? = nil, owned: Bool = false) {
+        uploads.add(file, to: art.noteId, replacing: art, limit: artLimit, preview: preview, owned: owned) { [weak self] _ in await self?.load() }
     }
 
     func artVersions(_ id: UUID) async -> [DocArtVersion]? {

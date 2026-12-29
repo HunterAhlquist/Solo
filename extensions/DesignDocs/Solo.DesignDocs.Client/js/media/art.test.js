@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { initializeCanvas,writePsd } from 'ag-psd';
 import { zipSync } from 'fflate';
 import { artKind,artPicture,shrink } from './art-formats.js';
-import { ArtUploads,artPanel,fileSize,isArt,isArtFile } from './art.js';
+import { ArtUploads,artPanel,fileSize,isArt } from './art.js';
+import { NoteFiles,isPicture,ownLine } from './files.js';
 import { Images } from './images.js';
 initializeCanvas(null,(width,height)=>({width,height,data:new Uint8ClampedArray(width*height*4)}));
 
@@ -56,7 +57,7 @@ test("an Affinity file's preview is the last PNG in it, wherever that starts",as
 });
 test('a file is known by its bytes, not its name',async()=>{
     assert.equal(await artKind(psd()),'psd');assert.equal(await artKind(new Blob([PNG])),null);assert.equal(await artKind(new Blob([])),null);
-    assert.ok(isArt('attachments/x/Boss.art'));assert.ok(!isArt('Boss.artwork'));assert.ok(isArtFile('Boss.PSD'));assert.ok(!isArtFile('boss.png'));
+    assert.ok(isArt('attachments/x/Boss.art'));assert.ok(!isArt('Boss.artwork'));
 });
 test('a large picture is averaged down, and transparent pixels lend it no colour',()=>{
     const data=new Uint8ClampedArray(4*2*4);for(let i=0;i<8;i++)data.set(i%2?[255,0,0,255]:[0,255,0,0],i*4);
@@ -80,39 +81,40 @@ const uploads=(t,{answers={},upload,preview=async()=>new Blob([PNG],{type:'image
     const calls=[],sent=[],cancelled=[],inserted=[],changed=[];let next=0;
     const files={cancel:async id=>{cancelled.push(id);},upload:upload??(async(blob,options)=>{const id='file-'+ ++next;options.onStarted(id);options.onProgress?.(blob.size,blob.size);sent.push({blob,name:options.name,id,extension:options.extensionId,project:options.projectId});return {id};})};
     const art=new ArtUploads({invokeMethodAsync:async(method,...args)=>{calls.push([method,...args]);const answer=answers[method];return typeof answer==='function'?answer(...args):answer??{path:'attachments/n/Boss.art',error:null};}},'project',
-        {place:()=>text=>{inserted.push(text);return true;},changed:async path=>{changed.push(path);},modal:action=>action(),preview,files:()=>files});
+        {changed:async path=>{changed.push(path);},modal:action=>action(),preview,files:()=>files});
     t.after(()=>art.dispose());
-    return {art,calls,sent,cancelled,inserted,changed,listeners,files};
+    const place=()=>text=>{inserted.push(text);return true;};
+    return {art,place,calls,sent,cancelled,inserted,changed,listeners,files};
 };
 globalThis.addEventListener??=()=>{};globalThis.removeEventListener??=()=>{};
 const boss=new File([new Uint8Array(500)],'Boss.psd');
 const until=async condition=>{for(let i=0;i<200&&!condition();i++)await new Promise(resolve=>setTimeout(resolve,2));assert.ok(condition());};
 
 test('adding art sends the file and its preview, and only then puts it in the note',async t=>{
-    const {art,calls,sent,inserted}=uploads(t);
-    await art.add(boss,{insert:art.place()});
+    const {art,place,calls,sent,inserted}=uploads(t);
+    await art.add(boss,{insert:place()});
     assert.deepEqual(sent.map(s=>[s.name,s.extension,s.project]),[['Boss.psd','design-docs','project'],['preview.webp','design-docs','project']]);
     assert.deepEqual(calls,[['AddArt','file-1','file-2']]);assert.deepEqual(inserted,['![[attachments/n/Boss.art]]']);assert.equal(art.active.size,0);assert.equal(artPanel().children.length,0);
 });
 test('a replacement names the version that was shown, and refreshes rather than inserts',async t=>{
-    const {art,calls,inserted,changed}=uploads(t),shown={id:'art',current:{id:'version-1',previewFileId:'old'}};
+    const {art,place,calls,inserted,changed}=uploads(t),shown={id:'art',current:{id:'version-1',previewFileId:'old'}};
     await art.add(boss,{replacing:shown});
     assert.deepEqual(calls,[['ReplaceArt','art','file-1','file-2','version-1']]);assert.deepEqual(changed,['attachments/n/Boss.art']);assert.deepEqual(inserted,[]);
 });
 for(const [answer,expected] of [['keep','old'],['none',null]])test(`a file without a picture asks, and "${answer}" goes on without one`,async t=>{
-    const {art,calls,sent}=uploads(t,{preview:async()=>null,answers:{AskForPreview:answer}}),shown={id:'art',current:{id:'v1',previewFileId:'old'}};
+    const {art,place,calls,sent}=uploads(t,{preview:async()=>null,answers:{AskForPreview:answer}}),shown={id:'art',current:{id:'v1',previewFileId:'old'}};
     await art.add(boss,{replacing:shown});
     assert.deepEqual(calls,[['AskForPreview','Boss.psd',true,null],['ReplaceArt','art','file-1',expected,'v1']]);assert.equal(sent.length,1);
 });
 test('closing that question adds nothing and sends nothing',async t=>{
-    const {art,calls,sent,inserted}=uploads(t,{preview:async()=>null,answers:{AskForPreview:()=>null}});
-    await art.add(boss,{insert:art.place()});assert.deepEqual(calls.map(c=>c[0]),['AskForPreview']);assert.deepEqual([sent,inserted],[[],[]]);
+    const {art,place,calls,sent,inserted}=uploads(t,{preview:async()=>null,answers:{AskForPreview:()=>null}});
+    await art.add(boss,{insert:place()});assert.deepEqual(calls.map(c=>c[0]),['AskForPreview']);assert.deepEqual([sent,inserted],[[],[]]);
 });
 test('trying again carries on with the upload that failed and repeats nothing that worked',async t=>{
     const attempts=[];let previews=0,refuse=true;
     const upload=async(blob,options)=>{attempts.push([options.name,options.resume]);options.onStarted('u-'+options.name);if(attempts.length===1)throw new Error("Couldn't reach the instance.");return {id:'u-'+options.name};};
-    const {art,calls,inserted}=uploads(t,{upload,preview:async()=>{previews++;return new Blob([PNG],{type:'image/webp'});},answers:{AddArt:()=>refuse?(refuse=false,{error:'Design doc is closed'}):{path:'p.art',error:null}}});
-    const done=art.add(boss,{insert:art.place()}),row=()=>artPanel().children[0],[text,retry]=[()=>row().children[0].children[1].textContent,()=>row().children[1]];
+    const {art,place,calls,inserted}=uploads(t,{upload,preview:async()=>{previews++;return new Blob([PNG],{type:'image/webp'});},answers:{AddArt:()=>refuse?(refuse=false,{error:'Design doc is closed'}):{path:'p.art',error:null}}});
+    const done=art.add(boss,{insert:place()}),row=()=>artPanel().children[0],[text,retry]=[()=>row().children[0].children[1].textContent,()=>row().children[1]];
     await until(()=>row()&&!retry().hidden);assert.equal(text(),"Couldn't reach the instance.");retry().onclick();
     await until(()=>row()&&text()==='Design doc is closed'&&!retry().hidden);assert.deepEqual(inserted,[]);retry().onclick();await done;
     assert.deepEqual(attempts,[['Boss.psd',undefined],['Boss.psd','u-Boss.psd'],['preview.webp',undefined]]);assert.equal(previews,1);assert.equal(calls.filter(c=>c[0]==='AddArt').length,2);assert.deepEqual(inserted,['![[p.art]]']);
@@ -120,15 +122,61 @@ test('trying again carries on with the upload that failed and repeats nothing th
 test('cancelling, or closing the note, stops the upload and drops what was sent',async t=>{
     for(const stop of [art=>artPanel().children[0].children[2].onclick(),art=>art.dispose()]){
         const upload=(blob,options)=>new Promise((_,reject)=>{options.onStarted('started');options.signal.addEventListener('abort',()=>reject(options.signal.reason));});
-        const {art,calls,cancelled,inserted,listeners}=uploads(t,{upload});const done=art.add(boss,{insert:art.place()});
+        const {art,place,calls,cancelled,inserted,listeners}=uploads(t,{upload});const done=art.add(boss,{insert:place()});
         await until(()=>[...art.active][0]?.ids.size===1);
         const event={preventDefault(){this.prevented=true;}};listeners.get('beforeunload')(event);assert.ok(event.prevented,'the browser asks before the tab closes');
         stop(art);await done;assert.deepEqual(cancelled,['started']);assert.deepEqual([calls,inserted],[[],[]]);
     }
 });
+test('a file that was read already is not read again, and one without a picture asks for it',async t=>{
+    let reads=0;const {art,place,calls,sent}=uploads(t,{preview:async()=>{reads++;return null;},answers:{AskForPreview:'none'}});
+    await art.add(boss,{insert:place(),preview:new Blob([PNG],{type:'image/webp'})});assert.deepEqual(sent.map(s=>s.name),['Boss.psd','preview.webp']);
+    await art.add(boss,{insert:place(),preview:null});assert.deepEqual(calls.map(c=>c[0]),['AddArt','AskForPreview','AddArt']);assert.equal(reads,0);
+});
 test('art whose place in the note is gone is not lost',async t=>{
-    const {art,calls}=uploads(t);await art.add(boss,{insert:()=>false});
+    const {art,place,calls}=uploads(t);await art.add(boss,{insert:()=>false});
     assert.deepEqual(calls.at(-1),['Status','The concept art was added. Insert it from Attachments.']);
+});
+
+// ------------------------------------------------------------------ asking first
+const asking=(t,choose,{preview=async file=>file.name.endsWith('.clip')?null:new Blob([PNG],{type:'image/webp'})}={})=>{
+    const urls=[],calls=[],added=[],pictures=[],place=()=>true;
+    t.mock.method(URL,'createObjectURL',()=>{urls.push('blob:'+urls.length);return urls.at(-1);});t.mock.method(URL,'revokeObjectURL',url=>{urls.splice(urls.indexOf(url),1);});
+    const files=new NoteFiles({invokeMethodAsync:async(method,...args)=>{calls.push([method,...args]);if(method==='AddFiles')return choose(args[0],files);}},
+        {art:{add:(file,options)=>added.push([file.name,options])},images:{add:async(picture,name,insert)=>{pictures.push([picture.type,name,insert===place]);}},preview});
+    return {files,place,urls,calls,added,pictures};
+};
+test('nothing is sent until the person has said what each file is to be',async t=>{
+    const shown={id:'art',current:{id:'v1',previewFileId:'p1'}},d=asking(t,async(asked,files)=>{
+        for(const {key} of asked)await files.picture(key);assert.deepEqual([d.added,d.pictures],[[],[]]);
+        return [{key:asked[0].key,use:'image',replacing:null},{key:asked[1].key,use:'replace',replacing:shown},{key:asked[3].key,use:'art',replacing:null}];
+    });
+    await d.files.take([new File([PNG],'Boss.png',{type:'image/png'}),boss,new File([PNG],'left out.png'),new File(['x'],'Ink.clip')],d.place);
+    assert.deepEqual(d.calls[0][1].map(({name,size,image,folder})=>[name,size,image,folder]),[['Boss.png',PNG.length,true,false],['Boss.psd',500,false,false],['left out.png',PNG.length,true,false],['Ink.clip',1,false,false]]);
+    assert.deepEqual(d.pictures,[['image/webp','Boss.png',true]]);
+    assert.deepEqual(d.added.map(([name,o])=>[name,o.replacing,o.preview?.type??null,o.insert===d.place]),[['Boss.psd',shown,'image/webp',true],['Ink.clip',null,null,true]]);
+    assert.deepEqual([d.urls,d.files.items.size],[[],0],'the pictures it showed are let go of');
+});
+test('calling it off, or closing the note meanwhile, adds nothing',async t=>{
+    const off=asking(t,()=>null);await off.files.take([boss],off.place);assert.deepEqual([off.added,off.pictures],[[],[]]);
+    const closed=asking(t,(asked,files)=>{files.dispose();return [{key:asked[0].key,use:'art'}];});await closed.files.take([boss],closed.place);assert.deepEqual(closed.added,[]);
+    await closed.files.take([boss],closed.place);assert.equal(closed.calls.length,1);
+});
+test('a file is read once, whoever asks for its picture',async t=>{
+    let reads=0;const d=asking(t,async(asked,files)=>{const key=asked[0].key;assert.equal(await files.picture(key),await files.picture(key));return [{key,use:'image'}];},{preview:async()=>{reads++;return new Blob([PNG],{type:'image/jpeg'});}});
+    await d.files.take([new File([PNG],'a.png')],d.place);assert.equal(reads,1);assert.equal(d.pictures[0][0],'image/jpeg');assert.equal(await d.files.picture(99),null);
+});
+test('what may be a picture is known by its type, or else its name',()=>{
+    for(const [file,expected] of [[{type:'image/png',name:'x'},true],[{type:'',name:'a.HEIC'},true],[{type:'image/svg+xml',name:'a.svg'},false],[{type:'',name:'a.psd'},false],[{type:'application/pdf',name:'a.pdf'},false]])assert.equal(isPicture(file),expected,file.name);
+});
+test('an embed gets a line to itself',()=>{
+    assert.equal(ownLine('E','',''),'E\n');assert.equal(ownLine('E','a','\n'),'\nE');assert.equal(ownLine('E','\n','b'),'E\n');assert.equal(ownLine('E','a','b'),'\nE\n');assert.equal(ownLine('E','\n','\n'),'E');
+});
+test('an added image is named after its file, and one whose place is gone is not lost',async()=>{
+    const calls=[],said=[],images=new Images({invokeMethodAsync:async(...args)=>{calls.push(args);return 'attachments/n/My-photo-2-.webp';}},true,text=>said.push(text)),inserted=[];
+    const picture=new Blob([PNG],{type:'image/webp'});
+    await images.add(picture,'My photo(2).heic',text=>{inserted.push(text);return true;});assert.deepEqual(calls[0].slice(2),['image/webp','My-photo-2-.webp',false]);assert.deepEqual(inserted,['![[attachments/n/My-photo-2-.webp]]']);
+    await images.add(picture,'a.png',()=>false);assert.deepEqual(said,['The image was added. Insert it from Attachments.']);
 });
 
 // ------------------------------------------------------------------ in the note
@@ -136,7 +184,7 @@ test('art is drawn from its stored preview, named by its title, and replaced fro
     t.mock.method(URL,'createObjectURL',()=>'blob:x');t.mock.method(URL,'revokeObjectURL',()=>{});
     const info={id:'art',title:'Ogre',fileName:'Ogre.kra',current:{id:'v2',previewFileId:'p2'},conflicts:[]},opened=[],replacing=[];
     globalThis.solo={files:{open:async id=>{opened.push(id);return new Response(PNG);}}};t.after(()=>{delete globalThis.solo;});
-    const images=new Images({invokeMethodAsync:async()=>info},true,()=>{},()=>{},{replaceArt:shown=>replacing.push(shown)}),path='attachments/n/Boss%20sketch.art';
+    const images=new Images({invokeMethodAsync:async()=>info},true,()=>{},{replaceArt:shown=>replacing.push(shown)}),path='attachments/n/Boss%20sketch.art';
     assert.equal(images.name('attachments/n/Boss sketch.art'),'Boss sketch');
     await images.resolve(path);assert.deepEqual(opened,['p2']);assert.equal(images.name(path),'Ogre');assert.equal(images.identities.get(path),'art');
     images.replace(path);assert.deepEqual(replacing,[info]);

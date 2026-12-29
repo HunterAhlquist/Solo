@@ -51,11 +51,9 @@ nonisolated struct ArtEdit: Codable, Identifiable, Sendable {
 }
 
 nonisolated enum ArtApps {
-    /// The formats of art apps, which one of them may have saved beside another's.
-    static let layered: Set = ["psd", "psb", "kra", "ora", "procreate", "clip", "af", "afphoto", "afdesign", "xcf", "tif", "tiff"]
     /// Opening a file runs whatever is set to open it, and these names come from other people:
     /// art, and what most art apps can also save as, and nothing else.
-    static let types = layered.union(["png", "jpg", "jpeg", "webp", "heic"])
+    static let types = NoteFileUses.layered.union(["png", "jpg", "jpeg", "webp", "heic"])
 
     private static let key = "solo.art.apps"
 
@@ -322,7 +320,7 @@ final class ArtEditing {
     private func lookBeside(_ edit: ArtEdit, _ folder: URL) {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         guard row(edit.id) == nil, let other = names.sorted().first(where: { name in
-            name != edit.name && !name.hasPrefix(".") && !edit.ignored.contains(name) && ArtApps.layered.contains((name as NSString).pathExtension.lowercased())
+            name != edit.name && !name.hasPrefix(".") && !edit.ignored.contains(name) && NoteFileUses.layered.contains((name as NSString).pathExtension.lowercased())
                 && (Self.stamp(folder.appending(path: name))?.size ?? 0) > 0
         }) else { return }
         show(edit.id, .beside(other))
@@ -442,8 +440,8 @@ final class ArtEditing {
                     let picture = if let preview { try await store(preview, preview.lastPathComponent) { _ in } } else { old }
                     try Task.checkCancellation()
                     made = try await session.api.replaceDocArt(edit.projectId, edit.vaultId, artId, file: source, preview: picture, basis: basis, again: goesOn)
-                    let other = made.conflicts.first { $0.fileId == source }
-                    (version, beside) = (other?.id ?? made.current.id, other != nil)
+                    let mine = made.version(of: source)
+                    (version, beside) = (mine?.id ?? basis, made.conflicts.contains { $0.id == mine?.id })
                 }
                 change(id) {
                     $0.saved(hash, as: version, beside: beside)
@@ -487,7 +485,7 @@ final class ArtEditing {
                 $0.artId = art.id
                 guard $0.basis == change.id else { return }
                 $0.basis = version
-                $0.beside = version != art.current.id
+                $0.beside = art.conflicts.contains { $0.id == version }
             }
         }
     }

@@ -25,9 +25,7 @@
 @if(CanWrite){<MudPaper Class="design-docs-note-palette" Elevation="4" role="toolbar" aria-orientation="vertical" aria-label="Insert into note" aria-keyshortcuts="Alt+Insert">
     <MudTooltip Text="Link a task"><MudIconButton Disabled="_leaving" Icon="@Icons.Material.Filled.AddLink" OnClick="InsertTask" aria-label="Link a task" /></MudTooltip>
     <MudTooltip Text="New sketch"><MudIconButton Disabled="_leaving" Icon="@Icons.Material.Filled.Draw" OnClick="NewSketch" aria-label="New sketch" /></MudTooltip>
-    <MudTooltip Text="Add image"><MudIconButton Disabled="_leaving" Icon="@Icons.Material.Filled.AddPhotoAlternate" OnClick="AddImage" aria-label="Add image" /></MudTooltip>
-    @* Without file storage there is nowhere to put it. Only someone who can set that up is told. *@
-    @if(_artAvailable||_artMissing){<MudTooltip Text="Add concept art"><MudIconButton Disabled="_leaving" Icon="@Icons.Material.Filled.Palette" OnClick="AddConceptArt" aria-label="Add concept art" /></MudTooltip>}
+    <MudTooltip Text="Add image or art"><MudIconButton Disabled="_leaving" Icon="@Icons.Material.Filled.AddPhotoAlternate" OnClick="ChooseFiles" aria-label="Add image or art" /></MudTooltip>
     <MudTooltip Text="Attachments"><MudIconButton Disabled="_leaving" Icon="@Icons.Material.Filled.PermMedia" OnClick="OpenAttachments" aria-label="Attachments" /></MudTooltip>
 </MudPaper>}
 @if(CanWrite&&_format is not null){<MudPaper Class="design-docs-note-format-palette" Elevation="4" role="toolbar" aria-label="Format selection">
@@ -105,7 +103,7 @@
             if(_editor is not null&&!_disposed)await _editor.InvokeVoidAsync("refreshSketches",new object[]{names});
         }}catch(OperationCanceledException)when(_refreshStop.IsCancellationRequested){}finally{_refreshTask=null;}
     }
-    private async Task Connection(){if(_editor is null||_disposed)return;await _editor.InvokeVoidAsync("connected",Live.IsConnected);if(Live.IsConnected){await _editor.InvokeVoidAsync("sketchesChanged");_art=null;await _editor.InvokeVoidAsync("artChanged",(string?)null);await FindStorage();}}
+    private async Task Connection(){if(_editor is null||_disposed)return;await _editor.InvokeVoidAsync("connected",Live.IsConnected);if(Live.IsConnected){await _editor.InvokeVoidAsync("sketchesChanged");_art=null;await _editor.InvokeVoidAsync("artChanged",(string?)null);if(_adding is not null)await _adding.Notify();}}
     [JSInvokable] public Task<Solo.Shared.Hubs.LiveSendResult> Send(string kind,string data)=>Live.SendAsync(ProjectId,Topic,kind,data);
     [JSInvokable] public void Notice(string value)=>Snackbar.Add(value,Severity.Info);
     [JSInvokable] public Task<string?> ConfirmRemoveAttachment(string path,bool sketch)=>CanWrite
@@ -216,7 +214,22 @@
         }
         await _editor.InvokeVoidAsync("format",kind,null);
     }
-    private Task AddImage()=>_editor is null?Task.CompletedTask:_editor.InvokeVoidAsync("chooseImage").AsTask();
+    private Task ChooseFiles()=>_editor is null?Task.CompletedTask:_editor.InvokeVoidAsync("chooseFiles").AsTask();
+    // Files on their way in, whether chosen, dropped or pasted (js/media/files.js). Asks what each is to be;
+    // the script then sends those that come back. Null when it was called off.
+    private NoteFilesDialog.Source? _adding;private readonly List<ArtStep> _steps=[];
+    [JSInvokable] public async Task<IReadOnlyList<NoteFileChoice>?> AddFiles(NoteFileToAdd[] files){
+        if(!CanWrite||_editor is null||_disposed)return null;
+        var source=_adding=new(){Art=ArtList,Picture=async key=>_editor is null||_disposed?null:await _editor.InvokeAsync<string?>("filePicture",key),Steps=_steps,
+            Notes=async()=>(await Api.GetAsync<TreeDto>(VaultRoot)).Notes.ToDictionary(n=>n.Id,n=>n.Name)};
+        try{
+            var dialog=await Dialogs.ShowAsync<NoteFilesDialog>("Add to note",new DialogParameters<NoteFilesDialog>{{x=>x.Files,files},{x=>x.From,source},{x=>x.CanSetUp,_me is {IsSuperAdmin:true}}},
+                new DialogOptions{MaxWidth=MaxWidth.Small,FullWidth=true});
+            var result=await dialog.Result;
+            if(result is {Canceled:false,Data:NoteFilesDialog.Settings}){Navigation.NavigateTo("settings");return null;}
+            return result is {Canceled:false,Data:List<NoteFileChoice> chosen}?chosen:null;
+        }finally{if(_adding==source)_adding=null;}
+    }
     private async Task InsertTask(){
         var task=await TaskPicker.PickAsync(ProjectId,new TaskPickerOptions{IncludeFinished=true,IncludeClosedBoards=true});if(task is null||_editor is null)return;
         var info=await TaskInfo(task.Id.ToString());await _editor.InvokeVoidAsync("insert",$"[{info.Serial}](/docs/task/{task.Id:N})");
@@ -254,22 +267,12 @@
     // what passes through here is which file belongs to what.
     private string ArtRoot=>VaultRoot+"/art";
     private static bool IsArt(string path)=>path.EndsWith(".art",StringComparison.OrdinalIgnoreCase);
-    private UserDto? _me;private bool _artAvailable,_artMissing;private Dictionary<Guid,string>? _names;
+    private UserDto? _me;private Dictionary<Guid,string>? _names;
     // Every artwork a note shows asks for the same list, so they share one until something changes.
     private Task<ArtListDto>? _art;
     private Task<ArtListDto> ArtList()=>_art is null or {IsFaulted:true} or {IsCanceled:true}?_art=Api.GetAsync<ArtListDto>(ArtRoot):_art;
-    [JSInvokable] public async Task ArtChanged(string? path){_art=null;if(_editor is not null&&!_disposed)await _editor.InvokeVoidAsync("artChanged",path);}
+    [JSInvokable] public async Task ArtChanged(string? path){_art=null;if(_editor is not null&&!_disposed)await _editor.InvokeVoidAsync("artChanged",path);if(_adding is not null)await _adding.Notify();}
     private async Task<ArtDto?> FindArt(string path)=>(await ArtList()).Art.SingleOrDefault(a=>a.Path==path);
-    private async Task FindStorage(){
-        try{_artAvailable=(await ArtList()).Available;_artMissing=!_artAvailable&&_me is {IsSuperAdmin:true};}
-        catch(Exception e)when(e is SoloApiException or HttpRequestException){return;}
-        if(!_disposed)await InvokeAsync(StateHasChanged);
-    }
-    private async Task AddConceptArt(){
-        if(_editor is null)return;
-        if(_artAvailable)await _editor.InvokeVoidAsync("chooseArt");
-        else if(await DocDialogs.Confirm(Dialogs,"Concept art needs file storage","Its files are kept in a folder on this server, which isn’t set up yet. File storage in Settings shows what is missing. Only super admins see this button.","Open settings",Color.Primary))Navigation.NavigateTo("settings");
-    }
     private async Task<string> Name(Guid user){
         if(user==_me?.Id)return "You";
         if(_names is null){
@@ -289,7 +292,9 @@
     private async Task<ArtResult> ChangeArt(HttpMethod method,string path,object? body,string? conflict=null){
         try{
             var art=await Api.SendAsync<ArtDto>(method,ArtRoot+path,body);_art=null;
+            if(body is NewArtVersion made&&made.FileId==art.Current.FileId)_steps.Add(new(made.BaseVersionId,art.Current));
             if(conflict is not null&&art.Conflicts.Any(v=>v.FileId==((NewArtVersion)body!).FileId))Snackbar.Add(conflict,Severity.Warning);
+            if(_adding is not null)await _adding.Notify();
             return new(art.Path);
         }catch(Exception e)when(e is SoloApiException or HttpRequestException){return new(null,e.Message);}
     }

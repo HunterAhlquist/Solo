@@ -47,16 +47,39 @@ final class NoteEditorProxy {
     /// is no longer on the screen, and nothing was inserted.
     @discardableResult
     func insert(_ text: String, ownLine: Bool = false, atEnd: Bool = false) -> Bool {
-        guard let view = coordinator?.textView else { return false }
+        guard let view = coordinator?.textView, view.isEditable else { return false }
         let range = atEnd ? NSRange(location: view.string.utf16.count, length: 0) : view.selectedRange()
-        var snippet = text
-        if ownLine {
-            let whole = view.string as NSString
-            if range.location > 0, whole.character(at: range.location - 1) != 10 { snippet = "\n" + snippet }
-            if NSMaxRange(range) >= whole.length || whole.character(at: NSMaxRange(range)) != 10 { snippet += "\n" }
-        }
+        let snippet = ownLine ? NotePlace.snippet(text, on: range, in: view.string as NSString) : text
         replace(range, with: snippet)
         view.setSelectedRange(NSRange(location: range.location + snippet.utf16.count, length: 0))
+        return true
+    }
+
+    /// Where the caret is, or the end of the line at `position`, to insert at later. Nil when
+    /// the note isn't on the screen.
+    func place(at position: Int? = nil) -> NotePlace? {
+        guard let coordinator, let view = coordinator.textView else { return nil }
+        let place = NotePlace(position.map { NotePlace.lineEnd($0, in: view.string as NSString) } ?? NSMaxRange(view.selectedRange()))
+        coordinator.places.add(place)
+        return place
+    }
+
+    /// Puts an embed on a line of its own at a place kept from before, and the place after it.
+    /// Whatever is being written elsewhere in the note goes on undisturbed; a caret that was at
+    /// the place goes on after the embed.
+    @discardableResult
+    func insert(_ text: String, at place: NotePlace) -> Bool {
+        guard let coordinator, let view = coordinator.textView, view.isEditable else { return false }
+        let whole = view.string as NSString, selection = view.selectedRange()
+        // A place in an editor that has been made again since is no longer known: the end is never the middle of something.
+        let at = coordinator.places.contains(place) ? min(place.location, whole.length) : whole.length
+        let snippet = NotePlace.snippet(text, on: NSRange(location: at, length: 0), in: whole)
+        replace(NSRange(location: at, length: 0), with: snippet)
+        let after = at + snippet.utf16.count
+        place.location = after
+        let moved = TextChange(start: at, removed: 0, inserted: Array(snippet.utf16))
+        view.setSelectedRange(selection.length == 0 && selection.location == at ? NSRange(location: after, length: 0)
+            : NSRange(location: moved.shift(selection.location), length: moved.shift(NSMaxRange(selection)) - moved.shift(selection.location)))
         return true
     }
 
@@ -113,6 +136,8 @@ struct SyncedTextEditor: NSViewRepresentable {
     var layout = NoteLayout()
     /// A link clicked.
     var onLink: (String) -> Void = { _ in }
+    /// Files dropped on the note, and where in it, or pasted into it.
+    var onFiles: ([NoteFile], NotePlace?) -> Void = { _, _ in }
     var onFocus: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(sync: sync, media: media) }
@@ -169,6 +194,7 @@ struct SyncedTextEditor: NSViewRepresentable {
         coordinator.textView = view
         coordinator.onFocus = onFocus
         coordinator.onLink = onLink
+        coordinator.onFiles = onFiles
         coordinator.fallback = fallback
         coordinator.setAccent(accent)
         coordinator.mediaRevision = mediaRevision
@@ -182,6 +208,9 @@ struct SyncedTextEditor: NSViewRepresentable {
         view.tickAt = { [weak coordinator] in coordinator?.tick(at: $0) ?? false }
         view.boxAt = { [weak coordinator] in coordinator?.box(at: $0) != nil }
         view.onLink = { [weak coordinator] in coordinator?.onLink($0) }
+        view.onFiles = { [weak coordinator, proxy] urls, position in
+            coordinator?.onFiles(urls.map { NoteFile($0) }, proxy.place(at: position))
+        }
         NotificationCenter.default.addObserver(coordinator, selector: #selector(Coordinator.scrolled),
                                                name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         proxy.coordinator = coordinator
@@ -197,6 +226,7 @@ struct SyncedTextEditor: NSViewRepresentable {
         guard let view = coordinator.textView else { return }
         coordinator.onFocus = onFocus
         coordinator.onLink = onLink
+        coordinator.onFiles = onFiles
         coordinator.fallback = fallback
         coordinator.media = media
         proxy.coordinator = coordinator
@@ -233,8 +263,11 @@ struct SyncedTextEditor: NSViewRepresentable {
         weak var textView: NoteTextView?
         var onFocus: (Bool) -> Void = { _ in }
         var onLink: (String) -> Void = { _ in }
+        var onFiles: ([NoteFile], NotePlace?) -> Void = { _, _ in }
         /// The text as the shared document and the view last agreed on it.
         private var known: [UInt16] = []
+        /// Places somebody means to insert at, moved along with the text they are in.
+        let places = NSHashTable<NotePlace>.weakObjects()
         /// The last text parsed, so moving the caret doesn't parse it again.
         private var parsed: (text: String, markdown: LiveMarkdown)?
         private var mediaHosts: [String: NSHostingController<AnyView>] = [:]
@@ -384,6 +417,7 @@ struct SyncedTextEditor: NSViewRepresentable {
             guard let view = textView, let storage = view.textStorage else { return false }
             let latest = Array(shownText.utf16)
             guard let change = TextChange.between(known, latest) else { return false }
+            for place in places.allObjects { place.location = change.shift(place.location) }
             let selection = view.selectedRange()
             let inserted = NSAttributedString(string: String(decoding: change.inserted, as: UTF16.self), attributes: styler.base)
             storage.replaceCharacters(in: NSRange(location: change.start, length: change.removed), with: inserted)
@@ -404,6 +438,7 @@ struct SyncedTextEditor: NSViewRepresentable {
             guard let view = textView, sync.canWrite else { return }
             let latest = Array(view.string.utf16)
             guard let change = TextChange.between(known, latest) else { return }
+            for place in places.allObjects { place.location = change.shift(place.location) }
             sync.shared.replaceText(start: change.start, length: change.removed,
                                     with: String(decoding: change.inserted, as: UTF16.self))
             known = latest
@@ -739,6 +774,8 @@ final class NoteTextView: NSTextView {
     var onFocus: ((Bool) -> Void)?
     var linkAt: ((CGPoint) -> String?)?
     var onLink: ((String) -> Void)?
+    /// Files dropped at a place in the text, or pasted where the caret is.
+    var onFiles: (([URL], Int?) -> Void)?
     /// Ticks the task box under a point; true if there was one.
     var tickAt: ((CGPoint) -> Bool)?
     /// Whether there is a task box under a point that a click would tick.
@@ -835,6 +872,56 @@ final class NoteTextView: NSTextView {
             return
         }
         super.mouseDown(with: event)
+    }
+
+    // MARK: Files
+
+    // Left to itself AppKit writes a file's path into the text. Words, links and rows dragged
+    // from the tree are still its to take.
+
+    private func holdsFiles(_ board: NSPasteboard) -> Bool {
+        isEditable && board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+    }
+
+    private func files(_ board: NSPasteboard) -> [URL] {
+        guard holdsFiles(board) else { return [] }
+        return board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let usual = super.draggingEntered(sender)
+        return holdsFiles(sender.draggingPasteboard) ? .copy : usual
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let usual = super.draggingUpdated(sender)
+        return holdsFiles(sender.draggingPasteboard) ? .copy : usual
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        holdsFiles(sender.draggingPasteboard) || super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let files = files(sender.draggingPasteboard)
+        guard !files.isEmpty else { return super.performDragOperation(sender) }
+        // Which takes away the caret that showed where they would go.
+        super.draggingExited(sender)
+        onFiles?(files, characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil)))
+        // They came from another app, and what is asked about them is asked here.
+        NSApp.activate()
+        window?.makeKeyAndOrderFront(nil)
+        return true
+    }
+
+    override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
+        if let sender, holdsFiles(sender.draggingPasteboard) { return }
+        super.concludeDragOperation(sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        let files = files(.general)
+        if files.isEmpty { super.paste(sender) } else { onFiles?(files, nil) }
     }
 
     // MARK: Keeping the place

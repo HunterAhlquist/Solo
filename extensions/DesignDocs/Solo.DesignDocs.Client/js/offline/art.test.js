@@ -39,7 +39,7 @@ function instance({online=true}={}){
                 art=server.art.find(a=>a.id===path.split('/').at(-2));if(!art)return {status:404,error:'gone'};const version=server.version(body.fileId,body.previewFileId,'Ogre.psd',1);
                 if(art.current.id===body.baseVersionId)art.current=version;else art.conflicts.push(version);
             }
-            return {status:200,value:structuredClone(art)};
+            server.taken?.(art);return {status:200,value:structuredClone(art)};
         }
         return {status:200,value:null};
     };
@@ -83,6 +83,23 @@ test('a replacement made offline from an older version is kept beside the curren
     server.art[0].current=server.version(server.store(bytes(8)),null,'Ogre.psd',8);server.online=true;await d.settle();
     const shown=(await d.request('GET','/art')).art[0];assert.equal(shown.conflicts.length,1);assert.deepEqual(await read(server.stored.get(shown.current.fileId)),bytes(8));
     const vault=await d.session.store.get('vaults',d.vaultId);assert.equal(vault.base.art.art[0].conflicts.length,1);
+});
+
+for(const fresh of [true,false])test(`what someone else put in the place of ${fresh?'new art':'a replacement'} before the answer came is not written over unseen`,async t=>{
+    const server=instance(),d=await device(t,{server});let artId,base;
+    if(!fresh){
+        server.art.push({id:id(),noteId:d.noteId,title:'Ogre',fileName:'Ogre.psd',path:'attachments/x/Ogre.art',current:server.version(server.store(bytes(5)),null,'Ogre.psd',5),conflicts:[],version:1});
+        await d.settle();artId=server.art[0].id;base=server.art[0].current.id;
+    }
+    server.online=false;d.session.network=false;
+    const file=await d.keep(bytes(20,2)),first=await d.request('POST',fresh?'/art/notes/'+d.noteId:`/art/${artId}/versions`,{fileId:file,previewFileId:null,baseVersionId:base});
+    const next=await d.request('POST',`/art/${first.id}/versions`,{fileId:await d.keep(bytes(30,3)),previewFileId:null,baseVersionId:first.current.id});assert.ok(next.current.id);
+    const theirs=server.version(server.store(bytes(8)),null,'Ogre.psd',8);server.taken=art=>{server.taken=null;art.current=theirs;};
+    server.online=true;await d.settle();
+    assert.equal(server.art[0].current.id,theirs.id);assert.equal(server.art[0].conflicts.length,1);assert.deepEqual(await read(server.stored.get(server.art[0].conflicts[0].fileId)),bytes(30,3));
+    // Nor by the page, which still knows the first by the id it had here.
+    await d.request('POST',`/art/${first.id}/versions`,{fileId:await d.keep(bytes(40,4)),previewFileId:null,baseVersionId:first.current.id});await d.settle();
+    assert.equal(server.art[0].current.id,theirs.id);assert.equal(server.art[0].conflicts.length,2);
 });
 
 test('originals come down in pieces, carry on after a cut and a restart, and leave with the choice',async t=>{

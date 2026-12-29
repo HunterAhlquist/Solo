@@ -10,7 +10,7 @@ test('paper angles are stable and bounded per image path',()=>{
 
 test('targeted refresh preserves unrelated cache entries, thumbnails, and the open viewer',async t=>{
     const revoked=[];t.mock.method(URL,'revokeObjectURL',url=>revoked.push(url));
-    const images=new Images({},true,()=>{},()=>{}),paths=['photo.png','Plan.sketch','Other.sketch'];
+    const images=new Images({},true,()=>{}),paths=['photo.png','Plan.sketch','Other.sketch'];
     const old=paths.map(path=>Promise.resolve('blob:'+path));paths.forEach((path,i)=>images.cache.set(path,old[i]));
     const thumbnails=paths.map(path=>img('blob:'+path)),refreshed=[];
     images.cards.add({button:{isConnected:true,querySelectorAll:()=>thumbnails},entries:paths.map(path=>({path}))});
@@ -24,7 +24,7 @@ test('targeted refresh preserves unrelated cache entries, thumbnails, and the op
 
 for(const sketch of [false,true])test(`${sketch?'sketch':'image'} removal requires confirmation`,async()=>{
     const entry={path:sketch?'Plan.sketch':'photo.png',sketch},removed=[],calls=[];let approved=null;
-    const images=new Images({invokeMethodAsync:async(...args)=>{calls.push(args);return approved;}},true,()=>{},()=>{},{remove:item=>{removed.push(item);return true;}});
+    const images=new Images({invokeMethodAsync:async(...args)=>{calls.push(args);return approved;}},true,()=>{},{remove:item=>{removed.push(item);return true;}});
     assert.equal(await images.remove(entry),false);assert.deepEqual(removed,[]);
     approved='remove';assert.equal(await images.remove(entry),true);assert.deepEqual(removed,[entry]);
     assert.deepEqual(calls,[['ConfirmRemoveAttachment',entry.path,sketch],['ConfirmRemoveAttachment',entry.path,sketch]]);
@@ -32,7 +32,7 @@ for(const sketch of [false,true])test(`${sketch?'sketch':'image'} removal requir
 test('pending confirmation cannot remove attachments after editing is disabled or the editor is disposed',async()=>{
     for(const stop of [images=>{images.canWrite=false;},images=>{images.disposed=true;}]){
         let approve,removed=0;
-        const images=new Images({invokeMethodAsync:()=>new Promise(resolve=>{approve=resolve;})},true,()=>{},()=>{},{remove:()=>{removed++;return true;}});
+        const images=new Images({invokeMethodAsync:()=>new Promise(resolve=>{approve=resolve;})},true,()=>{},{remove:()=>{removed++;return true;}});
         const pending=images.remove({path:'photo.png'});stop(images);approve('delete');
         assert.equal(await pending,false);assert.equal(removed,0);
     }
@@ -40,7 +40,7 @@ test('pending confirmation cannot remove attachments after editing is disabled o
 
 const deleting=(answers,actions={})=>{
     const calls=[],removed=[],statuses=[];
-    const images=new Images({invokeMethodAsync:async(method,...args)=>{calls.push([method,...args]);return answers[method];}},true,()=>{},message=>statuses.push(message),
+    const images=new Images({invokeMethodAsync:async(method,...args)=>{calls.push([method,...args]);return answers[method];}},true,message=>statuses.push(message),
         {remove:item=>{removed.push(item);return true;},...actions});
     return {images,calls,removed,statuses};
 };
@@ -67,7 +67,7 @@ test('an attachment that never loaded is deleted by no id at all',async()=>{
 });
 test('loading an attachment records its id, and a refresh forgets it',async t=>{
     t.mock.method(URL,'createObjectURL',()=>'blob:x');t.mock.method(URL,'revokeObjectURL',()=>{});
-    const images=new Images({invokeMethodAsync:async()=>({id:'image-a',base64:'AA==',contentType:'image/png',version:3})},false,()=>{},()=>{});
+    const images=new Images({invokeMethodAsync:async()=>({id:'image-a',base64:'AA==',contentType:'image/png',version:3})},false,()=>{});
     await images.resolve('photo.png');assert.equal(images.identities.get('photo.png'),'image-a');
     await images.refresh(path=>path==='photo.png');assert.equal(images.identities.has('photo.png'),false);images.dispose();
 });
@@ -106,7 +106,7 @@ test('a deleted attachment refreshes its other embeds but not the open viewer',a
 });
 
 test('a preview shows a spinner while it loads, then the image',async()=>{
-    let finish;const images=new Images({},false,()=>{},()=>{}),thumbnail=img(undefined);
+    let finish;const images=new Images({},false,()=>{}),thumbnail=img(undefined);
     images.resolve=()=>new Promise(resolve=>finish=resolve);
     images.thumbnail(thumbnail,'attachments/note/Map.sketch');
     assert.equal(thumbnail.src,loadingPreview());assert.equal('loading' in thumbnail.dataset,true);assert.equal(thumbnail.alt,'Loading Map.sketch');
@@ -114,13 +114,13 @@ test('a preview shows a spinner while it loads, then the image',async()=>{
     assert.equal(thumbnail.src,'blob:map');assert.equal('loading' in thumbnail.dataset,false);assert.equal(thumbnail.alt,'Map.sketch');
 });
 test('a preview that fails to load shows it is unavailable instead of spinning forever',async()=>{
-    const images=new Images({},false,()=>{},()=>{}),thumbnail=img('blob:old');
+    const images=new Images({},false,()=>{}),thumbnail=img('blob:old');
     images.resolve=async()=>{throw new Error('Sketch not found in this note.');};
     images.thumbnail(thumbnail,'photo.png');await new Promise(r=>setTimeout(r));
     assert.equal('src' in thumbnail,false);assert.equal('loading' in thumbnail.dataset,false);assert.equal(thumbnail.alt,'Unavailable: photo.png');
 });
 test('a reloading preview spins again, and each image in a stack loads on its own',async()=>{
-    const images=new Images({},false,()=>{},()=>{}),thumbnails=[img('blob:a'),img('blob:b')],pending=new Map();
+    const images=new Images({},false,()=>{}),thumbnails=[img('blob:a'),img('blob:b')],pending=new Map();
     images.cards.add({button:{isConnected:true,querySelectorAll:()=>thumbnails},entries:[{path:'a.png'},{path:'b.png'}]});
     images.resolve=path=>new Promise(resolve=>pending.set(path,resolve));
     await images.refresh();assert.ok(thumbnails.every(t=>t.src===loadingPreview()));
@@ -140,7 +140,7 @@ test('attachment display names and downloads exclude the owning note path',()=>{
 });
 
 test('a slow old thumbnail request cannot overwrite a newer sketch preview',async()=>{
-    const images=new Images({},false,()=>{},()=>{}),path='Map.sketch',thumbnail=img('original'),requests=[];
+    const images=new Images({},false,()=>{}),path='Map.sketch',thumbnail=img('original'),requests=[];
     images.cards.add({button:{isConnected:true,querySelectorAll:()=>[thumbnail]},entries:[{path}]});
     images.resolve=()=>new Promise(resolve=>requests.push(resolve));
     await images.refresh(item=>item===path);await images.refresh(item=>item===path);
@@ -150,7 +150,7 @@ test('a slow old thumbnail request cannot overwrite a newer sketch preview',asyn
 
 test('a failed stale image request cannot remove the replacement cache entry',async t=>{
     const requests=[];t.mock.method(URL,'createObjectURL',()=> 'blob:new');t.mock.method(URL,'revokeObjectURL',()=>{});
-    const images=new Images({invokeMethodAsync:()=>new Promise((resolve,reject)=>requests.push({resolve,reject}))},false,()=>{},()=>{});
+    const images=new Images({invokeMethodAsync:()=>new Promise((resolve,reject)=>requests.push({resolve,reject}))},false,()=>{});
     const first=images.resolve('photo.png');await images.refresh();const second=images.resolve('photo.png');
     requests[0].reject(new Error('Old request failed'));await assert.rejects(first);
     assert.equal(images.cache.has('photo.png'),true);

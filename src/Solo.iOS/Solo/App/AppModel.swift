@@ -407,7 +407,7 @@ final class AppModel {
         if url.isFileURL {
             Task {
                 do {
-                    received.append(try await ReceivedArt.take(url))
+                    received.append(try await ReceivedArt.receive(url))
                 } catch {
                     session?.toasts.error(error, fallback: "\(url.lastPathComponent) couldn\u{2019}t be read.")
                 }

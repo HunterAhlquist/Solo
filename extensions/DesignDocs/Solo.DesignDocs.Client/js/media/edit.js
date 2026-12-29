@@ -112,8 +112,9 @@ export class ArtEdits {
                     say('Finishing…');signal.throwIfAborted();
                     const again=!!tag.since&&(tag.beside||Date.now()-tag.since<SITTING);
                     const result=await this.ask('POST',`${this.root(tag)}/${art.id}/versions`,{fileId:source,previewFileId:picture,baseVersionId:basis,again});
-                    const own=result.conflicts.find(v=>v.fileId===source),version=own??result.current;
-                    await this.native.sent(edit.id,hash,JSON.stringify({...tag,artId:result.id,title:result.title,basis:artId(version.id),since:again&&!tag.beside?tag.since:Date.now(),beside:!!own}));
+                    // Someone may have put another in its place before the answer came. That one is still to be seen, and isn't gone on from.
+                    const own=result.conflicts.find(v=>v.fileId===source),made=own??(result.current.fileId===source?result.current:null);
+                    await this.native.sent(edit.id,hash,JSON.stringify({...tag,artId:result.id,title:result.title,basis:artId(made?.id??basis),since:again&&!tag.beside?tag.since:Date.now(),beside:!!own}));
                     dispatchEvent(new CustomEvent('solo-docs-art',{detail:{vaultId:tag.vaultId,path:result.path}}));
                     if(own&&!tag.beside)await this.bridge.invokeMethodAsync('EditProblem',`Someone else replaced “${result.title}” while you were working on it. Both versions are kept. Open it to choose one.`);
                     if(!preview&&picture&&!this.told.has(edit.id)){this.told.add(edit.id);await this.bridge.invokeMethodAsync('EditNotice',`“${result.title}” is saved. Its picture in the note stays as it was, because Solo can’t read one from this type of file.`);}

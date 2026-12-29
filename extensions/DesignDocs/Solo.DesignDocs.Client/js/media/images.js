@@ -31,8 +31,8 @@ export function loadingPreview(color='#594ae2',still=false){
 }
 export function imageAngle(path) {let seed=0;for(const c of path)seed=(seed*31+c.charCodeAt(0))|0;return (Math.abs(seed)%701)/100-3.5;}
 export class Images {
-    constructor(bridge,canWrite,insert,status,actions={}) {
-        Object.assign(this,{bridge,canWrite,insert,status,actions});
+    constructor(bridge,canWrite,status,actions={}) {
+        Object.assign(this,{bridge,canWrite,status,actions});
         this.revisions=new Map();this.cache=new Map();this.identities=new Map();this.art=new Map();this.cards=new Set();this.inputs=new Set();this.disposed=false;this.dragged=null;
     }
     get canWrite(){return this._canWrite;}
@@ -285,20 +285,27 @@ export class Images {
         if(!isArt(path))return this.choose(path);
         const art=this.art.get(path);if(this.canWrite&&art)this.actions.replaceArt?.(art);
     }
-    choose(replace=null) {
+    choose(replace) {
         const input=document.createElement('input');input.type='file';input.accept='image/*';input.hidden=true;document.body.append(input);this.inputs.add(input);
         input.addEventListener('change',()=>{if(input.files[0])this.upload(input.files[0],replace);input.remove();this.inputs.delete(input);},{once:true});
         input.addEventListener('cancel',()=>{input.remove();this.inputs.delete(input);},{once:true});input.click();
     }
-    async upload(file,replace=null) {
+    // Puts another file in the place of an image.
+    async upload(file,path) {
         if(!this.canWrite||this.disposed)return;
         try{
             const image=await prepareImage(file);if(this.disposed)return;
-            const name=(file.name??'image').replace(/\.[^.]+$/,'').replace(/[^\p{L}\p{N}_-]/gu,'-').slice(0,80)||'image';
-            const path=replace??`${name}.${image.extension}`;
-            const stored=await this.bridge.invokeMethodAsync('UploadImage',image.bytes,image.type,path,!!replace);
-            if(this.disposed)return;
-            if(!replace)this.insert(`![[${stored}]]`);else await this.refresh(item=>item===path);
+            await this.bridge.invokeMethodAsync('UploadImage',image.bytes,image.type,path,true);
+            if(!this.disposed)await this.refresh(item=>item===path);
+        }catch(e){if(!this.disposed)this.status(e.message);}
+    }
+    // Adds a picture that encodeImage made, named after the file it is from.
+    async add(picture,fileName,insert) {
+        if(!this.canWrite||this.disposed)return;
+        try{
+            const name=(fileName??'image').replace(/\.[^.]+$/,'').replace(/[^\p{L}\p{N}_-]/gu,'-').slice(0,80)||'image';
+            const stored=await this.bridge.invokeMethodAsync('UploadImage',new Uint8Array(await picture.arrayBuffer()),picture.type,`${name}.${picture.type==='image/webp'?'webp':'jpg'}`,false);
+            if(!this.disposed&&!insert(`![[${stored}]]`))this.status('The image was added. Insert it from Attachments.');
         }catch(e){if(!this.disposed)this.status(e.message);}
     }
     spinner(){
