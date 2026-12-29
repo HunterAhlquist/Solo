@@ -380,6 +380,7 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
     [SkippableTheory]
     [InlineData(400)]
     [InlineData(500)]
+    [InlineData(0)]
     public async Task A_picture_the_provider_refuses_is_left_out_and_the_chat_goes_on(int status)
     {
         postgres.SkipUnlessDockerAvailable();
@@ -421,6 +422,7 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
     [SkippableTheory]
     [InlineData(400)]
     [InlineData(500)]
+    [InlineData(0)]
     public async Task A_chat_whose_picture_nobody_answered_to_begins_again_from_its_text_when_that_is_refused(int status)
     {
         postgres.SkipUnlessDockerAvailable();
@@ -461,6 +463,48 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         _model.Says("A map.");
         Assert.Equal("A map.", Words(await AskAsync(_member, "And now?", id)));
         Assert.Contains(PixelStart, _model.Asked[^1].ToJsonString());
+    }
+
+    [SkippableTheory]
+    [InlineData(503)]
+    [InlineData(529)]
+    public async Task A_server_that_is_only_busy_costs_a_chat_none_of_its_pictures(int status)
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var link = await DrawingAsync(_project);
+        await SetUpAsync();
+        _model.Sight = "4729";
+        _model.Calls("view_design_doc_picture", new { note = link, name = "map.png" });
+        _model.NoPictures = status;
+        var events = await AskAsync(_member, "What is on the map?");
+        Assert.Equal("error", events[^1].Type);
+        var id = Value(events[0].Data, "conversationId");
+        _model.Says("Never asked.");
+        Assert.Equal("error", (await AskAsync(_member, "Hello", id))[^1].Type);
+
+        _model.NoPictures = null;
+        await AskAsync(_member, "And now?", id);
+        Assert.Contains(PixelStart, _model.Asked[^1].ToJsonString());
+        Assert.All(_model.Asked.Skip(1), asked => Assert.Contains(PixelStart, asked.ToJsonString()));
+    }
+
+    [SkippableFact]
+    public async Task A_picture_left_out_stays_when_there_was_no_asking_again()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var link = await DrawingAsync(_project);
+        // Enough for the question, and used up by the answer that breaks off.
+        await SetUpAsync(daily: 1_200);
+        _model.Sight = "4729";
+        _model.Calls("view_design_doc_picture", new { note = link, name = "map.png" }).BreaksOff();
+        var events = await AskAsync(_member, "What is on the map?");
+        Assert.Equal("limit", Value(events[^1].Data, "code"));
+
+        await SetUpAsync();
+        _model.Says("A map.");
+        Assert.Equal("A map.", Words(await AskAsync(_member, "And now?", Value(events[0].Data, "conversationId"))));
+        Assert.Contains(PixelStart, _model.Asked[^1].ToJsonString());
+        Assert.DoesNotContain("refused it", _model.Asked[^1].ToJsonString());
     }
 
     [SkippableFact]

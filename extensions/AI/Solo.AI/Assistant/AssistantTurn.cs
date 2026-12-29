@@ -124,9 +124,11 @@ public sealed class AssistantTurn(
             logger.LogWarning("The Assistant's provider failed: {Kind}, status {Status}.", error.GetType().Name, (int?)ModelErrors.Status(error));
         }
 
+        // Pictures were left out, and no model answered without them either, whatever it ended for. So it
+        // may not have been for them, and they stay for the next question.
+        run.PutBack?.Invoke();
         if (!run.Answered)
         {
-            // Beginning again didn't help, so it wasn't for the pictures. They stay for the next question.
             conversation.SequenceStart = start;
         }
 
@@ -242,7 +244,6 @@ public sealed class AssistantTurn(
         var steps = 0;
         // What a model has answered to. Pictures after it have never been accepted by anyone.
         var accepted = sent.Count;
-        Action? putBack = null;
         var room = ModelClients.ContextOf(settings);
         var limit = Math.Min(MaxResult, (int)(room / 4 * PerToken));
         while (true)
@@ -283,14 +284,8 @@ public sealed class AssistantTurn(
                 steps--;
                 continue;
             }
-            catch
-            {
-                // It failed without them as well, so it wasn't for them.
-                putBack?.Invoke();
-                throw;
-            }
 
-            putBack = null;
+            run.PutBack = null;
             sent.AddRange(reply.Messages);
             accepted = sent.Count;
             run.Answered = true;
@@ -357,8 +352,8 @@ public sealed class AssistantTurn(
             var shown = sent.Skip(accepted).ToList();
             if (AssistantPictures.Any(shown) && ModelErrors.MayBeForPictures(error, settings))
             {
-                putBack = AssistantPictures.TakeOut(shown);
-                putBack += run.Rewrite;
+                run.PutBack = AssistantPictures.TakeOut(shown);
+                run.PutBack += run.Rewrite;
                 run.Rewrite();
                 return true;
             }
@@ -667,6 +662,9 @@ public sealed class AssistantTurn(
 
         /// <summary>Whether a model has replied to anything of this question.</summary>
         public bool Answered { get; set; }
+
+        /// <summary>Puts back pictures that were left out, until a model has answered without them.</summary>
+        public Action? PutBack { get; set; }
 
         // The answer before this one, kept when something was said in the middle.
         private (AssistantMessage Answer, List<ChatMessage> Added)? _before;
