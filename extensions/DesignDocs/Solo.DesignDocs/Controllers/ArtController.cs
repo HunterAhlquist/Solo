@@ -103,7 +103,8 @@ public sealed class ArtController(DesignDocsDbContext db,ISoloQuery query,ISoloL
         if(await Lock(projectId,vaultId,ct) is {} refused)return refused;
         var art=await db.ConceptArt.SingleOrDefaultAsync(a=>a.Id==id&&a.VaultId==vaultId,ct);
         var version=await db.ConceptArtVersions.SingleOrDefaultAsync(v=>v.Id==versionId&&v.ArtId==id,ct);if(art is null||version is null)return NotFound();
-        version.IsConflict=false;version.LeftAt=DateTimeOffset.UtcNow;
+        // Asked again after a lost answer, it was put aside back then, and must not push a later one out.
+        if(version.IsConflict){version.IsConflict=false;version.LeftAt=DateTimeOffset.UtcNow;}
         return await Changed(projectId,art,tx,ct);
     }
     [HttpPut("{id:guid}"),Authorize(Policy=SoloPolicies.ProjectWrite)]
