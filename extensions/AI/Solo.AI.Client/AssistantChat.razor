@@ -114,7 +114,7 @@
         <form class="assistant__entry" @onsubmit="SendAsync">
             <div>
                 <label class="assistant__box">
-                    <textarea rows="1" maxlength="20000" placeholder="Type a response" aria-label="Type a response" enterkeyhint="send"
+                    <textarea rows="1" placeholder="Type a response" aria-label="Type a response" enterkeyhint="send"
                               @bind="_draft" @bind:event="oninput"></textarea>
                 </label>
                 <div class="assistant__send">
@@ -141,9 +141,14 @@
     private ElementReference _button, _mark, _root;
     private IJSObjectReference? _module, _face;
     private List<AssistantConversationDto>? _past;
+    /// <summary>The most a question may be, as the server has it.</summary>
+    private const int Longest = 20_000;
+
     private string? _pastProblem, _greeting, _lastGreeting, _refusal, _heard;
     private string _draft = "";
     private Guid? _conversation;
+    /// <summary>The earlier chat that was last chosen to be opened.</summary>
+    private Guid? _recalling;
     private bool _ready, _made, _open, _busy, _gone;
     private int _greetings;
     /// <summary>Which chat from before is being opened. One that comes after something else was done is let go.</summary>
@@ -281,6 +286,7 @@
     private async Task RecallAsync(AssistantConversationDto past)
     {
         var mine = ++_recalls;
+        _recalling = past.Id;
         try
         {
             var found = await Api.ConversationAsync(past.Id);
@@ -350,6 +356,12 @@
         }
 
         _past?.Remove(past);
+        if (past.Id == _recalling)
+        {
+            // It may still be on its way here from before it was gone.
+            _recalls++;
+        }
+
         if (past.Id == _conversation && !_busy)
         {
             // Opened again while it was being deleted.
@@ -374,7 +386,17 @@
             return;
         }
 
-        _draft = "";
+        if (text.Length > Longest)
+        {
+            // All of it stays where it is, to be made shorter by whoever wrote it. The box could keep it from
+            // getting this long, but it would drop the end of what is pasted and not say so.
+            _refusal = $"That's too long to ask: {text.Length:N0} characters, and {Longest:N0} is the most.";
+            StateHasChanged();
+            await FaceAsync("bottom");
+            return;
+        }
+
+        (_draft, _refusal) = ("", null);
         if (!_busy)
         {
             await AskAsync(text);
@@ -384,7 +406,8 @@
         _waiting.Add(text);
         // Until the server has the question this waits with the rest, which are sent when it has. Asked before
         // anything else is waited for, or it could be sent both then and here.
-        var taken = _taken;
+        // The answer it is for is looked up here as well: by then another may have begun.
+        var (taken, conversation, answer) = (_taken, _conversation, _answer);
         await FaceAsync("bottom");
         if (_allHeard)
         {
@@ -393,15 +416,15 @@
         }
         else if (taken)
         {
-            await SteerAsync(text);
+            await SteerAsync(text, conversation!.Value, answer);
         }
     }
 
-    private async Task SteerAsync(string text)
+    private async Task SteerAsync(string text, Guid conversation, Guid? answer)
     {
         try
         {
-            await Api.SteerAsync(_conversation!.Value, _answer, text);
+            await Api.SteerAsync(conversation, answer, text);
         }
         catch (Exception e) when (e is SoloApiException or HttpRequestException)
         {
@@ -491,7 +514,7 @@
                     // What was added before there was anything to add it to.
                     foreach (var early in _waiting.ToList())
                     {
-                        await SteerAsync(early);
+                        await SteerAsync(early, _conversation!.Value, _answer);
                     }
                 }
 

@@ -52,7 +52,7 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
         try
         {
             var about = await ProjectAsync(name, args, scope, ct);
-            if (scope.Restricted && about is { Told: true } && !scope.Allows(about.Project))
+            if (about.Told && !scope.Allows(about.Project))
             {
                 throw Excluded();
             }
@@ -69,7 +69,7 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
                 case "read_design_doc":
                     // A note says which project it is in only once it is read.
                     var home = Id(result?["projectId"]) ?? Guid.Empty;
-                    if (scope.Restricted && !scope.Allows(home))
+                    if (!scope.Allows(home))
                     {
                         throw Excluded();
                     }
@@ -95,7 +95,7 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
     }
 
     private static McpToolException Excluded() =>
-        new("That project is excluded from the Assistant on this instance. Say so; there is no other way to read it.");
+        new("That can't be read here: the id is wrong, or its project is excluded from the Assistant or closed to whoever is asking. Check the id with list_projects or list_boards; if it is right, say so, because there is no other way to read it.");
 
     /// <summary>
     /// Which project a call is about, by the one argument its tool goes by. A model can send others along,

@@ -46,14 +46,15 @@ public static class ModelErrors
         };
     }
 
-    /// <summary>The provider's own message, for a super admin testing the settings. Never a raw response.</summary>
-    public static string? Said(Exception error) => error switch
+    /// <summary>
+    /// The provider's own message, for a super admin testing the settings. Never a raw response, and never
+    /// the key: some servers repeat the one they refuse, and what is saved here is shown to nobody.
+    /// </summary>
+    public static string? Said(Exception error, string? key = null)
     {
-        ModelStreamException e => Short(e.Message),
-        AnthropicApiException e => Short(e.Message),
-        ClientResultException e => Short(e.Message),
-        _ => null,
-    };
+        var said = error is ModelStreamException or AnthropicApiException or ClientResultException ? error.Message : null;
+        return said is null ? null : Short(string.IsNullOrEmpty(key) ? said : said.Replace(key, "•••", StringComparison.Ordinal));
+    }
 
     public static HttpStatusCode? Status(Exception error) => error switch
     {
