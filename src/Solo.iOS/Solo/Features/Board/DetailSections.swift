@@ -256,7 +256,6 @@ struct CommentsSection: View {
     @State private var newBody = ""
     /// Where the caret is in what is being typed: where Shift-Return's new line goes.
     @State private var selection: TextSelection?
-    @FocusState private var composing: Bool
     @State private var draft: MarkdownDraft?
     @State private var confirmation: Confirmation?
     @State private var posting = false
@@ -287,24 +286,9 @@ struct CommentsSection: View {
             if canComment {
                 HStack(alignment: .bottom, spacing: 8) {
                     let box = RoundedRectangle(cornerRadius: composerHeight / 2, style: .continuous)
-                    TextField("Leave a comment…", text: $newBody, selection: $selection, axis: .vertical)
-                        .lineLimit(1...6)
-                        .font(.subheadline)
-                        .focused($composing)
-                        // Return sends, as it does wherever a message is typed in a box like this.
-                        .submitLabel(.send)
-                        .onSubmit { send() }
-                        // Shift-Return is a new line everywhere else, and a comment with more than
-                        // one line is one for the editor: it opens with what is typed and the new
-                        // line where the caret was.
-                        .onKeyPress(.return, phases: .down) { press in
-                            guard press.modifiers.contains(.shift) else { return .ignored }
-                            openEditor(newLine: true)
-                            return .handled
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
+                    composer
                         .frame(minHeight: composerHeight)
+                        .clipShape(box)
                         .background(theme.surface, in: box)
                         .overlay(box.strokeBorder(theme.divider))
                     ComposerButton(title: "Open the full editor", symbol: "arrow.up.left.and.arrow.down.right",
@@ -323,6 +307,41 @@ struct CommentsSection: View {
         .sheet(item: $draft) { MarkdownEditorSheet(draft: $0) }
         .confirmation($confirmation)
     }
+
+    // Return sends, as it does wherever a message is typed in a box like this. Shift-Return is a
+    // new line everywhere else, and a comment with more than one line is one for the editor: it
+    // opens with what is typed and the new line where the caret was.
+    #if os(macOS)
+    private var composer: some View {
+        // One line of it is as tall as the buttons beside it.
+        WritingBox(prompt: "Leave a comment…", text: $newBody, style: .subheadline, inset: CGSize(width: 14, height: 13)) { held, selected in
+            if held.contains(.shift) {
+                selection = TextSelection(range: selected)
+                openEditor(newLine: true)
+            } else if held.isEmpty {
+                send()
+            } else {
+                return false
+            }
+            return true
+        }
+    }
+    #else
+    private var composer: some View {
+        TextField("Leave a comment…", text: $newBody, selection: $selection, axis: .vertical)
+            .lineLimit(1...6)
+            .font(.subheadline)
+            .submitLabel(.send)
+            .onSubmit { send() }
+            .onKeyPress(.return, phases: .down) { press in
+                guard press.modifiers.contains(.shift) else { return .ignored }
+                openEditor(newLine: true)
+                return .handled
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+    }
+    #endif
 
     /// A comment, as a message is drawn: a bubble with its tail towards the face of whoever
     /// wrote it, which stands outside it. The reader's own are on the trailing side and
@@ -395,14 +414,11 @@ struct CommentsSection: View {
         }
     }
 
-    /// Sends what is typed, and leaves the caret in the box on a Mac, where the next thing
-    /// typed is as likely another comment. On a touch screen the keyboard goes, so that what
-    /// was sent can be seen.
+    /// Sends what is typed. The caret stays in the box on a Mac, where the next thing typed is as
+    /// likely another comment. On a touch screen the keyboard goes, so that what was sent can be
+    /// seen.
     private func send() {
-        Task {
-            await post(newBody)
-            if Platform.isMac { composing = true }
-        }
+        Task { await post(newBody) }
     }
 
     /// Opens the editor on what is typed. From Shift-Return, with the new line that was asked
