@@ -115,7 +115,7 @@ SoloTests         unit tests
 
 | Package | For |
 |---|---|
-| [dotnet/signalr-client-swift](https://github.com/dotnet/signalr-client-swift) | The SignalR hub. Microsoft's own client; pinned to an exact preview version. |
+| [dotnet/signalr-client-swift](https://github.com/dotnet/signalr-client-swift) | The SignalR hub. Microsoft's own client. |
 | [gonzalezreal/swift-markdown-ui](https://github.com/gonzalezreal/swift-markdown-ui) | Rendering Markdown. |
 | [swiftlang/swift-markdown](https://github.com/swiftlang/swift-markdown) | Parsing Markdown into a syntax tree with source positions, which the live note editor styles from. |
 | [kean/Nuke](https://github.com/kean/Nuke) | Loading and caching avatars and icons with the session's credential. |
