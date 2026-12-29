@@ -111,6 +111,12 @@ public sealed partial class VaultTests
         Task<HttpResponseMessage> Make(string entity,Guid id)=>stranger.PostAsJsonAsync(url+"/offline/commands",new OfflineCommand(Guid.NewGuid(),entity,"create",id,Name:"Taken",NoteId:entity=="sketch"?note.Id:null));
         Assert.Equal(HttpStatusCode.Conflict,(await Make("sketch",secret.Id)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict,(await Make("note",drawn.Id)).StatusCode);
+        // Nor when both are made at the same moment.
+        for(var i=0;i<10;i++){
+            var id=Guid.NewGuid();
+            var both=await Task.WhenAll(Make("note",id),_writer.PostAsJsonAsync($"{Root}/{v.Id}/offline/commands",new OfflineCommand(Guid.NewGuid(),"sketch","create",id,Name:$"Same {i}",NoteId:secret.Id)));
+            Assert.Equal([HttpStatusCode.OK,HttpStatusCode.Conflict],both.Select(r=>r.StatusCode).Order());
+        }
 
         // One made before that was refused reads and compacts its own history alone.
         await using(var connection=new NpgsqlConnection(_connectionString)){

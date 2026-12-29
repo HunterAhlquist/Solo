@@ -17,6 +17,16 @@ public sealed class AttachmentCatalogTests
         Assert.Equal("b c.webp",AttachmentPaths.Target("b%20c.webp"));Assert.Equal("a.png",AttachmentPaths.Target("a.png|wide"));
     }
     [Fact]
+    public void Link_targets_are_names_without_heading_or_alias_and_no_embeds()=>
+        Assert.Equal(["Plot","b/Map.md","c"],AttachmentPaths.LinkTargets("[[Plot]] ![[a.png]] [[b/Map.md#Top|the map]] ![[d|3]][[c|]] [[]]"));
+    [Theory]
+    [InlineData("![](<")][InlineData("![[")][InlineData("![](a \"")][InlineData("[[")][InlineData("[[a#")][InlineData("[[a#b|")][InlineData("```\n")]
+    public async Task A_note_written_to_be_slow_is_read_at_once(string part)
+    {
+        var markdown=string.Concat(Enumerable.Repeat(part,1_000_000/part.Length));
+        await Task.Run(()=>{Assert.Empty(AttachmentPaths.EmbedTargets(markdown));Assert.Empty(AttachmentPaths.LinkTargets(markdown));}).WaitAsync(TimeSpan.FromSeconds(20));
+    }
+    [Fact]
     public void Owners_come_from_attachment_paths_only()
     {
         var note=Guid.NewGuid();

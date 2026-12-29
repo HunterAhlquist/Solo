@@ -14,7 +14,11 @@ public static class AttachmentPaths
     }
 
     private static readonly Regex Code = new(@"^(```|~~~)[^\n]*\n[\s\S]*?(^\1[^\n]*$|\z)|`[^`\n]*`", RegexOptions.Multiline);
-    private static readonly Regex Embed = new(@"!\[\[([^\]]+)\]\]|!\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+""[^""]*"")?\)");
+    // This one and the next without backtracking: anyone who writes a note can write one that would keep them going for hours.
+    private static readonly Regex Embed = new(@"!\[\[([^\]]+)\]\]|!\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+""[^""]*"")?\)", RegexOptions.NonBacktracking);
+    private static readonly Regex Link = new(@"!?\[\[([^\]#|]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]", RegexOptions.NonBacktracking);
+    // The notes a note links to by name, without what it embeds.
+    public static IEnumerable<string> LinkTargets(string markdown) => Link.Matches(markdown).Where(m => m.Value[0] != '!').Select(m => m.Groups[1].Value);
     // The raw targets of a note's image and sketch embeds, as the editor reads them, outside
     // code. js/media/vault-paths.js imageTargets is the same rule for the live editor and
     // downloaded vaults.

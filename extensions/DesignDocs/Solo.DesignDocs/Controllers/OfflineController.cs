@@ -114,6 +114,8 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
         // Serializing by user also protects receipts for commands that create or delete a vault.
         await db.Database.BeginTransactionAsync(ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({caller.UserId.ToString()}, 0))",ct);
+        // Two people can send the same id at once, and no index spans notes and sketches.
+        if(r.Action=="create"&&r.Entity is "note" or "sketch")await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({"design-docs:document:"+r.TargetId},0))",ct);
         var receipt=await db.OfflineReceipts.FindAsync([caller.UserId,r.Id],ct);
         if(receipt is not null)return receipt.ProjectId==projectId&&receipt.VaultId==vaultId&&receipt.Hash==hash?Content(receipt.Result,"application/json"):Conflict(new{title="Command ID already used"});
         var vault=(await db.Vaults.FromSqlInterpolated($"SELECT *, xmin FROM ext_design_docs.\"Vaults\" WHERE \"Id\"={vaultId} AND \"ProjectId\"={projectId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault();
