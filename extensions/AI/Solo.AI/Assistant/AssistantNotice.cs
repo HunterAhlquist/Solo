@@ -36,7 +36,7 @@ public sealed partial record AssistantNotice(string Id, string Title, IReadOnlyL
                 "The hash doesn't contain your name or email address.");
         }
 
-        var id = Hash(settings, string.Join('\n', ["notice", ModelClients.Origin(ModelClients.AddressOf(settings)), title, .. points]));
+        var id = Hash(settings, string.Join('\n', ["notice", ModelClients.Destination(settings), title, .. points]));
         return new(id, title, points,
             $"{NameOf(settings)} is an AI and can be wrong. Check anything important." + (provider is null ? "" : $" What you ask goes to {provider}."));
     }
