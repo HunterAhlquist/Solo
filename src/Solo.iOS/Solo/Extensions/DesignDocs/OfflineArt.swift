@@ -40,6 +40,9 @@ nonisolated struct ArtChange: Codable, Identifiable, Sendable {
     var storedPreview: UUID?
     /// Why the instance refused it, when it did.
     var error: String?
+    /// The version the art taken out of here was last known to be made from (`TakenArts`), before this
+    /// took its place. It need not be `basis`, and what is made of that file later has to say so.
+    var taken: UUID?
 
     static func order(_ first: ArtChange, _ second: ArtChange) -> Bool {
         first.created != second.created ? first.created < second.created : first.id.uuidString < second.id.uuidString
@@ -104,7 +107,11 @@ nonisolated enum ArtChanges {
             var later = later
             if later.artId == change.artId { later.artId = art.id }
             if later.basis == change.id { later.basis = later.again == true ? mine?.id ?? basis : basis }
-            if let stored = change.storedPreview, later.previewId == change.previewId { later.previewId = stored }
+            if later.taken == change.id { later.taken = mine?.id ?? DocArt.elsewhere }
+            // Handed over with a picture of its own to send (`discarding`), it has it there by now.
+            if let stored = change.storedPreview, later.previewId == change.previewId {
+                (later.previewId, later.previewName, later.storedPreview) = (stored, nil, nil)
+            }
             return later
         }
     }
@@ -132,6 +139,7 @@ nonisolated enum ArtChanges {
             var later = later
             // Once its file is stored the instance may have it as a version already, without this device having heard.
             if later.basis == change.id { later.basis = change.storedFile == nil ? change.basis : DocArt.elsewhere }
+            if later.taken == change.id { later.taken = change.storedFile == nil ? change.taken : DocArt.elsewhere }
             if later.id == heir { (later.previewName, later.storedPreview) = (change.previewName, change.storedPreview) }
             return later
         }
@@ -382,9 +390,10 @@ final class OfflineArt {
                 vaults?.artChanged(vaultId)
                 return vaults?.view(vaultId)?.art?.art.first { $0.path == last.path }
             }
-            let change = ArtChange(vaultId: vaultId, projectId: projectId, basis: basis, again: again ? true : nil, shared: shared ? true : nil,
+            var change = ArtChange(vaultId: vaultId, projectId: projectId, basis: basis, again: again ? true : nil, shared: shared ? true : nil,
                                    artId: artId, noteId: art.noteId, title: art.title, path: art.path, name: name, size: size, fileId: fileId,
                                    previewId: previewId, previewName: preview?.lastPathComponent)
+            change.taken = TakenArts.all(scope).first { $0.art.id == artId }?.basis
             let made = try enqueue(change)
             TakenArts.wentOn(artId, to: change.id, scope)
             return made
@@ -419,10 +428,16 @@ final class OfflineArt {
 
     func discard(_ id: UUID) {
         guard let change = changes.first(where: { $0.id == id }) else { return }
-        if let upload = change.upload, change.storedFile == nil { Task { [api] in await api.abandonUpload(upload) } }
+        if let upload = change.upload, change.storedFile == nil {
+            let courier = theCourier()
+            Task { [api] in
+                await courier.drop { if case .piece(upload, _) = $0 { true } else { false } }
+                await api.abandonUpload(upload)
+            }
+        }
         changes = ArtChanges.discarding(change, from: changes)
-        // What they do next is made from what this was made from.
-        if let basis = change.basis { TakenArts.settled(change.id, as: change.storedFile == nil ? basis : DocArt.elsewhere, scope) }
+        // The file taken out is what it was before this again.
+        if let taken = change.taken { TakenArts.settled(change.id, as: change.storedFile == nil ? taken : DocArt.elsewhere, scope) }
         tidy()
         vaults?.artChanged(change.vaultId)
         wake()
@@ -584,10 +599,11 @@ final class OfflineArt {
                 let waiting = upload.missing.sorted().filter { !underway.contains(.piece(upload: upload.id, number: $0)) }
                 let roomy = (Self.room ?? .max) > upload.size + 500_000_000
                 for number in roomy ? waiting[...] : waiting.prefix(3) {
-                    guard !isKept(change) else { return true }
+                    let part = try await FilePieces.read(file, upload.range(number))
+                    guard !stopped, !isKept(change) else { return !stopped }
                     var request = api.request("PUT", "api/files/uploads/\(upload.id.api)/pieces/\(number)")
                     request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-                    try courier.send(try await FilePieces.read(file, upload.range(number)), of: upload.id, number, request)
+                    try courier.send(part, of: upload.id, number, request)
                 }
                 if transfer?.sending != true { transfer = Transfer(title: change.title, sending: true, share: share(of: change)) }
                 return false
@@ -597,6 +613,7 @@ final class OfflineArt {
                 edit(change.id) { $0.upload = nil }
                 throw FileTransferError(errorDescription: "The file was damaged on its way.")
             }
+            guard !isKept(change) else { return true }
             let hashes = upload.held.sorted { $0.number < $1.number }.map(\.sha256)
             let stored: StoredFile = try await api.send("POST", "api/files/uploads/\(upload.id.api)/complete", body: ["pieces": hashes])
             guard !stopped else { return false }
@@ -604,6 +621,7 @@ final class OfflineArt {
             edit(change.id) { $0.storedFile = stored.id }
         }
         if let preview = change.previewId, change.storedPreview == nil, let name = change.previewName, let file = file(preview) {
+            guard !isKept(change) else { return true }
             let stored = try await api.store(file, name: name, projectId: change.projectId, extensionId: "design-docs")
             guard !stopped else { return false }
             change.storedPreview = stored.id
@@ -625,7 +643,7 @@ final class OfflineArt {
     private func settle(_ change: ArtChange, as art: DocArt) {
         // The files go on under the ids the instance gave them, without being fetched.
         for (local, stored) in [(change.fileId, change.storedFile), (change.previewId, change.storedPreview)] {
-            guard let local, let stored, here.contains(local) else { continue }
+            guard let local, let stored, local != stored, here.contains(local) else { continue }
             try? FileManager.default.removeItem(at: place(stored))
             guard (try? FileManager.default.moveItem(at: place(local), to: place(stored))) != nil else { continue }
             here.remove(local)
