@@ -48,6 +48,7 @@ Update the server first, and then its extensions. The database is upgraded on th
 ### Desktop
 - The app for iPhone, iPad and Mac has the Assistant of the Solo AI extension, once your instance has a model for it. On an iPhone it is a tab, and the inbox moves to a bell at the top of the page. On an iPad and a Mac, select the face in the bar, and the chat opens over the page.
 - In the app for Mac, the Assistant's message box and the comment box check your spelling, and the panel that looks a word up (a force click, or Control-Command-D) stays open. It used to close again at once.
+- In the app for iPhone, iPad and Mac, a comment is sent once however often you press Return, and you can go on typing while it is on its way. One that couldn't be sent comes back to its own task's comment box, even after you looked at something else.
 - Tables in the app for iPhone, iPad and Mac have room around their text, and a heading row that stands out.
 - Notifications from your instance show as system notifications while the app is open.
 - Every instance signs in through its sign-in page in the browser or the macOS sign-in sheet, whatever its provider, so a Microsoft or generic instance signs in as a Google one does. Settings no longer lists a per-app OIDC redirect URI: the instance's `/desktop-auth` address replaces it.

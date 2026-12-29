@@ -258,13 +258,15 @@ struct CommentsSection: View {
     @State private var selection: TextSelection?
     @State private var draft: MarkdownDraft?
     @State private var confirmation: Confirmation?
-    @State private var posting = false
+    /// How many are on their way: one from the box and one from the editor can be at once.
+    @State private var posts = 0
     /// How tall the box a comment is typed in stands at one line, which is how tall and how
     /// wide the buttons beside it are.
     @ScaledMetric(relativeTo: .subheadline) private var composerHeight: CGFloat = 40
 
     private var api: APIClient { session.api }
     private var canComment: Bool { store.isOpen }
+    private var target: UUID? { taskId ?? epicId }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -296,11 +298,12 @@ struct CommentsSection: View {
                         openEditor(newLine: false)
                     }
                     ComposerButton(title: "Comment", symbol: "paperplane.fill", side: composerHeight) { send() }
-                        .disabled(newBody.nilIfBlank == nil || posting)
+                        .disabled(newBody.nilIfBlank == nil || posts > 0)
                 }
             }
         }
-        .task(id: taskId ?? epicId) { await load() }
+        .task(id: target) { await load() }
+        .onChange(of: target.flatMap { session.unsentComments[$0] }, initial: true) { _, _ in takeBack() }
         .onChange(of: store.commentsRevision) { _, _ in
             Task { await load() }
         }
@@ -419,16 +422,24 @@ struct CommentsSection: View {
     /// seen.
     ///
     /// The box empties at once: what is typed while the comment is on its way is the next one. One
-    /// that couldn't be sent comes back, ahead of whatever was typed since.
+    /// that couldn't be sent comes back, ahead of whatever was typed since, to this page or to the
+    /// next one of the same task.
     private func send() {
-        guard !posting, newBody.nilIfBlank != nil else { return }
+        guard posts == 0, newBody.nilIfBlank != nil else { return }
         let sent = newBody
         newBody = ""
-        posting = true
+        // Before the task has begun, or a second Return would be a second comment.
+        posts += 1
         Task {
-            guard await !post(sent) else { return }
-            newBody = newBody.nilIfBlank == nil ? sent : sent + "\n" + newBody
+            let saved = await post(sent)
+            posts -= 1
+            if !saved, let target { session.keepUnsent(sent, on: target) }
         }
+    }
+
+    private func takeBack() {
+        guard let target, let unsent = session.takeUnsent(on: target) else { return }
+        newBody = newBody.nilIfBlank == nil ? unsent : unsent + "\n" + newBody
     }
 
     /// Opens the editor on what is typed. From Shift-Return, with the new line that was asked
@@ -450,9 +461,11 @@ struct CommentsSection: View {
         draft = MarkdownDraft(title: "Comment", text: text, caret: caret, limit: FieldLimits.comment,
                               saveLabel: "Comment", placeholder: "Leave a comment…",
                               projectId: store.board?.projectId) { body in
+            posts += 1
             let saved = await post(body)
-            // Not one that came back to the box meanwhile, having failed to send.
-            if saved, newBody == typed { newBody = "" }
+            posts -= 1
+            // Only what the editor was opened on: one that failed to send may have come back ahead of it.
+            if saved { newBody = newBody.withoutEnding(typed) }
             return saved
         }
     }
@@ -473,15 +486,15 @@ struct CommentsSection: View {
     @discardableResult
     private func post(_ body: String) async -> Bool {
         guard let body = body.nilIfBlank else { return true }
-        posting = true
         let saved: Comment? = await session.save {
             if let taskId {
                 return try await api.addComment(taskId: taskId, body: body)
             }
             return try await api.addComment(epicId: epicId!, body: body)
         }
-        posting = false
-        await load()
+        // Not waited for: with no instance to answer it takes as long as the comment did, and what was
+        // written is wanted back before that.
+        Task { await load() }
         return saved != nil
     }
 

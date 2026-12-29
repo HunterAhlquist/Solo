@@ -437,6 +437,12 @@ nonisolated enum HubTopics {
 }
 
 extension String {
+    /// Without what it ends in, and the line break ahead of that. As it is, where it ends in something else.
+    nonisolated func withoutEnding(_ ending: String) -> String {
+        if self == ending { return "" }
+        return !ending.isEmpty && hasSuffix("\n" + ending) ? String(dropLast(ending.count + 1)) : self
+    }
+
     nonisolated var nilIfBlank: String? {
         let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
