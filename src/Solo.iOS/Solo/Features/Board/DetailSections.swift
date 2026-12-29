@@ -417,14 +417,25 @@ struct CommentsSection: View {
     /// Sends what is typed. The caret stays in the box on a Mac, where the next thing typed is as
     /// likely another comment. On a touch screen the keyboard goes, so that what was sent can be
     /// seen.
+    ///
+    /// The box empties at once: what is typed while the comment is on its way is the next one. One
+    /// that couldn't be sent comes back, ahead of whatever was typed since.
     private func send() {
-        Task { await post(newBody) }
+        guard !posting, newBody.nilIfBlank != nil else { return }
+        let sent = newBody
+        newBody = ""
+        posting = true
+        Task {
+            guard await !post(sent) else { return }
+            newBody = newBody.nilIfBlank == nil ? sent : sent + "\n" + newBody
+        }
     }
 
     /// Opens the editor on what is typed. From Shift-Return, with the new line that was asked
     /// for put where the caret was — in place of whatever was selected — and the caret after it.
     private func openEditor(newLine: Bool) {
-        var text = newBody
+        let typed = newBody
+        var text = typed
         var caret: Int?
         if newLine {
             var range = text.endIndex..<text.endIndex
@@ -439,7 +450,10 @@ struct CommentsSection: View {
         draft = MarkdownDraft(title: "Comment", text: text, caret: caret, limit: FieldLimits.comment,
                               saveLabel: "Comment", placeholder: "Leave a comment…",
                               projectId: store.board?.projectId) { body in
-            await post(body)
+            let saved = await post(body)
+            // Not one that came back to the box meanwhile, having failed to send.
+            if saved, newBody == typed { newBody = "" }
+            return saved
         }
     }
 
@@ -460,16 +474,13 @@ struct CommentsSection: View {
     private func post(_ body: String) async -> Bool {
         guard let body = body.nilIfBlank else { return true }
         posting = true
-        defer { posting = false }
         let saved: Comment? = await session.save {
             if let taskId {
                 return try await api.addComment(taskId: taskId, body: body)
             }
             return try await api.addComment(epicId: epicId!, body: body)
         }
-        if saved != nil {
-            newBody = ""
-        }
+        posting = false
         await load()
         return saved != nil
     }
