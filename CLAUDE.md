@@ -9,9 +9,9 @@ src/Solo.Shared         DTOs, enums, hub contracts (shared with the client)
 src/Solo.Extensibility  the public contract EXTENSIONS compile against
 src/Solo.Extensions     the extension host (loader, hook dispatch, registry)
 src/Solo.Client         Blazor WASM client
-src/Solo.Desktop        Electron shell (serves the published client, proxies /api)
-src/Solo.iOS            native SwiftUI client for iPhone, iPad and Mac — an experiment, with its own
-                        Xcode project and README; not in Solo.slnx. A release tag uploads its
+src/Solo.Desktop        Electron shell for Windows and Linux (serves the published client, proxies /api)
+src/Solo.iOS            native SwiftUI client for iPhone, iPad and Mac, with its own Xcode project
+                        and README; not in Solo.slnx. A release tag uploads its
                         iPhone and iPad build (release-ios.yml) and its Mac build
                         (release-mac-store.yml) to TestFlight: `preview-v*` to the preview
                         app, `v*` to the store app; and release-desktop.yml attaches the Mac

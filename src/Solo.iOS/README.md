@@ -1,8 +1,8 @@
-# Solo for iPhone, iPad and Mac — native client (experiment)
+# Solo for iPhone, iPad and Mac
 
 A SwiftUI client for a Solo instance. It talks to the same REST API and the same SignalR hub as the Blazor client in `src/Solo.Client`, so nothing on the server changes for it: point it at an instance and sign in.
 
-It is an experiment, not yet published to the App Store. It is not part of `Solo.slnx` — it builds and runs locally, from Xcode or `xcodebuild` — and the release train builds it on every tag: a preview tag uploads the iPhone and iPad app and the Mac app to the preview app's TestFlight, a version tag uploads them to the store app's (see "TestFlight previews" below), and the release's Mac download is this app, signed with the Developer ID certificate and notarized.
+How to use it is in [the user guide](../../site/guide/app.md). The Mac app ships with each release as a download; the iPhone and iPad app is on TestFlight and not yet in the App Store. It is not part of `Solo.slnx` — it builds and runs locally, from Xcode or `xcodebuild` — and the release train builds it on every tag: a preview tag uploads the iPhone and iPad app and the Mac app to the preview app's TestFlight, a version tag uploads them to the store app's (see [TestFlight](#testflight) below), and the release's Mac download is this app, signed with the Developer ID certificate and notarized.
 
 ## Running it
 
@@ -216,18 +216,18 @@ Not here — use the web client for these:
 
 ## Several instances
 
-The app keeps any number of instances and shows one. Each has its own session, in the Keychain under its address, so going from one to another signs nobody out and asks nobody to sign in: the one that was showing has its live connection put down, and the next is opened with the session it already has. What an instance is — its provider, its theme, its extensions — is read from it each time it is shown, so two instances that sign in differently are no different to the app; an address signs in through its own `/desktop-auth` page, once, when it is added.
+The app keeps any number of instances and shows one, or on a Mac one in each window. Each has its own session, in the Keychain under its address, so going from one to another signs nobody out and asks nobody to sign in: the one that was showing has its live connection put down, and the next is opened with the session it already has. What an instance is — its provider, its theme, its extensions — is read from it each time it is shown, so two instances that sign in differently are no different to the app; an address signs in through its own `/desktop-auth` page, once, when it is added.
 
-- **Where they are.** On an iPhone and an iPad, a list on the Account page: the one showing ticked, a tap to change, a swipe to remove, and Add Instance. An iPad's sidebar title — the instance's name — is a menu of them as well, once there is more than one. On a Mac they are a section of the Settings window and **File ▸ Switch Instance**, the first nine on ⌃1 to ⌃9. The sign-in page, and the pages that say an instance can't be reached or isn't set up, have the same menu, so a signed-out or unreachable instance is never a dead end.
+- **Where they are.** On an iPhone and an iPad, a list on the Account page: the one showing ticked, a tap to change, a swipe to remove, and Add Instance. An iPad's sidebar title — the instance's name — is a menu of them as well, once there is more than one. On a Mac they are a section of the Settings window and **File ▸ Open Instance**, the first nine on ⌃1 to ⌃9. The sign-in page, and the pages that say an instance can't be reached or isn't set up, have the same menu, so a signed-out or unreachable instance is never a dead end.
 - **Adding one** asks the address whether it answers before anything is left for it (`AppModel.probe`), in a sheet over whatever is showing: a mistyped address costs nothing.
 - **Removing one** revokes its session on that instance, and drops the token, the cached answers and the theme kept for it. Its address stays under Recent in the sheet.
-- **What isn't showing isn't live.** Only the instance showing has a hub connection. The others are asked for their unread count when the app comes forward, when the instance showing changes, and every five minutes; the total is the badge on the Account tab (an iPad's account row, a Mac's Instances row in Settings and its menu). A notification on an instance that isn't showing raises no banner.
+- **What isn't showing isn't live.** Only an instance that is showing has a hub connection. The others are asked for their unread count when the app comes forward, when the instance showing changes, and every five minutes; the total is the badge on the Account tab (an iPad's account row, a Mac's Instances row in Settings and its menu). A notification on an instance that isn't showing raises no banner.
 - **What is kept apart.** The theme (so an instance's first frame wears its own, not the last one's), the response cache, and the sidebar's project order and recents, each by address. The colour scheme preference is the device's.
 - **Widgets** show the instance that is showing in the app.
-- **One at a time, on a Mac too.** The desktop shell gives each instance a window; here there is one window and one session, and the instance is changed in it.
+- **A window each, on a Mac.** As in the desktop shell, an instance has one window at most, with a session of its own (`InstanceLibrary`). Choosing one that is open brings its window forward; one that isn't asks whether to open it in a new window or the current one.
 
 ## Signing in
 
 The app uses the same handshake as the desktop shell: it asks the instance to start a sign-in (`POST api/auth/desktop/start`), opens the instance's `/desktop-auth` page in an `ASWebAuthenticationSession`, and redeems the code that comes back for a session token, with PKCE throughout. The redirect lands on a loopback listener the app opens for the duration.
 
-It first tries `POST api/auth/desktop/start-app`, the endpoint the Capacitor app's branch adds for returning to an app by its own URL scheme (`com.hunterahlquist.solo`), and falls back to the loopback flow when the instance doesn't have it — so it works against `main` today and will use the better path once that lands.
+It first tries `POST api/auth/desktop/start-app`, which comes back to the app over its own URL scheme (`com.hunterahlquist.solo`), and falls back to the loopback flow on an instance from before that endpoint.

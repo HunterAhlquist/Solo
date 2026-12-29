@@ -13,6 +13,14 @@ with its version in parentheses).
 
 ## Latest
 
+**Solo has an app for iPhone, iPad and Mac.** It is a native app with its own screens for boards, roadmaps, design docs and sketches. It keeps design docs on the device, reminds you of deadlines while it is closed, and has Home Screen widgets and Apple Pencil support.
+
+- **On a Mac** (macOS 26 or later), download `Solo-<version>-mac.dmg` below. It takes the place of the earlier Mac app, which gets no more updates and doesn't tell you about this one. Your sign-ins and downloads don't move over: see [Move from the earlier Mac app](https://hunterahlquist.github.io/Solo/guide/app/#move-from-the-earlier-mac-app).
+- **On an iPhone or iPad**, it is not in the App Store yet.
+- **On Windows and Linux**, the desktop app carries on as before.
+
+Update the server first, and then its extensions. The database is upgraded on the first start, so back it up before you update.
+
 ### Server
 - A bell in the app bar collects your notifications: when someone assigns you to a task or epic, and when a task of yours is due, two weeks before its deadline and again one week before, at 9:00 your time. Clicking one opens the task, and **Clear all** empties the bell.
 - With Solo open, a new notification also shows as a notification from your browser or the desktop app once you allow it. Choose which events notify you under **Notifications** in the account menu.
@@ -34,6 +42,8 @@ with its version in parentheses).
 - The super admin can put up a picture behind the app for everyone on the instance, in **Branding** in Admin settings: one for dark mode and one for light mode, JPEG, PNG or WebP up to 10 MB. It takes the place of the theme's background in its mode, and a mode without one shows the theme's own. Choose a picture, or drop one on its preview — in the browser, the desktop app, and the app for Mac.
 - File storage: extensions can keep large files on a volume instead of in the database. It is off until you mount one and set `Files__Directory` (the Compose file does both); **File storage** in Admin settings shows whether it works and what it holds. Uploads go in pieces, so they pass a proxy that limits request bodies and carry on after a lost connection. Files can be up to 500 MB (`Files__MaxFileMB`). Back the volume up as well as the database, the database first. Design Docs keeps concept art there.
 
+- Security updates: ASP.NET Core and EF Core 10.0.16, which fix a denial of service in request validation (GHSA-rqwp-67g9-2w53), and `Microsoft.Bcl.Cryptography` 10.0.16, which fixes one in reading crafted JSON or CBOR (GHSA-jhxf-6qff-p2jg).
+
 ### Desktop
 - Notifications from your instance show as system notifications while the app is open.
 - Every instance signs in through its sign-in page in the browser or the macOS sign-in sheet, whatever its provider, so a Microsoft or generic instance signs in as a Google one does. Settings no longer lists a per-app OIDC redirect URI: the instance's `/desktop-auth` address replaces it.
@@ -46,6 +56,7 @@ with its version in parentheses).
 - In the app for iPhone, iPad and Mac, an extension's settings panel says that a change needing a super admin is made in Solo on the web: the page it runs in can't administer the instance.
 - The app for iPhone, iPad and Mac signs in to an extension's page on an instance whose address has capitals, a default port or an IPv6 host. In the roadmap's timeline, a bar resize or a milestone move that the system interrupts is saved where it got to, and live updates carry on.
 - An extension's page can have the desktop app for Windows and Linux open a file in another app and hear when it is saved. Only file types of drawing apps can be opened, and the app is chosen in a dialog of the desktop app's own. Design Docs uses it for concept art.
+- The desktop app uses `semver` 7.8.6, which fixes a denial of service in reading version ranges (GHSA-rfgr-cjwv-66j6).
 - The installers are built with patched versions of `tar` (8.1.2), `minimatch` (11.0.10) and `cross-spawn` (7.1.2), which electron-builder uses while packaging. None of them is shipped inside the app.
 
 ### SDK
@@ -58,11 +69,11 @@ with its version in parentheses).
 
 ### Extensions
 
-#### MCP Server (1.6.6)
+#### MCP Server (1.6.7)
 - Rebuilt on contract 1.18.0.
 - Only someone signed in to Solo can generate, rotate or revoke an MCP token. A lesser credential that Solo issues for a session, such as the short-lived one an app gives a page it shows, is refused.
 
-#### Roadmaps (1.10.3)
+#### Roadmaps (1.10.4)
 - Rebuilt on contract 1.18.0.
 - A project's owners can create and delete its roadmaps, not only a super admin.
 
