@@ -30,7 +30,8 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         }
 
         _model = await ModelServer.StartAsync();
-        _factory = new McpApiFactory(_database = await postgres.CreateDatabaseAsync("assistant"));
+        _factory = new McpApiFactory(
+            _database = await postgres.CreateDatabaseAsync("assistant"), null, McpReadingTests.HasDesignDocs ? ["design-docs"] : []);
         _admin = _factory.As("admin", "admin@example.com", "Admin");
         await TestClients.CompleteSetupAsync(_admin);
         _project = await _admin.PostJson<ProjectDto>("/api/projects", new { name = "Red Keep", alias = "RED" });
@@ -189,6 +190,20 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
 
         Assert.Contains("Then Red.", _model.Asked[^1]["messages"]!.ToJsonString());
 
+        // And for what was said before it was written down where anything came from.
+        await SetUpAsync();
+        await using (var db = new Npgsql.NpgsqlConnection(_database))
+        {
+            await db.OpenAsync();
+            await using var forget = new Npgsql.NpgsqlCommand("""UPDATE ext_mcp."AssistantMessages" SET "ProjectIds" = NULL""", db);
+            await forget.ExecuteNonQueryAsync();
+        }
+
+        _model.Says("Red again.");
+        await AskAsync(_admin, "Where were we?", id);
+        Assert.DoesNotContain("Red is fine.", _model.Asked[^1]["messages"]!.ToJsonString());
+        Assert.Contains("left out", _model.Asked[^1]["messages"]!.ToJsonString());
+
         // The same for somebody who isn't in the project any more.
         await SetUpAsync();
         _model.Calls("list_tasks", new { boardId = hidden.Id }).Says("Hush comes first.");
@@ -198,6 +213,61 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         _model.Says("I can't see it.");
         await AskAsync(_stranger, "And then?", id);
         Assert.DoesNotContain("Hush", _model.Asked[^1]["messages"]!.ToJsonString());
+    }
+
+    /// <summary>An answer takes minutes, and what may be read can change in any of them.</summary>
+    [SkippableFact]
+    public async Task A_project_closed_in_the_middle_of_an_answer_goes_no_further()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await SetUpAsync();
+        var hidden = (await _admin.GetJson<List<BoardDto>>($"/api/projects/{_secret.Id}/boards")).Single();
+        await _admin.PostJson<TaskDto>($"/api/boards/{hidden.Id}/tasks", new { name = "Hush" });
+        var hold = new TaskCompletionSource();
+        _model.Calls("list_tasks", new { boardId = hidden.Id }, hold.Task).Says("Hush comes first.");
+        var (asking, started, _) = Begin(_admin, "What next?");
+        await started;
+        await SetUpAsync(excluded: [_secret.Id]);
+        hold.SetResult();
+        var last = (await asking)[^1];
+        Assert.Equal(("error", "closed"), (last.Type, Value(last.Data, "code")));
+        Assert.DoesNotContain("Hush", string.Concat(_model.Asked.Select(a => a.ToJsonString())));
+
+        // Let into one that is excluded, by somebody who had nothing excluded when they asked.
+        await using var other = await ModelServer.StartAsync();
+        hold = new TaskCompletionSource();
+        other.Calls("list_tasks", new { boardId = hidden.Id }, hold.Task).Says("I can't see it.");
+        await SetUpAsync(excluded: [_secret.Id], address: other.Address);
+        (asking, started, _) = Begin(_member, "What next?");
+        await started;
+        await _admin.PostJson<ProjectMemberDto>($"/api/projects/{_secret.Id}/members", new { email = "member@example.com", role = "Read" });
+        hold.SetResult();
+        Assert.Equal("done", (await asking)[^1].Type);
+        Assert.DoesNotContain("Hush", other.Asked[^1].ToJsonString());
+    }
+
+    /// <summary>Its address says nothing of the project it is in.</summary>
+    [SkippableFact]
+    public async Task An_open_design_doc_is_told_of_only_where_it_may_be_read()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        Skip.IfNot(McpReadingTests.HasDesignDocs, "Design Docs is not in this checkout.");
+        const string docs = "/api/ext/design-docs";
+        var vault = await _admin.PostJson<JsonObject>($"{docs}/projects/{_secret.Id}/vaults", new { name = "Design" });
+        (await _admin.PostAsJsonAsync($"{docs}/projects/{_secret.Id}/vaults/{vault["id"]}/import/notes",
+            new { notes = new[] { new { path = "Dragon.md", markdown = "Lava." } } })).EnsureSuccessStatusCode();
+        var link = Value((await _admin.GetJson<JsonObject>($"{docs}/projects/{_secret.Id}/outline"))["vaults"]![0]!["notes"]![0]!, "url");
+
+        await SetUpAsync();
+        _model.Says("Lava, then.").Says("As I said.").Says("Hello.");
+        var id = Value((await AskAsync(_admin, "Hello", page: link))[0].Data, "conversationId");
+        Assert.Contains(link, _model.Asked[^1].ToJsonString());
+        await AskAsync(_member, "Hello", page: link);
+        Assert.DoesNotContain(link, _model.Asked[^1].ToJsonString());
+
+        await SetUpAsync(excluded: [_secret.Id]);
+        await AskAsync(_admin, "Hello again", id, link);
+        Assert.DoesNotContain(link, _model.Asked[^1].ToJsonString());
     }
 
     [SkippableFact]
@@ -214,7 +284,7 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         hold.SetResult();
         var events = await asking;
         Assert.Equal("Only the boss fight", Value(events.Single(e => e.Type == "steered").Data, "text"));
-        Assert.Equal(["system", "user", "assistant", "tool", "user"], _model.Asked[^1]["messages"]!.AsArray().Select(m => Value(m!, "role")));
+        Assert.Equal(["system", "user", "assistant", "tool", "assistant", "user"], _model.Asked[^1]["messages"]!.AsArray().Select(m => Value(m!, "role")));
 
         // Said while the last words are written, it is asked next instead.
         hold = new TaskCompletionSource();
@@ -250,6 +320,10 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         var saved = (await _member.GetJson<JsonObject>($"{Assistant}/conversations/{id}"))["messages"]!.AsArray();
         Assert.Equal([true, false, true, true, false], saved.Select(m => m!["fromUser"]!.GetValue<bool>()));
         Assert.All(saved, m => Assert.NotEmpty(m!["parts"]!.AsArray()));
+        // In turns, as some local servers insist: now, and when it is all sent again.
+        string[] turns = ["system", "user", "assistant", "tool", "assistant", "user"];
+        Assert.Equal(turns, Roles(_model.Asked[^1]));
+        Assert.Equal("Only the boss\n\nAnd no swords", Value(_model.Asked[^1]["messages"]!.AsArray()[^1]!, "content"));
 
         // Meant for the answer that is over, and come in while the next is being made.
         hold = new TaskCompletionSource();
@@ -257,9 +331,12 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         (asking, started, var spoke) = Begin(_member, "And now?", id);
         await started;
         await spoke;
+        Assert.Equal([.. turns, "assistant", "user"], Roles(_model.Asked[^1]));
         await SteerAsync("Late", Value(events[0].Data, "messageId"), HttpStatusCode.Conflict);
         hold.SetResult();
         Assert.DoesNotContain(await asking, e => e.Type == "steered");
+
+        static IEnumerable<string> Roles(JsonNode asked) => asked["messages"]!.AsArray().Select(m => Value(m!, "role"));
 
         async Task SteerAsync(string text, string? messageId, HttpStatusCode expected) =>
             Assert.Equal(expected, (await _member.PostAsJsonAsync($"{Assistant}/steer", new { conversationId = id, text, messageId })).StatusCode);
@@ -313,6 +390,13 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.Contains("cut off", Value(events[^1].Data, "note"));
         await AskAsync(_member, "Go on", Value(events[0].Data, "conversationId"));
         Assert.Equal(["system", "user", "assistant", "tool", "assistant", "user"], _model.Asked[^1]["messages"]!.AsArray().Select(m => Value(m!, "role")));
+
+        // And one that had got no further than thinking.
+        _model.Says("", finish: "length").Says("The boss.");
+        events = await AskAsync(_member, "What next?");
+        Assert.Contains("cut off", Value(events[^1].Data, "note"));
+        await AskAsync(_member, "Go on", Value(events[0].Data, "conversationId"));
+        Assert.All(_model.Asked[^1]["messages"]!.AsArray(), m => Assert.NotEmpty(Value(m!, "content")));
     }
 
     /// <summary>
@@ -415,6 +499,12 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         _model.Says("Green, I think.");
         Assert.False((await _admin.PostJson<JsonObject>($"{Assistant}/settings/test", Form(saved)))["works"]!.GetValue<bool>());
 
+        // Repeated by the server that refuses it, it is still told to nobody.
+        _model.Refuses(401, "Wrong key: sk-hush.");
+        var refused = await _admin.PostJson<JsonObject>($"{Assistant}/settings/test", Form(saved));
+        Assert.Contains("Wrong key", refused.ToJsonString());
+        Assert.DoesNotContain("sk-hush", refused.ToJsonString());
+
         // Somewhere else, tried or saved, doesn't get it.
         await using var elsewhere = await ModelServer.StartAsync();
         elsewhere.Says("Thanks.");
@@ -436,12 +526,12 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
 
     // -----------------------------------------------------------------------
 
-    private async Task<JsonObject> SetUpAsync(int daily = 1_000_000, Guid[]? excluded = null, string? key = null)
+    private async Task<JsonObject> SetUpAsync(int daily = 1_000_000, Guid[]? excluded = null, string? key = null, string? address = null)
     {
         var now = await _admin.GetJson<JsonObject>($"{Assistant}/settings");
         return await _admin.PutJson<JsonObject>($"{Assistant}/settings", new
         {
-            provider = "Compatible", address = _model.Address, key, model = "small", contextTokens = 100_000, dailyTokens = daily,
+            provider = "Compatible", address = address ?? _model.Address, key, model = "small", contextTokens = 100_000, dailyTokens = daily,
             excludedProjectIds = excluded ?? [], version = now["version"]!.GetValue<uint>(),
         });
     }

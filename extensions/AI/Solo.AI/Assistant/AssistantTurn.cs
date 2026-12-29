@@ -73,12 +73,13 @@ public sealed class AssistantTurn(
         conversation.LastMessageAt = started;
         db.AssistantMessages.Add(mine);
         await db.SaveChangesAsync(gone);
+        Say(history, asked);
         await events.WriteAsync(new("started", new { conversationId = conversation.Id, title = conversation.Title, messageId = run.Answer.Id }), gone);
 
         try
         {
             using var client = models.Create(settings);
-            await LoopAsync(client, settings, ModelClients.Options(settings, instructions, declared), [.. history, asked], scope, run,
+            await LoopAsync(client, settings, ModelClients.Options(settings, instructions, declared), history, scope, run,
                 () => SteerAsync(running, run, scope, settings, conversation, time.Token), running, caller.UserId, time.Token);
             run.Answer.State = AssistantMessageState.Complete;
         }
@@ -148,7 +149,7 @@ public sealed class AssistantTurn(
     /// answer so far is kept as one, and what comes after is another. All of it at once: with an answer
     /// begun after each, the ones between would be blank.
     /// </summary>
-    private async Task<IReadOnlyList<ChatMessage>> SteerAsync(
+    private async Task<IReadOnlyList<string>> SteerAsync(
         AssistantRun running, Run run, AssistantScope scope, AssistantSettings settings, AssistantConversation conversation, CancellationToken ct)
     {
         var said = running.Said();
@@ -160,11 +161,10 @@ public sealed class AssistantTurn(
         run.Answer.State = AssistantMessageState.Complete;
         Keep(run, scope, conversation);
         var order = run.Answer.Order;
-        var messages = said.Select(text => new ChatMessage(ChatRole.User, text)).ToList();
-        db.AssistantMessages.AddRange(messages.Select(message => new AssistantMessage
+        db.AssistantMessages.AddRange(said.Select(text => new AssistantMessage
         {
-            ConversationId = conversation.Id, Order = ++order, FromUser = true, Text = message.Text,
-            Parts = Write([new AssistantPart(message.Text)]), Content = Write([message]), ProjectIds = scope.Read,
+            ConversationId = conversation.Id, Order = ++order, FromUser = true, Text = text,
+            Parts = Write([new AssistantPart(text)]), Content = Write([new ChatMessage(ChatRole.User, text)]), ProjectIds = scope.Read,
         }));
         await db.SaveChangesAsync(ct);
         run.Begin(Answer(conversation, settings, order + 1));
@@ -173,12 +173,21 @@ public sealed class AssistantTurn(
             await run.Events.WriteAsync(new("steered", new { text, messageId = run.Answer.Id }), ct);
         }
 
-        return messages;
+        return said;
     }
+
+    /// <summary>
+    /// Whether everything in front of the model may still be. An answer can take minutes, and a project be
+    /// excluded or closed to the asker in any of them. Asked before every call, the first as well: what was
+    /// said earlier and the page that is open go out with that one, and are read a moment before it.
+    /// </summary>
+    private async Task<bool> StillAllowedAsync(AssistantScope scope, CancellationToken ct) =>
+        await db.AssistantSettings.AsNoTracking().FirstOrDefaultAsync(ct) is { } now &&
+        await context.ScopeAsync(now, ct) is var allowed && scope.Read.All(allowed.Allows);
 
     private async Task LoopAsync(
         IChatClient client, AssistantSettings settings, ChatOptions options, List<ChatMessage> sent, AssistantScope scope, Run run,
-        Func<Task<IReadOnlyList<ChatMessage>>> steer, AssistantRun running, Guid user, CancellationToken ct)
+        Func<Task<IReadOnlyList<string>>> steer, AssistantRun running, Guid user, CancellationToken ct)
     {
         var steps = 0;
         var room = ModelClients.ContextOf(settings);
@@ -200,6 +209,11 @@ public sealed class AssistantTurn(
                 throw new AssistantProblem("limit", "That was the last of today's share of the Assistant. It starts over at midnight, UTC.");
             }
 
+            if (!await StillAllowedAsync(scope, ct))
+            {
+                throw new AssistantProblem("closed", "One of the projects this was about was closed to the Assistant, or to you, while it was answering. Ask again to go on without it.");
+            }
+
             run.Calls++;
             steps++;
             await run.Events.WriteAsync(new("thinking"), ct);
@@ -214,13 +228,14 @@ public sealed class AssistantTurn(
                 run.Answer.Note = reply.FinishReason == ChatFinishReason.Length ? "The answer was cut off, because it reached the longest the model may write."
                     : reply.FinishReason == ChatFinishReason.ContentFilter ? "The model's provider wouldn't answer this."
                     : null;
-                if (calls.Count > 0)
+                var words = string.Concat(reply.Messages.Where(m => m.Role == ChatRole.Assistant).Select(m => m.Text));
+                if (calls.Count > 0 || string.IsNullOrWhiteSpace(words))
                 {
-                    // A call that is never answered can't be sent back. Its words can, and something has to be:
-                    // what was looked up before it can't be followed by a question.
+                    // A call that is never answered can't be sent back, nor a thought that never came to
+                    // anything. The words can, and something has to be: what was looked up before them can't be
+                    // followed by a question.
                     run.Added.RemoveRange(run.Added.Count - reply.Messages.Count, reply.Messages.Count);
                     sent.RemoveRange(sent.Count - reply.Messages.Count, reply.Messages.Count);
-                    var words = string.Concat(reply.Messages.Where(m => m.Role == ChatRole.Assistant).Select(m => m.Text));
                     sent.Add(new ChatMessage(ChatRole.Assistant, string.IsNullOrWhiteSpace(words) ? "(I was cut off here.)" : words));
                     run.Added.Add(sent[^1]);
                 }
@@ -236,7 +251,11 @@ public sealed class AssistantTurn(
                 }
 
                 // Something was said while it wrote. That is asked now, as if it had been asked next.
-                sent.AddRange(await steer());
+                foreach (var text in await steer())
+                {
+                    Say(sent, new ChatMessage(ChatRole.User, text));
+                }
+
                 steps = 0;
                 continue;
             }
@@ -249,9 +268,11 @@ public sealed class AssistantTurn(
 
             sent.Add(await LookUpAsync(calls, scope, run, limit, steps == MaxCalls - 1, ct));
             run.Added.Add(sent[^1]);
-            if (await steer() is { Count: > 0 } said)
+            foreach (var text in await steer())
             {
-                sent.AddRange(said);
+                Say(sent, new ChatMessage(ChatRole.User, text));
+                // It is a question of its own, with as many steps as any. The day's limit and the number of
+                // things that may be looked up go on counting.
                 steps = 0;
             }
         }
@@ -381,11 +402,11 @@ public sealed class AssistantTurn(
             if (message.Order >= conversation.SequenceStart && message.Content is { } content &&
                 JsonSerializer.Deserialize<List<ChatMessage>>(content, AIJsonUtilities.DefaultOptions) is { } exact)
             {
-                history.AddRange(exact);
+                exact.ForEach(m => Say(history, m));
             }
             else if (message.Text.Length > 0)
             {
-                history.Add(new ChatMessage(message.FromUser ? ChatRole.User : ChatRole.Assistant, message.Text));
+                Say(history, new ChatMessage(message.FromUser ? ChatRole.User : ChatRole.Assistant, message.Text));
             }
 
             if (!message.FromUser && message.State != AssistantMessageState.Complete && history.Count > 0 && history[^1].Role != ChatRole.Assistant)
@@ -396,6 +417,30 @@ public sealed class AssistantTurn(
         }
 
         return history;
+    }
+
+    /// <summary>
+    /// Adds to a conversation so that it goes on taking turns, which some local servers insist on: two
+    /// questions in a row are one, and one asked over something looked up comes after a word about that.
+    /// The same for what is sent now and for what is sent again, or no provider could keep it in between.
+    /// </summary>
+    private static void Say(List<ChatMessage> conversation, ChatMessage message)
+    {
+        if (message.Role == ChatRole.User && conversation is [.., var last])
+        {
+            if (last.Role == ChatRole.User)
+            {
+                conversation[^1] = new ChatMessage(ChatRole.User, $"{last.Text}\n\n{message.Text}");
+                return;
+            }
+
+            if (last.Role == ChatRole.Tool)
+            {
+                conversation.Add(new ChatMessage(ChatRole.Assistant, "(I was asked something more before I could answer.)"));
+            }
+        }
+
+        conversation.Add(message);
     }
 
     /// <summary>

@@ -22,6 +22,8 @@ public sealed class AssistantChatTests : ComponentTestBase
 
     public AssistantChatTests()
     {
+        // As long for a script that a test holds back, which is given up on after a second otherwise.
+        DefaultWaitTimeout = Time;
         Services.AddSingleton<ISoloClientApi>(_api);
         Services.AddSingleton<ISoloMarkdownRenderer>(new PlainRenderer());
     }
@@ -159,6 +161,53 @@ public sealed class AssistantChatTests : ComponentTestBase
             chat.FindAll(".assistant__turn").Select(t => t.TextContent.Trim()));
     }
 
+    [Fact]
+    public async Task A_question_that_is_too_long_stays_in_the_box()
+    {
+        var chat = Render<AssistantEntry>();
+        var text = new string('a', 20_001);
+        await AskAsync(chat, text);
+        await chat.WaitForAssertionAsync(() => Assert.Contains("too long", chat.Find("[role=alert]").TextContent), Time);
+        Assert.Equal(text, chat.Find("textarea").GetAttribute("value"));
+        Assert.Empty(_api.Asked);
+        await AskAsync(chat, text[1..]);
+        await chat.WaitForAssertionAsync(() => Assert.Empty(chat.FindAll("[role=alert]")), Time);
+        Assert.Single(_api.Asked);
+    }
+
+    /// <summary>
+    /// The page is still showing what was added when its answer ends and the next begins. It was for the
+    /// first, and is asked next by itself: added to the second as well, it would be answered twice.
+    /// </summary>
+    [Fact]
+    public async Task What_was_added_is_for_the_answer_it_was_added_to()
+    {
+        var module = JSInterop.SetupModule(call => call.Identifier == "import");
+        module.Mode = JSRuntimeMode.Loose;
+        var face = module.SetupModule(call => call.Identifier == "create");
+        face.Mode = JSRuntimeMode.Loose;
+        var chat = Render<AssistantEntry>();
+        Guid first = Guid.NewGuid(), second = Guid.NewGuid();
+        await AskAsync(chat, "What next?");
+        _api.Tell("started", new { conversationId = Guid.NewGuid(), messageId = first });
+        _api.Tell("text", new { text = "The dragon." });
+        await chat.WaitForAssertionAsync(() => Assert.Equal("The dragon.", chat.Find(".assistant__said").TextContent), Time);
+
+        // Only this once: the next time it goes at once.
+        var slow = true;
+        var down = face.SetupVoid(call => slow && call.Identifier == "bottom");
+        await AskAsync(chat, "Only the boss");
+        slow = false;
+        Assert.Empty(_api.Steered);
+        _api.Tell("done", new { });
+        _api.End();
+        _api.Tell("started", new { conversationId = Guid.NewGuid(), messageId = second });
+        _api.Tell("text", new { text = "The boss." });
+        await chat.WaitForAssertionAsync(() => Assert.Contains("The boss.", chat.Markup), Time);
+        down.SetVoidResult();
+        await chat.WaitForAssertionAsync(() => Assert.Contains(first.ToString(), Assert.Single(_api.Steered)), Time);
+    }
+
     /// <summary>Selected, and then left for the chat that was there: it isn't what is being looked at any more.</summary>
     [Theory]
     [InlineData(true)]
@@ -206,6 +255,24 @@ public sealed class AssistantChatTests : ComponentTestBase
         Assert.Null(Assert.Single(_api.AskedIn));
         Assert.Equal("The dragon.", chat.Find(".assistant__said").TextContent);
         Assert.Single(chat.FindAll(".assistant__turn--mine"));
+    }
+
+    [Fact]
+    public async Task A_chat_deleted_while_it_is_being_opened_does_not_open()
+    {
+        var dialogs = Render<MudDialogProvider>();
+        var chat = Render<AssistantEntry>();
+        _api.Opening = new TaskCompletionSource();
+        await chat.InvokeAsync(() => { _ = chat.Find("button[title=History]").ClickAsync(new()); });
+        await chat.WaitForAssertionAsync(() => Assert.Single(chat.FindAll(".assistant__past")), Time);
+        await chat.InvokeAsync(() => { _ = chat.Find(".assistant__past > button").ClickAsync(new()); });
+        var deleting = await DeleteAsync(dialogs, chat);
+        await chat.InvokeAsync(() => deleting.TrySetResult());
+        await chat.WaitForAssertionAsync(() => Assert.Empty(chat.FindAll(".assistant__past")), Time);
+        await chat.InvokeAsync(() => _api.Opening.TrySetResult());
+        Assert.Empty(chat.FindAll(".assistant__turn"));
+        await AskAsync(chat, "What next?");
+        Assert.Null(Assert.Single(_api.AskedIn));
     }
 
     [Fact]

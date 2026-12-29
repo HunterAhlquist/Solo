@@ -68,7 +68,22 @@ public sealed partial class AssistantContext(ISoloQuery query, McpToolCatalog ca
 
         if (NotePage().Match(uri.AbsolutePath) is { Success: true } note)
         {
-            about.Append("They have a design doc open: /docs/note/").Append(note.Groups["note"].Value).Append(". Read it with read_design_doc.\n");
+            // Its address says nothing of the project it is in, and that decides whether the model may have it.
+            var link = $"/docs/note/{note.Groups["note"].Value}";
+            if (catalog.Find("read_design_doc") is not { } reader)
+            {
+                return;
+            }
+
+            var read = await reader.Handler(new System.Text.Json.Nodes.JsonObject { ["note"] = link }, ct);
+            if (!Guid.TryParse(read?["projectId"]?.ToString(), out var home) || !scope.Allows(home))
+            {
+                about.Append("They have a design doc open that you can't read here, because its project is excluded from the Assistant or isn't theirs. If the question is about it, say so.\n");
+                return;
+            }
+
+            scope.Reads(home);
+            about.Append("They have a design doc open: ").Append(link).Append(". Read it with read_design_doc.\n");
             return;
         }
 

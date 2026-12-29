@@ -26,7 +26,7 @@ public sealed class McpReadingTests(PostgresFixture postgres) : IAsyncLifetime
     private ProjectDto _project = null!, _other = null!;
     private BoardDto _board = null!;
 
-    private static bool HasDesignDocs => Directory.Exists(SoloApiFactory.PackageDirectory("design-docs"));
+    internal static bool HasDesignDocs => Directory.Exists(SoloApiFactory.PackageDirectory("design-docs"));
 
     public async Task InitializeAsync()
     {

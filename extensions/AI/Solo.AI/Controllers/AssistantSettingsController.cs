@@ -106,7 +106,7 @@ public sealed class AssistantSettingsController(
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            return new AssistantTestDto(false, ModelErrors.Explain(e, settings).Message, ModelErrors.Said(e));
+            return new AssistantTestDto(false, ModelErrors.Explain(e, settings).Message, ModelErrors.Said(e, keys.Resolve(settings)));
         }
 
         return called

@@ -13,11 +13,9 @@ public sealed class AssistantScope(IReadOnlyList<ProjectSummaryDto> projects, IR
     public IReadOnlyList<ProjectSummaryDto> Projects { get; } = projects.Where(p => !excluded.Contains(p.Id)).ToList();
 
     /// <summary>
-    /// Whether anything the caller can see is off limits here. When nothing is, core's own checks say all
-    /// there is to say.
+    /// Asked of everything that is read, and not only while something is excluded: somebody let into an
+    /// excluded project in the middle of an answer has a scope from before they were.
     /// </summary>
-    public bool Restricted { get; } = projects.Any(p => excluded.Contains(p.Id));
-
     public bool Allows(Guid project) => Projects.Any(p => p.Id == project);
     public ProjectSummaryDto? Find(string alias) => Projects.FirstOrDefault(p => string.Equals(p.Alias, alias, StringComparison.OrdinalIgnoreCase));
 
