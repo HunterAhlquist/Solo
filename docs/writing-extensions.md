@@ -264,7 +264,7 @@ A Razor Class Library. Its `@page` routes join the app's router automatically, a
   <ItemGroup>
     <SupportedPlatform Include="browser" />
     <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.16" />
-    <PackageReference Include="MudBlazor" Version="9.12.0" />
+    <PackageReference Include="MudBlazor" Version="9.17.0" />
     <PackageReference Include="HunterAhlquist.Solo.Shared" Version="1.7.0" />
   </ItemGroup>
 </Project>

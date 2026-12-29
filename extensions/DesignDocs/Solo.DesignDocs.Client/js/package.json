@@ -8,22 +8,22 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@codemirror/commands": "6.11.1",
-    "@codemirror/lang-markdown": "6.5.2",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-markdown": "6.5.3",
     "@codemirror/language": "6.13.1",
     "@codemirror/state": "6.7.6",
-    "@codemirror/view": "6.43.15",
-    "@lezer/markdown": "1.8.1",
-    "ag-psd": "34.2.4",
+    "@codemirror/view": "6.44.5",
+    "@lezer/markdown": "1.8.3",
+    "ag-psd": "34.4.1",
     "dictionary-en": "4.0.0",
     "esbuild": "0.28.2",
-    "fflate": "0.8.3",
+    "fflate": "0.8.4",
     "nspell": "2.1.5",
     "y-codemirror.next": "0.3.6",
     "y-protocols": "1.0.7",
     "yjs": "13.6.33"
   },
   "devDependencies": {
-    "fake-indexeddb": "6.2.6"
+    "fake-indexeddb": "6.2.9"
   }
 }
