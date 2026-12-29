@@ -23,6 +23,8 @@ import AppKit
     private let camera = PerspectiveCamera()
     /// The face's place on the stage and its size there; in it, what moves on its spring.
     private let anchor = Entity()
+    /// The inner turn of the slant it is seen at: see `Slant`.
+    private let slanted = Entity()
     private let guy = Entity()
     private let solid = ModelEntity()
     private let lamp = Entity()
@@ -51,7 +53,8 @@ import AppKit
         lamp.components.set(PointLightComponent(color: .white, intensity: 0, attenuationRadius: Guy.lampReach))
         guy.addChild(solid)
         guy.addChild(lamp)
-        anchor.addChild(guy)
+        slanted.addChild(guy)
+        anchor.addChild(slanted)
         renderer.entities.append(anchor)
         renderer.entities.append(camera)
         renderer.activeCamera = camera
@@ -78,7 +81,7 @@ import AppKit
     }
 
     /// `aside` is how far the face is from the middle of the window, in points: off to one side
-    /// it is seen from its side a little, as it would be on a stage the size of the window.
+    /// it is seen from its inner side a little, as it would be on a stage the size of the window.
     func draw(_ frame: AssistantFace.Frame, aside: CGPoint, dark: Bool, elapsed: Double) {
         guard let sheet = Guy.sheet else { return }
         let up = Float(1 - frame.place.flat)
@@ -102,10 +105,10 @@ import AppKit
         solid.scale = [1, 1, depth]
         solid.position.z = -(solid.model?.mesh.bounds.max.z ?? 0) * depth
         lamp.components[PointLightComponent.self]?.intensity = Guy.lampIntensity * Guy.lampShare(dark: dark) * up
-        anchor.scale = SIMD3(repeating: Float(frame.place.rect.width / StageRig.pointsPerUnit) / Guy.width)
-        let across = Float(aside.x / StageRig.pointsPerUnit) / StageRig.distance * up
-        let down = Float(aside.y / StageRig.pointsPerUnit) / StageRig.distance * up
-        anchor.orientation = simd_quatf(angle: -atan(across), axis: [0, 1, 0]) * simd_quatf(angle: -atan(down), axis: [1, 0, 0])
+        let slant = Slant(SIMD2(Float(aside.x), -Float(aside.y)) / Float(StageRig.pointsPerUnit) / StageRig.distance)
+        anchor.scale = slant.scale * Float(frame.place.rect.width / StageRig.pointsPerUnit) / Guy.width
+        anchor.orientation = slant.outer
+        slanted.orientation = slant.inner
         guy.position = frame.body.position
         guy.orientation = frame.body.facing
 
@@ -120,6 +123,25 @@ import AppKit
     /// Lit from inside, as on the first run's stage (`Guy.stage`).
     private static func material(dark: Bool) -> PhysicallyBasedMaterial {
         Stage.material(Guy.colour(dark: dark), roughness: 0.3, glow: 0.85)
+    }
+}
+
+/// What a thing off to one side of the eye looks like, for a camera that looks straight at it: each
+/// point goes aside by its depth times `by`. It is exactly the picture a camera in the middle of the
+/// window has of it there, which is how the web draws the face. Turning it instead would also make
+/// it narrower. An entity has no slant of its own, but a turn, a stretch and a turn make one.
+nonisolated struct Slant {
+    var outer: simd_quatf
+    var scale: SIMD3<Float>
+    var inner: simd_quatf
+
+    init(_ by: SIMD2<Float>) {
+        let much = simd_length(by), long = (sqrt(much * much + 4) + much) / 2
+        let toward = simd_quatf(angle: atan2(by.y, by.x), axis: [0, 0, 1])
+        func lean(_ angle: Float) -> simd_quatf { simd_quatf(angle: angle, axis: [0, -1, 0]) }
+        outer = toward * lean(atan2(2, much) / 2)
+        scale = [long, 1, 1 / long]
+        inner = lean(-atan2(2, -much) / 2) * toward.inverse
     }
 }
 

@@ -107,6 +107,18 @@ import Testing
         #expect(Set(frames).count == Guy.thoughts + 1 && !frames.contains(Guy.frame(for: .smile, in: sheet)))
     }
 
+    /// Where a camera in the middle of the window has a point of a face that is off to one side,
+    /// worked out from the eye, and where the slant puts it for a camera looking straight at it.
+    @Test(arguments: [SIMD2<Float>(0, 0), [2.2, 0], [-1.5, 0], [0.8, -1.9], [3, 1.2]])
+    func offToOneSideItIsSeenFromTheMiddle(aside: SIMD2<Float>) {
+        let eye = StageRig.distance, slant = Slant(aside / eye)
+        for point in [SIMD3<Float>(0.1, 0.05, 0.08), [-0.2, 0.1, -0.06], [0, -0.1, 0]] {
+            let seen = (SIMD2(point.x, point.y) + aside) * eye / (eye - point.z) - aside
+            let put = slant.outer.act(slant.scale * slant.inner.act(point))
+            #expect(simd_distance(SIMD2(put.x, put.y) * eye / (eye - put.z), seen) < 0.0001)
+        }
+    }
+
     @Test func letGoItComesBack() {
         var body = FaceBody()
         let level = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)

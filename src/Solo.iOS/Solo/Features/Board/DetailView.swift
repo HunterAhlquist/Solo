@@ -60,7 +60,7 @@ struct DetailView: View {
                         Spacer()
                         // The pane is over the page's bar and the button there, except on a Mac.
                         if !Platform.isMac, session.assistant.available, !session.offlineMode {
-                            AssistantButton(chat: session.assistant, snug: true)
+                            AssistantButton(chat: session.assistant)
                                 .buttonStyle(.clearGlass)
                         }
                         Button("Close", systemImage: "xmark", action: onClose)

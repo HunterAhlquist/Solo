@@ -44,8 +44,6 @@ struct AssistantButton: View {
     @Environment(\.theme) private var theme
     @Environment(\.appearsActive) private var appearsActive
     var chat: AssistantChat
-    /// Among buttons with a symbol on them, which take less room than the drawing does.
-    var snug = false
 
     /// That of a bar's other buttons: a Mac's have the colour of its text, and not the accent.
     static func colour(_ theme: Theme) -> Color { Platform.isMac ? .primary : theme.primary }
@@ -53,7 +51,9 @@ struct AssistantButton: View {
     var body: some View {
         Button { chat.toggle() } label: {
             GuyMark(colour: Self.colour(theme))
-                .frame(width: 24, height: 22)
+                // A point and a half to each of the drawing's own, which is sharp on any of the
+                // screens it is on and leaves a circle some room round it.
+                .frame(width: 18, height: 16.5)
                 // Out in the chat, it isn't here.
                 .opacity(chat.face.isOut ? 0 : 1)
                 #if os(macOS)
@@ -63,7 +63,6 @@ struct AssistantButton: View {
                 .opacity(appearsActive ? 1 : 0.4)
                 #endif
                 .background { FaceMark(face: chat.face, spot: .button) }
-                .padding(snug ? -3 : 0)
         }
         .accessibilityLabel("Assistant")
         .help("Assistant")
