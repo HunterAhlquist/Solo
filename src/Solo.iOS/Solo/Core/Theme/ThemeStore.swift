@@ -177,11 +177,16 @@ extension View {
 private struct OnAccent: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.appearsActive) private var appearsActive
 
-    func body(content: Content) -> some View {
-        // A button that can't be pressed isn't filled with the accent: it is grey glass, and
-        // what reads on the accent — black, on a bright one — is lost on that. It gets the
-        // system's own dimmed label.
-        content.foregroundStyle(isEnabled ? AnyShapeStyle(theme.onPrimary) : AnyShapeStyle(.secondary))
+    func body(content: Content) -> some View { content.foregroundStyle(style) }
+
+    /// A button that can't be pressed isn't filled with the accent: it is grey glass, and what
+    /// reads on the accent — black, on a bright one — is lost on that. It gets the system's own
+    /// dimmed label. A Mac's window greys its buttons too while another one is in front, though
+    /// they can still be pressed.
+    private var style: AnyShapeStyle {
+        if !isEnabled { return AnyShapeStyle(.secondary) }
+        return Platform.isMac && !appearsActive ? AnyShapeStyle(.primary) : AnyShapeStyle(theme.onPrimary)
     }
 }
