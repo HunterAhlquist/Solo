@@ -370,6 +370,47 @@ import ZIPFoundation
         #expect(vaults.refuses(id) == (rejected ? !closed : closed))
     }
 
+    @Test func closingADesignDocStopsWhatIsOnItsWayToIt() async throws {
+        // An instance that takes every connection and never says a word.
+        let ear = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(ear) }
+        var address = sockaddr_in(), size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let heard = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(ear, $0, size) == 0 && listen(ear, 64) == 0 && getsockname(ear, $0, &size) == 0 }
+        }
+        try #require(heard)
+        let silent = APIClient(baseURL: URL(string: "http://127.0.0.1:\(UInt16(bigEndian: address.sin_port))")!)
+        let first = OfflineVaults(api: silent, userId: person), root = URL.applicationSupportDirectory.appending(path: "OfflineDocs/\(first.art.scope)")
+        first.art.stop()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let id = UUID(), open = UUID(), upload = UUID(), other = UUID()
+        func vault(_ id: UUID) -> OfflineVault {
+            let tree = DocTree(vault: DocVault(id: id, name: "Bible", isClosed: false, closedAt: nil, version: 1), folders: [], notes: [])
+            return OfflineVault(id: id, projectId: UUID(), projectAlias: "game", name: "Bible", ready: true, canWrite: true,
+                                base: OfflineBase(tree: tree, canWrite: true, canManage: true, projectWrite: true))
+        }
+        func change(_ vault: UUID, _ upload: UUID) -> ArtChange {
+            ArtChange(vaultId: vault, projectId: UUID(), basis: UUID(), shared: true, artId: UUID(), noteId: UUID(), title: "Boss", path: "Boss.art",
+                      name: "Boss.psd", size: 4, fileId: UUID(), upload: upload)
+        }
+        try JSONEncoder().encode([vault(id), vault(open)]).write(to: root.appending(path: "vaults.json"))
+        try JSONEncoder().encode([change(id, upload), change(open, other)]).write(to: root.appending(path: "art/changes.json"))
+        let vaults = OfflineVaults(api: silent, userId: person)
+        defer { vaults.art.stop() }
+
+        let courier = ArtCourier.of(vaults.art.scope, folder: root.appending(path: "art", directoryHint: .isDirectory))
+        for upload in [upload, other] { try courier.send(Data("work".utf8), of: upload, 0, silent.request("PUT", "piece")) }
+        await #expect(courier.underway().count == 2)
+        try vaults.changeVault(id, name: "Bible", isClosed: true)
+        for _ in 0..<60 where await courier.underway().count > 1 { try await Task.sleep(for: .milliseconds(50)) }
+        await #expect(courier.underway() == [.piece(upload: other, number: 0)])
+        #expect(vaults.syncing, "The instance has not answered yet")
+        await courier.drop { _ in true }
+    }
+
     /// Replaced from the viewer it was made from what that showed, which the file taken out before may not be.
     @Test(arguments: [true, false]) func whatWasTakenGoesOnFromBeforeADiscardedReplacement(_ seen: Bool) async throws {
         let old = seen ? art.current.id : UUID()

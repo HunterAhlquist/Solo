@@ -1132,9 +1132,17 @@ final class OfflineVaults {
         saveVaults()
     }
 
-    private func saveVaults() { disk.save("vaults.json", vaults) }
+    // Whether a design doc takes anything from this person goes by these two, and what is on its
+    // way to one that no longer does stops there and then, not once the instance was heard.
+    private func saveVaults() {
+        disk.save("vaults.json", vaults)
+        art.holdBack()
+    }
     private func saveDocuments() { disk.save("documents.json", Array(documents.values)) }
-    private func saveCommands() { disk.save("commands.json", commands) }
+    private func saveCommands() {
+        disk.save("commands.json", commands)
+        art.holdBack()
+    }
 
     /// Reads the design doc as the instance has it now: its tree, every document that has
     /// moved on since it was last read, and every picture that is new or changed.

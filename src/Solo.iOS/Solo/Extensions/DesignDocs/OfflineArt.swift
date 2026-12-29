@@ -503,9 +503,20 @@ final class OfflineArt {
         }
     }
 
+    /// Stops what is on its way of anything that stays here for now.
+    func holdBack() {
+        guard changes.contains(where: { $0.upload != nil && isKept($0) }) else { return }
+        Task { await dropKept() }
+    }
+
+    private func dropKept() async {
+        let kept = Set(changes.filter(isKept).compactMap(\.upload))
+        if !kept.isEmpty { await theCourier().drop { if case .piece(let upload, _) = $0 { kept.contains(upload) } else { false } } }
+    }
+
     private func look() async {
-        let courier = theCourier(), kept = Set(changes.filter(isKept).compactMap(\.upload))
-        if !kept.isEmpty { await courier.drop { if case .piece(let upload, _) = $0 { kept.contains(upload) } else { false } } }
+        let courier = theCourier()
+        await dropKept()
         let underway = await courier.underway()
         guard !stopped, let vaults else { return }
         if underway.isEmpty { transfer = nil }
