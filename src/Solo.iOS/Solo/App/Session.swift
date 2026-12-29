@@ -35,6 +35,17 @@ final class Session {
     /// Art another app handed over for a note that is being opened to take it (ArtInbox.swift).
     var arrivingArt: ArrivingArt?
 
+    /// Comments that couldn't be sent, by the task or epic they were written on, until its page takes
+    /// them back. Here and not with the page: that is gone as soon as another task is looked at, or
+    /// when the instance is out of reach, which is why most of them couldn't be.
+    private(set) var unsentComments: [UUID: String] = [:]
+
+    func keepUnsent(_ comment: String, on target: UUID) {
+        unsentComments[target] = unsentComments[target].map { $0 + "\n" + comment } ?? comment
+    }
+
+    func takeUnsent(on target: UUID) -> String? { unsentComments.removeValue(forKey: target) }
+
     /// True while requests are failing to reach the instance.
     private(set) var isOffline = false
     /// True once the instance is known to be out of reach: a request failed, and so did asking

@@ -99,6 +99,14 @@ private struct WritingView: NSViewRepresentable {
         guard view.string != text else { return }
         // Sent, or put back after it couldn't be. What could be undone was done to other text.
         context.coordinator.undo.removeAllActions()
+        context.coordinator.replacing = true
+        defer { context.coordinator.replacing = false }
+        // A word half picked in an input method stays as it stands, which `text` has it as. Left open,
+        // the method would go on writing where it was, over other text.
+        if view.hasMarkedText() {
+            view.inputContext?.discardMarkedText()
+            view.unmarkText()
+        }
         view.string = text
         view.setSelectedRange(NSRange(location: view.string.utf16.count, length: 0))
         view.scrollRangeToVisible(view.selectedRange())
@@ -117,11 +125,19 @@ private struct WritingView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: WritingView
         let undo = UndoManager()
+        /// While the text is being changed from outside, and what is in the view is the old one.
+        var replacing = false
 
         init(_ parent: WritingView) { self.parent = parent }
 
-        func textDidChange(_ notification: Notification) {
-            guard let view = notification.object as? NSTextView else { return }
+        func textDidChange(_ notification: Notification) { read(notification) }
+
+        // What an input method has written and not settled on is no change to a text view, but it moves
+        // the caret. Unread, it had the prompt over it and was gone when anything redrew the box.
+        func textViewDidChangeSelection(_ notification: Notification) { read(notification) }
+
+        private func read(_ notification: Notification) {
+            guard !replacing, let view = notification.object as? NSTextView, view.string != parent.text else { return }
             parent.text = view.string
         }
 

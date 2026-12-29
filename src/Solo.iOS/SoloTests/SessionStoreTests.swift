@@ -55,3 +55,28 @@ import Testing
         #expect(HubClient.Outcome(CancellationError()) == .failed)
     }
 }
+
+// The box a comment is typed in, when one couldn't be sent.
+@Suite struct UnsentCommentTests {
+    @Test func whatTheEditorSentLeavesWhatCameBackAheadOfIt() {
+        #expect("typed".withoutEnding("typed") == "")
+        #expect("came back\ntyped".withoutEnding("typed") == "came back")
+        #expect("came back\ntwo\nlines".withoutEnding("two\nlines") == "came back")
+        // Opened on an empty box, there is nothing of it to take out.
+        #expect("came back\n".withoutEnding("") == "came back\n")
+        #expect("something else".withoutEnding("typed") == "something else")
+        #expect("mistyped".withoutEnding("typed") == "mistyped")
+    }
+
+    @MainActor @Test func itWaitsForItsOwnTaskAndIsTakenOnce() {
+        let session = Session(api: APIClient(baseURL: URL(string: "https://kept-\(UUID().api).invalid")!),
+                              config: AuthConfig(authority: "", clientId: "", provider: "", setupCompleted: true),
+                              user: User(id: UUID(), email: "someone@example.com", isSuperAdmin: false))
+        let (one, other) = (UUID(), UUID())
+        session.keepUnsent("first", on: one)
+        session.keepUnsent("second", on: one)
+        #expect(session.takeUnsent(on: other) == nil)
+        #expect(session.takeUnsent(on: one) == "first\nsecond")
+        #expect(session.takeUnsent(on: one) == nil)
+    }
+}
