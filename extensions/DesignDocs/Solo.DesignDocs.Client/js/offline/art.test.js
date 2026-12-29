@@ -161,8 +161,9 @@ test('discarding refused art takes its replacements and its files with it',async
 });
 
 test('a file this device has no room for goes straight to the instance',async t=>{
-    const server=instance(),d=await device(t,{server});d.art.store.keep=async()=>{throw Object.assign(new Error('This device has no room for the file.'),{full:true});};
+    const server=instance(),d=await device(t,{server});assert.equal((await (await artFiles(d.vaultId)).upload(new Blob(['x']),{name:'x'})).local,true);d.art.store.keep=async()=>{throw Object.assign(new Error('This device has no room for the file.'),{full:true});};
     const file=await d.keep(bytes(14));assert.ok(server.stored.has(file));
+    assert.equal((await (await artFiles(d.vaultId)).upload(new Blob(['x']),{name:'x'})).local,undefined);
     assert.deepEqual(await d.session.art.request(await d.session.store.get('vaults',d.vaultId),await d.session.view(d.vaultId),'POST',(d.root+'/art/notes/'+d.noteId).split('/'),{fileId:file}),{handled:false});
     d.session.network=false;await assert.rejects(d.keep(bytes(14)),/no room/);
     await assert.rejects((await artFiles(d.vaultId)).upload({size:501*MB},{name:'x'}),/up to 500 MB/);

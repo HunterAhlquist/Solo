@@ -114,6 +114,21 @@ for(const arrived of [true,false])test(`a save after one whose answer was lost i
     d.save('edit-1','one');await until(()=>rows()[0]?.dataset.failed==='');d.save('edit-1','two');await until(()=>d.files.get('edit-1').changed===null);
     assert.deepEqual(d.art.conflicts,[]);assert.equal(d.art.current.id,d.tag('edit-1').basis);assert.equal(d.posted.at(-1).again,true);assert.deepEqual(d.told,[]);
 });
+for(const room of [false,true])test(`a downloaded vault ${room?'keeps the save here, which is never in doubt':'without room for the file is as careful as any other'}`,async t=>{
+    const d=forgetful(desk(t));await d.edits.edit(PLACE,d.art);d.edits.again=60000;const first=d.art.current,files=await d.edits.files();
+    d.edits.files=async()=>({...files,local:true,upload:async(...args)=>({...await files.upload(...args),...(room?{local:true}:{})})});
+    d.lose=1;d.lost=()=>{d.art.current=first;};
+    d.save('edit-1','one');await until(()=>rows()[0]?.dataset.failed==='');assert.equal(!!d.tag('edit-1').trying,!room);if(room)return;
+    d.save('edit-1','two');await until(()=>d.files.get('edit-1').changed===null);
+    assert.equal(d.art.current.id,'v1');assert.equal(d.art.conflicts.length,1);assert.equal(d.posted.at(-1).baseVersionId,ELSEWHERE);
+});
+test('a downloaded vault out of reach goes on saving here, without naming a version',async t=>{
+    const d=forgetful(desk(t));await d.edits.edit(PLACE,d.art);const files=await d.edits.files(),ask=d.edits.ask;
+    d.files.get('edit-1').tag=JSON.stringify({...d.tag('edit-1'),trying:{file:'earlier',preview:null,basis:'v1',again:false}});
+    d.edits.files=async()=>({...files,local:true,upload:async(...args)=>({...await files.upload(...args),local:true})});
+    d.edits.ask=async(method,path,body)=>{if(body?.fileId==='earlier')throw new Error('Solo can’t be reached.');return ask(method,path,body);};
+    d.save('edit-1','two');await d.idle();assert.equal(d.files.get('edit-1').changed,null);assert.equal(d.posted.at(-1).baseVersionId,ELSEWHERE);
+});
 test('a save made while a refusal is being noted is not held up by the one before',async t=>{
     const d=desk(t,{refuse:[Object.assign(new Error('No'),{status:400})]});await d.edits.edit(PLACE,d.art);const note=d.native.tag;let saved=false;
     d.native.tag=async(id,tag)=>{await note(id,tag);if(!JSON.parse(tag).trying&&!saved){saved=true;d.save(id,'two');await new Promise(resolve=>setTimeout(resolve,5));}};
