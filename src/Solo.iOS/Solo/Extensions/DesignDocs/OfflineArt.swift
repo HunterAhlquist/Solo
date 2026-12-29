@@ -200,24 +200,27 @@ final class OfflineArt {
     }
 
     private var record: URL { folder.appending(path: "changes.json") }
-    private var aside: URL { folder.appending(path: "changes-damaged.json") }
+    private static let aside = "changes-damaged"
 
     /// Reads which files are here and what is still to send, the one being no use without the other:
     /// a file nobody saw is taken for one that is gone. The app can be started for an upload while the device is still
     /// locked and nothing on it can be read, so that is asked again.
     private func read() {
         do {
-            here = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path).compactMap(UUID.init))
+            let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            here = Set(names.compactMap(UUID.init))
+            damaged = names.contains { $0.hasPrefix(Self.aside) }
             changes = try JSONDecoder().decode([ArtChange].self, from: Data(contentsOf: record))
             unread = nil
         } catch CocoaError.fileReadNoSuchFile {
             unread = nil
-        } catch is DecodingError where (try? FileManager.default.moveItem(at: record, to: aside)) != nil {
+        } catch is DecodingError where (try? FileManager.default.moveItem(at: record, to: folder.appending(path: "\(Self.aside)-\(UUID().api).json"))) != nil {
+            // Under a name of its own: there may be one from before.
+            damaged = true
             unread = nil
         } catch {
             unread = error
         }
-        damaged = FileManager.default.fileExists(atPath: aside.path)
     }
 
     private func write(_ changes: [ArtChange]) throws {

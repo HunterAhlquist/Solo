@@ -440,7 +440,9 @@ struct ReceivedArtSheet: View {
         }
         // The rest of a design doc that isn't here can't be seen, but what was taken from it can go back.
         // By whether anybody answered: that a request failed is known well before the instance is taken for gone.
+        // Not to one that is here and known to take nothing from this person: it would wait there for good.
         for item in taken where session.isOffline && !heard.contains(item.projectId) && !found.contains(where: { $0.id == item.vaultId }) {
+            if let vault = offline.vault(item.vaultId), vault.ready, vault.unavailable || !vault.canWrite { continue }
             found.append(Place(projectId: item.projectId, projectName: item.projectName, id: item.vaultId, name: item.vaultName))
         }
         let there = Set(found.map(\.id))

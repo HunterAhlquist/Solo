@@ -202,7 +202,7 @@ export class Images {
             await this.beneath(()=>this.bridge.invokeMethodAsync('ArtHistory',art.id));if(!closed&&!closing)history.focus();
         });
         // In the desktop app, whose shell can hand a file to another app and see it saved.
-        const editIn=(name,choose)=>control(choose?'choose':'brush',name,()=>{const art=this.art.get(items[index].path);if(art&&this.canWrite)this.actions.editArt?.(art,choose);});
+        const editIn=(name,choose)=>control(choose?'choose':'brush',name,()=>{const art=this.art.get(items[index].path);if(art&&this.canWrite)this.actions.editArt?.(art,choose,question=>this.beneath(question));});
         const brush=editIn('Edit in app',false),choose=editIn('Change app…',true);choose.classList.add('design-docs-viewer-choose');
         const conflict=document.createElement('div');conflict.className='design-docs-viewer-conflict';conflict.setAttribute('role','group');conflict.setAttribute('aria-label','Two versions');
         // An attachment created in another note links back to it.
