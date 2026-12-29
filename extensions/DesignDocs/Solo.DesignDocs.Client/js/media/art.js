@@ -1,8 +1,6 @@
 import { encodeImage,prepareImage } from './images.js';
 import { attachmentName } from './vault-paths.js';
 export const isArt=path=>/\.art$/i.test(path);
-// Files dropped on a note that no browser can show, and that art apps write.
-export const isArtFile=name=>/\.(psd|psb|kra|ora|procreate|clip|af|afphoto|afdesign|xcf)$/i.test(name??'');
 export const artTitle=path=>attachmentName(path).replace(/\.art$/i,'');
 
 // What stands in for art without a preview: the kind of file it is.
@@ -55,28 +53,25 @@ export function artRow(name) {
 // Carries art from the person's disk to the note. The bytes go from the browser to Solo's file
 // storage and only their ids reach the note's own code; nothing shows until everything arrived.
 export class ArtUploads {
-    // place() marks where in the note the caret is now, and returns what inserts there later.
-    constructor(bridge,projectId,{place,changed,modal,preview=artPreview,files=()=>globalThis.solo?.files}) {
-        Object.assign(this,{bridge,projectId,place,changed,modal,preview,files});
+    constructor(bridge,projectId,{changed,modal,preview=artPreview,files=()=>globalThis.solo?.files}) {
+        Object.assign(this,{bridge,projectId,changed,modal,preview,files});
         this.active=new Set();this.inputs=new Set();this.disposed=false;
         this.unload=event=>{if(this.active.size){event.preventDefault();event.returnValue='';}};
         addEventListener('beforeunload',this.unload);
     }
     // The viewer is a modal dialog: what lies outside it is out of reach while it is open.
     host(element){if(panel||element)(element??document.body).append(artPanel());}
-    pick(accept,chosen,cancelled=()=>{}) {
-        const input=document.createElement('input');input.type='file';if(accept)input.accept=accept;input.hidden=true;document.body.append(input);this.inputs.add(input);
+    pick(accept,chosen,cancelled=()=>{},multiple=false) {
+        const input=document.createElement('input');input.type='file';if(accept)input.accept=accept;input.multiple=multiple;input.hidden=true;document.body.append(input);this.inputs.add(input);
         const drop=()=>{input.remove();this.inputs.delete(input);};
-        input.addEventListener('change',()=>{const file=input.files[0];drop();if(file)chosen(file);else cancelled();},{once:true});
+        input.addEventListener('change',()=>{const files=[...input.files];drop();if(files.length)chosen(multiple?files:files[0]);else cancelled();},{once:true});
         input.addEventListener('cancel',()=>{drop();cancelled();},{once:true});input.click();
     }
     // Without a list of types: an iPad greys out every file whose type it doesn't know, and that is most art.
     // `replacing` is the art as it was shown when the person pressed the button.
-    choose(replacing=null) {
-        const insert=replacing?null:this.place();
-        this.pick('',file=>this.add(file,{replacing,insert}));
-    }
-    async add(file,{replacing=null,insert=null}) {
+    choose(replacing) {this.pick('',file=>this.add(file,{replacing}));}
+    // `insert` puts new art in the note. `preview` is the picture where the file was read already, null when it holds none.
+    async add(file,{replacing=null,insert=null,preview:given}) {
         if(this.disposed)return;
         const ui=artRow(file.name),stop=new AbortController(),upload={stop,ids:new Set()};this.active.add(upload);
         const say=(text,share)=>{ui.state.textContent=text;if(share===undefined)ui.bar.removeAttribute('value');else ui.bar.value=share;};
@@ -95,7 +90,7 @@ export class ArtUploads {
         try{
             for(;;){
                 try{
-                    if(preview===undefined){say('Reading the file…');preview=await this.preview(file);stop.signal.throwIfAborted();
+                    if(preview===undefined){say('Reading the file…');preview=given===undefined?await this.preview(file):given;stop.signal.throwIfAborted();
                         if(!preview){preview=await this.ask(file,replacing);if(preview===undefined)return;}
                     }
                     // Progress comes a whole piece at a time, so until the first has arrived there is nothing to measure.

@@ -158,6 +158,34 @@ import ZIPFoundation
         #expect(ArtChanges.settled(first, as: made, in: [first, second]).first?.basis == base)
     }
 
+    /// Someone put another in its place before the instance answered: that one is still to be seen.
+    @Test func whatIsCurrentByTheAnswerIsNotTakenForOnesOwn() {
+        let base = UUID(), stored = UUID(), made = art(version())
+        var first = change(made.id, basis: base, at: 1)
+        first.storedFile = stored
+        #expect(made.version(of: stored) == nil && made.version(of: made.current.fileId) == made.current)
+        #expect(ArtChanges.settled(first, as: made, in: [first, change(made.id, basis: first.id, at: 2)]).first?.basis == base)
+    }
+
+    /// The same of art that was new: there is no version before it to name, and theirs is not it.
+    @Test func newArtThatIsReplacedAtOnceIsNotGoneOnFromUnseen() {
+        let id = UUID(), made = art(version(), id: id)
+        var first = change(id, at: 1)
+        first.storedFile = UUID()
+        #expect(ArtChanges.settled(first, as: made, in: [first, change(id, basis: first.id, at: 2)]).first?.basis == DocArt.elsewhere)
+    }
+
+    /// A file that was taken from another version than the one shown is beside it, whatever is
+    /// gone back to before it arrives.
+    @Test func whatWasTakenEarlierDoesNotStandInForWhatWasShown() {
+        let taken = UUID(), mine = UUID(), theirs = UUID()
+        #expect(ArtChanges.basis(shown: theirs, taken: nil, [:]) == theirs)
+        #expect(ArtChanges.basis(shown: taken, taken: taken, [taken: mine]) == taken, "Gone back to, and shown")
+        #expect(ArtChanges.basis(shown: mine, taken: taken, [taken: mine]) == mine)
+        #expect(ArtChanges.basis(shown: theirs, taken: taken, [:]) == DocArt.elsewhere)
+        #expect(ArtChanges.basis(shown: theirs, taken: taken, [taken: mine]) == DocArt.elsewhere)
+    }
+
     /// Saved on in an art app, though, it goes on from this person's own, so that there is one
     /// version of theirs to choose and not one for every save.
     @Test func savedOnBesideSomeoneElsesItGoesOnFromItsOwn() {
@@ -311,7 +339,7 @@ import ZIPFoundation
 
     @Test func onlyArtIsEverHandedToAnotherApp() {
         #expect(ArtApps.types.isDisjoint(with: ["app", "command", "sh", "pkg", "html", "svg", "pdf", "zip", "scpt", "terminal", ""]))
-        #expect(ArtApps.layered.isSubset(of: ArtApps.types))
+        #expect(NoteFileUses.layered.isSubset(of: ArtApps.types))
     }
 }
 #endif

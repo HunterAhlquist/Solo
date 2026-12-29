@@ -69,6 +69,12 @@ test("beside someone else's version it goes on as one, and says so once",async t
     d.files.get('edit-1').tag=JSON.stringify({...tag,since:1});d.save('edit-1','two');await d.idle();
     assert.deepEqual([d.posted.at(-1).baseVersionId,d.posted.at(-1).again],['v2',true]);assert.equal(d.told.length,1);assert.match(d.told[0][1],/Both versions are kept/);
 });
+test('a version that someone put in its place before the answer came is not gone on from',async t=>{
+    const d=desk(t);await d.edits.edit(PLACE,d.art);const ask=d.edits.ask;
+    d.edits.ask=async(method,...rest)=>{const answer=await ask(method,...rest);if(method==='POST'){d.art.current={id:'theirs',fileId:'their-file',previewFileId:null};return structuredClone(d.art);}return answer;};
+    d.save('edit-1','one');await d.idle();assert.equal(d.tag('edit-1').basis,'v1');
+    d.save('edit-1','two');await d.idle();assert.equal(d.posted.at(-1).baseVersionId,'v1');
+});
 test('without a picture in the file the one in the note stays, and nothing is asked',async t=>{
     const d=desk(t,{preview:async()=>null});await d.edits.edit(PLACE,d.art);
     d.save('edit-1','one');await d.idle();d.save('edit-1','two');await d.idle();

@@ -219,7 +219,7 @@ Still to do when someone has the apps:
 
 ### B3. Interface
 
-- **Add concept art** in the note palette, beside **Add image** and **New sketch**. Pick a file, see progress, and the preview appears at the cursor.
+- One **Add image or art** button in the note palette, on every client. Dropped and pasted files take the same way. A dialog says what each file will be added as, and lets the person change it; nothing is sent before that. The rules are the same in the web client (`NoteFileUses.cs`) and the native app (`NoteFiles.swift`): art of the same title is offered as a new version, but never guessed at between two. A replacement is sent as made from the version the dialog first showed, so whatever someone else does meanwhile is kept beside it.
 - The existing viewer opens it with **Download original**, **Replace** and **Remove**. Replace reuses the image button's icon and position; its label is "Replace concept art".
 - **Replace** picks any supported file, uploads it, makes the preview, then switches the current version in one request. Until that request succeeds, everyone keeps seeing the old art. On success, a live message on the vault topic refreshes the preview wherever it is open.
 - **Version history** in the viewer's menu lists who, when and size. Any version can be downloaded or made current.
@@ -241,7 +241,7 @@ This ships with the web half, not after it. The app draws a row of embeds only w
 - `NoteEmbed` gains a third case beside image and sketch, which brings prints, stacks and the full-screen viewer with it. Resolve `.art` in `NoteMediaContext.resolve`.
 - The viewer's bar has the same actions as the web's: **Download original**, **Replace**, **Remove** and **Version history**. The attachments list and the insert menu gain concept art too.
 - Choose files with the system's file picker (`fileImporter`), not the photo library.
-- Hide **Add concept art** on an instance without file storage, or with an older Design Docs package. The app and the server update separately.
+- On an instance without file storage, or with an older Design Docs package, say why a file can't be concept art. The app and the server update separately.
 
 **Done when** a member can add a PSD, see it in the note, replace it from another browser and watch the preview change without reloading; two simultaneous replacements keep both files; a reader can view and download but not replace; all of that works between a browser, an iPad and the Mac app; and deleting the note removes the files after the sweep.
 

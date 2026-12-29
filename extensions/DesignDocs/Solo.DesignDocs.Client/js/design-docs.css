@@ -352,3 +352,10 @@ html.solo-desktop--glass .design-docs-image-viewer:not(.is-presented)::backdrop 
 .design-docs-art-upload[data-failed] progress { display:none; }
 .design-docs-art-versions { list-style:none; margin:0; padding:0; }
 .design-docs-art-versions li { display:flex; align-items:center; gap:12px; padding:8px 4px; border-bottom:1px solid var(--mud-palette-lines-default); }
+.design-docs-note-files { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:20px; }
+.design-docs-note-files li { display:grid; grid-template-columns:72px minmax(0,1fr) auto; align-items:center; gap:8px 16px; }
+.design-docs-note-file-picture { width:72px; height:72px; display:grid; place-items:center; overflow:hidden; border-radius:var(--mud-default-borderradius); background:var(--mud-palette-action-default-hover); color:var(--mud-palette-text-secondary); }
+.design-docs-note-file-picture img { width:100%; height:100%; object-fit:contain; }
+.design-docs-note-file-name { overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.design-docs-note-file-text .mud-typography-caption:not(.mud-error-text),.design-docs-note-files .design-docs-note-file-use.mud-typography-caption { color:var(--mud-palette-text-secondary); }
+.design-docs-note-files .design-docs-note-file-use { grid-column:1 / -1; }

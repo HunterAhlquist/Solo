@@ -53,12 +53,19 @@ final class ArtUpload: Identifiable {
     }
 }
 
+nonisolated struct ArtStep: Sendable {
+    var from: UUID
+    var to: DocArtVersion
+}
+
 /// The art being sent from one design doc. It belongs to the design doc and not to the note or
 /// the viewer that asked, so closing either leaves an upload running. Nothing in the note
 /// changes until everything has arrived.
 @Observable
 final class ArtUploads {
     private(set) var items: [ArtUpload] = []
+    /// What was put in the place of which version from here, in the order it was. Nobody else's came between.
+    @ObservationIgnored private(set) var steps: [ArtStep] = []
 
     @ObservationIgnored private let session: Session
     @ObservationIgnored private let projectId: UUID
@@ -71,13 +78,13 @@ final class ArtUploads {
     }
 
     /// Sends `file`, new to a note or in the place of `replacing`. `done` is given the art once
-    /// the instance has it.
-    func add(_ file: URL, to noteId: UUID, replacing: DocArt? = nil, limit: Int64, preview: Data?? = nil, done: @escaping (DocArt) async -> Void) {
+    /// the instance has it. A file that is `owned` is a copy already, and goes when it has been sent.
+    func add(_ file: URL, to noteId: UUID, replacing: DocArt? = nil, limit: Int64, preview: Data?? = nil, owned: Bool = false, done: @escaping (DocArt) async -> Void) {
         let upload = ArtUpload(name: file.lastPathComponent, replacing: replacing)
         items.append(upload)
         upload.task = Task {
             let awake = Awake()
-            await send(file, upload, to: noteId, limit: limit, given: preview, done: done)
+            await send(file, upload, to: noteId, limit: limit, given: preview, owned: owned, done: done)
             items.removeAll { $0 === upload }
             awake.end()
         }
@@ -93,9 +100,10 @@ final class ArtUploads {
         }
     }
 
-    private func send(_ file: URL, _ upload: ArtUpload, to noteId: UUID, limit: Int64, given: Data??, done: (DocArt) async -> Void) async {
-        var copy: URL?
+    private func send(_ file: URL, _ upload: ArtUpload, to noteId: UUID, limit: Int64, given: Data??, owned: Bool, done: (DocArt) async -> Void) async {
+        var copy = owned ? file : nil
         var picture: URL?
+        var measured = false
         // Uploads begun and not finished, given back if this comes to nothing. What was
         // finished and then not used the instance clears away by itself.
         var begun: [URL: UUID] = [:]
@@ -117,15 +125,16 @@ final class ArtUploads {
         var keep: UUID?
         while true {
             do {
-                if copy == nil {
-                    // Its own copy: the app it came from may save over the file, or the system
-                    // take back the right to read it, before the last of it is sent.
-                    copy = try await ArtFiles.copy(file)
+                // Its own copy: the app it came from may save over the file, or the system
+                // take back the right to read it, before the last of it is sent.
+                if copy == nil { copy = try await ArtFiles.copy(file) }
+                if !measured {
                     let size = try copy?.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                     if Int64(size) > limit {
                         throw FileTransferError(errorDescription: "This file is larger than the \(limit.formatted(.byteCount(style: .file))) this instance takes.")
                     }
                     if size == 0 { throw FileTransferError(errorDescription: "This file is empty.") }
+                    measured = true
                 }
                 guard let copy else { return }
                 let size = try Int64(copy.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
@@ -154,7 +163,10 @@ final class ArtUploads {
                 if let vault = session.docsOffline.vault(vaultId), vault.ready {
                     let art = try session.docsOffline.keepArt(copy, name: upload.name, size: size, preview: picture, kept: keep,
                                                               to: noteId, replacing: upload.replacing, in: vaultId)
-                    if let art { await done(art) }
+                    if let art {
+                        if let from = upload.replacing?.current.id { steps.append(ArtStep(from: from, to: art.current)) }
+                        await done(art)
+                    }
                     return
                 }
                 upload.stage = .sending(0)
@@ -174,8 +186,9 @@ final class ArtUploads {
                     session.toasts.show("Someone else replaced \u{201C}\(art.title)\u{201D} while you were working on it. "
                         + "Both versions are kept. Open it to choose one.", .warning)
                 }
-                if upload.replacing != nil {
-                    TakenArts.wentOn(art.id, to: art.conflicts.first { $0.fileId == source }?.id ?? art.current.id, session.docsOffline.art.scope)
+                if let from = upload.replacing?.current.id, let mine = art.version(of: source) {
+                    TakenArts.wentOn(art.id, to: mine.id, session.docsOffline.art.scope)
+                    if mine.id == art.current.id { steps.append(ArtStep(from: from, to: mine)) }
                 }
                 await done(art)
                 return

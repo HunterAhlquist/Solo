@@ -17,12 +17,19 @@ nonisolated struct ReceivedArt: Identifiable, Equatable, Sendable {
 
     var name: String { file.lastPathComponent }
 
+    /// Takes what another app handed over. That may be a copy too, which the system put in the
+    /// app's own folder for it and never clears from there.
+    @concurrent static func receive(_ url: URL, documents: URL = .documentsDirectory) async throws -> ReceivedArt {
+        let received = try await take(url)
+        // By where it is and not by what the folder is called: anyone may have an Inbox of their own.
+        func place(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false) }
+        if place(url.deletingLastPathComponent()) == place(documents.appending(path: "Inbox")) { try? FileManager.default.removeItem(at: url) }
+        return received
+    }
+
+    /// Makes a copy, and leaves the file itself alone.
     @concurrent static func take(_ url: URL) async throws -> ReceivedArt {
         let copy = try await ArtFiles.copy(url)
-        #if os(iOS)
-        // What came was a copy too, put in the app's own folder for it and never cleared from there.
-        if url.deletingLastPathComponent().lastPathComponent == "Inbox" { try? FileManager.default.removeItem(at: url) }
-        #endif
         return ReceivedArt(file: copy, size: Int64(try copy.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0))
     }
 }
@@ -356,7 +363,7 @@ struct ReceivedArtSheet: View {
             }
         } footer: {
             if let chosen {
-                if basis(of: chosen) != session.docsOffline.art.latest(of: chosen.id, from: chosen.current.id) {
+                if basis(of: chosen) != session.docsOffline.art.basis(of: chosen, taken: nil) {
                     Text("Someone replaced \u{201C}\(chosen.title)\u{201D} after you downloaded it. Both versions are kept, for you to choose between.")
                 } else {
                     Text("The version it replaces stays in the version history."
@@ -470,7 +477,7 @@ struct ReceivedArtSheet: View {
     }
 
     private func basis(of art: DocArt) -> UUID {
-        session.docsOffline.art.latest(of: art.id, from: taken.first { $0.art.id == art.id }?.basis ?? art.current.id)
+        session.docsOffline.art.basis(of: art, taken: taken.first { $0.art.id == art.id }?.basis)
     }
 
     // MARK: Sending

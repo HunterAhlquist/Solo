@@ -96,9 +96,9 @@ nonisolated enum ArtChanges {
 
     /// The instance has taken `change`, as `art`: whatever comes after it is told what it became.
     static func settled(_ change: ArtChange, as art: DocArt, in changes: [ArtChange]) -> [ArtChange] {
-        let mine = ([art.current] + art.conflicts).first { $0.fileId == change.storedFile }
-        // Kept beside another: what was then made from it was made, in the end, from what it was made from.
-        let basis = mine == nil || mine?.id == art.current.id ? art.current.id : change.basis
+        let mine = art.version(of: change.storedFile)
+        // Kept beside another, or under it: what was then made from it was made, in the end, from what it was made from.
+        let basis = mine?.id == art.current.id ? art.current.id : change.basis ?? DocArt.elsewhere
         return changes.filter { $0.id != change.id }.map { later in
             var later = later
             if later.artId == change.artId { later.artId = art.id }
@@ -106,6 +106,12 @@ nonisolated enum ArtChanges {
             if let stored = change.storedPreview, later.previewId == change.previewId { later.previewId = stored }
             return later
         }
+    }
+
+    /// `shown`, for a file taken from that version or from one that this person has put it in the place of.
+    static func basis(shown: UUID, taken: UUID?, _ replaced: [UUID: UUID]) -> UUID {
+        guard let taken, taken != shown, latest(from: taken, replaced) != shown else { return shown }
+        return DocArt.elsewhere
     }
 
     /// The last of the versions that were each put in the place of the one before.
@@ -321,12 +327,14 @@ final class OfflineArt {
     /// What the instance calls something this device had an id of its own for.
     func known(_ id: UUID) -> UUID { became[id] ?? id }
 
-    /// The version that art made from `version` goes on from: this person's own latest since,
-    /// sent or not, which it is not to end up beside.
-    func latest(of artId: UUID, from version: UUID) -> UUID {
-        let artId = known(artId)
+    /// What a replacement of `art`, as that was shown, names as what it was made from: that very
+    /// version, or this person's own that is still to be sent. Not where the file was `taken` from
+    /// another. That one isn't named itself: somebody may go back to it unseen, and what it says
+    /// then is that nothing came between.
+    func basis(of art: DocArt, taken: UUID?) -> UUID {
+        let artId = known(art.id), shown = known(art.current.id)
         if let waiting = changes.filter({ $0.artId == artId }).max(by: { ArtChange.order($0, $1) }) { return waiting.id }
-        return ArtChanges.latest(from: known(version), replaced)
+        return ArtChanges.basis(shown: shown, taken: taken.map(known), replaced)
     }
 
     /// Whether something about this art is still to send, without which the instance can't be asked about it.
@@ -543,13 +551,13 @@ final class OfflineArt {
             took(stored)
             became[local] = stored
         }
-        let version = art.conflicts.first { $0.fileId == change.storedFile }?.id ?? art.current.id
+        let mine = art.version(of: change.storedFile), version = mine?.id ?? change.basis ?? DocArt.elsewhere
         became[change.artId] = art.id
         became[change.id] = version
-        if let basis = change.basis, version == art.current.id { replaced[basis] = version }
+        if let basis = change.basis, mine?.id == art.current.id { replaced[basis] = version }
         TakenArts.settled(change.id, as: version, scope)
         settled?(change, art, version)
-        if change.shared == true { delivered?(art, version != art.current.id) }
+        if change.shared == true { delivered?(art, art.conflicts.contains { $0.id == mine?.id }) }
         vaults?.learned(art, in: change.vaultId)
         changes = ArtChanges.settled(change, as: art, in: changes)
         transfer = nil

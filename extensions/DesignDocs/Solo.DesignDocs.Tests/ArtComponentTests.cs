@@ -39,31 +39,78 @@ public sealed class ArtComponentTests : ComponentTestBase
         _js=JSInterop.SetupModule(_=>true).SetupModule("mountEditor",_=>true);_dialogs=Render<MudBlazor.MudDialogProvider>();
         var cut=Render<NoteEditor>(p=>p.Add(x=>x.ProjectId,_project).Add(x=>x.CanWrite,canWrite).Add(x=>x.Note,new(_note,_vault,null,"Note","","0",[],null,null,1)));
         cut.WaitForState(()=>_live.Held.Any(h=>h.Topic==DocTopics.Vault(_vault)));
-        cut.WaitForState(()=>_http.Paths.Any(p=>p==$"GET {Root}/art"));return cut;
+        cut.WaitForState(()=>_js.Invocations.Any(i=>i.Identifier=="artChanged"));return cut;
     }
     private ArtDto Sample()=>_art??=new(Guid.NewGuid(),_note,"Ogre",AttachmentPaths.ForNote(_note,"Boss.art"),Version(_ana,"Boss.kra"),[],4);
-    private const string Button="[aria-label=\"Add concept art\"]";
+    [Fact]
+    public async Task One_button_opens_the_file_picker_for_images_and_art()
+    {
+        var cut=Mount(available:false);await cut.Find("[aria-label=\"Add image or art\"]").ClickAsync(new());Assert.Contains(_js.Invocations,i=>i.Identifier=="chooseFiles");
+        Assert.Empty(cut.FindAll("[aria-label=\"Add image\"],[aria-label=\"Add concept art\"]"));
+    }
+
+    private static NoteFileToAdd File(int key,string name,bool image=false,long size=400)=>new(key,name,size,image);
+    private AngleSharp.Dom.IElement Upload=>DialogButton("Upload");
+    private IReadOnlyList<IRenderedComponent<MudBlazor.MudSelect<NoteFileUse?>>> Choices=>_dialogs.FindComponents<MudBlazor.MudSelect<NoteFileUse?>>();
+    private Task Live()=>_live.SendAsync(_project,DocTopics.Vault(_vault),"art",JsonSerializer.Serialize(new ArtChange(_art.Id,_art.Path),Web));
+    private ArtDto Boss()=>_art=new(Guid.NewGuid(),_note,"Boss",AttachmentPaths.ForNote(_note,"Boss.art"),Version(_ana),[],4);
+    private Task<IReadOnlyList<NoteFileChoice>?> Add(IRenderedComponent<NoteEditor> cut,params NoteFileToAdd[] files)
+    {
+        var asking=cut.InvokeAsync(()=>cut.Instance.AddFiles(files));_dialogs.WaitForAssertion(()=>Assert.Equal(files.Length,_dialogs.FindAll(".design-docs-note-files li").Count));return asking;
+    }
+    private void Pictures(string? url)=>_js.Setup<string?>("filePicture",_=>true).SetResult(url);
 
     [Fact]
-    public async Task The_button_opens_the_file_picker_where_there_is_file_storage()
+    public async Task Each_file_is_what_the_dialog_said_and_a_new_version_is_made_from_the_one_shown()
     {
-        var cut=Mount();cut.WaitForElement(Button);
-        await cut.Find(Button).ClickAsync(new());Assert.Contains(_js.Invocations,i=>i.Identifier=="chooseArt");
+        var boss=Boss();var cut=Mount();Pictures("blob:p");var asking=Add(cut,File(1,"boss.psd"),File(2,"Tree.png",true));
+        _dialogs.WaitForAssertion(()=>Assert.False(Upload.HasAttribute("disabled")));
+        Assert.Equal([NoteFileUse.Replace(boss.Id),NoteFileUse.Image],Choices.Select(c=>c.Instance.Value!.Value));Assert.Equal(2,_dialogs.FindAll("img[src=\"blob:p\"]").Count);
+        Assert.Contains("stays in the version history",_dialogs.Markup);
+        // Somebody else replaces it, and then goes back to an older one of this person's.
+        foreach(var by in new[]{_ana,_me}){_art=boss with{Current=Version(by)};await cut.InvokeAsync(Live);}
+        await Upload.ClickAsync(new());var chosen=await asking;
+        Assert.Equal([new(1,"replace",new(boss.Id,new(boss.Current.Id,boss.Current.PreviewFileId))),new(2,"image")],chosen);
     }
     [Fact]
-    public void Without_file_storage_a_member_sees_no_button()
+    public async Task Ones_own_upload_that_ends_meanwhile_is_gone_on_from()
     {
-        var cut=Mount(available:false);cut.WaitForAssertion(()=>Assert.NotEmpty(cut.FindAll("[aria-label=\"Add image\"]")));
-        Assert.Empty(cut.FindAll(Button));
+        var boss=Boss();var file=Guid.NewGuid();var mine=Version(_me) with{FileId=file};
+        var cut=Mount(routes:()=>_http.Route($"/art/{boss.Id}/versions",HttpStatusCode.OK,()=>_art=boss with{Current=mine},HttpMethod.Post));Pictures("blob:p");
+        var asking=Add(cut,File(1,"boss.psd"));_dialogs.WaitForAssertion(()=>Assert.False(Upload.HasAttribute("disabled")));
+        await cut.InvokeAsync(()=>cut.Instance.ReplaceArt(boss.Id,file,null,boss.Current.Id));
+        await Upload.ClickAsync(new());Assert.Equal(mine.Id,Assert.Single((await asking)!).Replacing!.Current.Id);
     }
     [Fact]
-    public async Task Without_file_storage_a_super_admin_is_told_what_is_missing_and_taken_there()
+    public async Task Art_that_is_deleted_meanwhile_has_to_be_chosen_again()
     {
-        var cut=Mount(available:false,admin:true);cut.WaitForElement(Button);_js.Setup<bool>("waitForSave",_=>true).SetResult(true);
-        var asking=cut.Find(Button).ClickAsync(new());
-        _dialogs.WaitForAssertion(()=>Assert.Contains("isn’t set up yet",_dialogs.Markup));
-        await _dialogs.FindAll("button").Single(b=>b.TextContent.Trim()=="Open settings").ClickAsync(new());await asking;
-        Assert.EndsWith("/settings",Services.GetRequiredService<NavigationManager>().Uri);Assert.DoesNotContain(_js.Invocations,i=>i.Identifier=="chooseArt");
+        var boss=Boss();var cut=Mount();Pictures("blob:p");var asking=Add(cut,File(1,"boss.psd"));_dialogs.WaitForAssertion(()=>Assert.False(Upload.HasAttribute("disabled")));
+        // Another of the same title takes its place on the list, but not in what was chosen.
+        Boss();await cut.InvokeAsync(Live);
+        _dialogs.WaitForAssertion(()=>Assert.Contains("Choose again",_dialogs.Markup));Assert.True(Upload.HasAttribute("disabled"));Assert.Null(Assert.Single(Choices).Instance.Value);
+        await _dialogs.InvokeAsync(()=>Choices[0].Instance.ValueChanged.InvokeAsync(NoteFileUse.Art));await Upload.ClickAsync(new());
+        Assert.Equal([new(1,"art")],await asking);Assert.NotEqual(boss.Id,_art.Id);
+    }
+    [Fact]
+    public async Task A_file_can_be_left_out_and_calling_it_off_adds_nothing()
+    {
+        var cut=Mount();Pictures("blob:p");var asking=Add(cut,File(1,"a.png",true),File(2,"b.png",true));
+        await _dialogs.Find("[aria-label=\"Leave out a.png\"]").ClickAsync(new());_dialogs.WaitForAssertion(()=>Assert.False(Upload.HasAttribute("disabled")));
+        await Upload.ClickAsync(new());Assert.Equal([new(2,"image")],await asking);
+        asking=Add(cut,File(3,"a.png",true));await DialogButton("Cancel").ClickAsync(new());Assert.Null(await asking);
+    }
+    [Theory,InlineData(false),InlineData(true)]
+    public async Task Without_file_storage_art_is_refused_with_the_reason_and_a_super_admin_is_taken_there(bool admin)
+    {
+        var cut=Mount(available:false,admin:admin);Pictures(null);_js.Setup<bool>("waitForSave",_=>true).SetResult(true);
+        var asking=Add(cut,File(1,"boss.psd"));_dialogs.WaitForAssertion(()=>Assert.Contains("needs file storage",_dialogs.Markup));Assert.True(Upload.HasAttribute("disabled"));
+        await (admin?DialogButton("Open settings"):DialogButton("Cancel")).ClickAsync(new());Assert.Null(await asking);
+        Assert.Equal(admin,Services.GetRequiredService<NavigationManager>().Uri.EndsWith("/settings"));
+    }
+    [Fact]
+    public async Task Someone_who_can_only_read_is_not_asked()
+    {
+        var cut=Mount(canWrite:false);Assert.Null(await cut.InvokeAsync(()=>cut.Instance.AddFiles([File(1,"a.png",true)])));
     }
     [Fact]
     public async Task Art_is_described_with_its_title_its_file_and_who_made_each_version()

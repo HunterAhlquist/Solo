@@ -9,7 +9,8 @@ import { hangingIndent } from './hanging-indent.js';
 import { headings } from './markdown.js';
 import * as Y from 'yjs';
 import { Images } from '../media/images.js';
-import { ArtUploads,isArt,isArtFile } from '../media/art.js';
+import { ArtUploads,isArt } from '../media/art.js';
+import { NoteFiles,ownLine } from '../media/files.js';
 import { artFiles } from '../offline/art.js';
 import { canEditArt,editArt } from '../media/edit.js';
 import { protectMedia, mediaEdit } from './media-protection.js';
@@ -35,16 +36,20 @@ export function mountEditor(root, bridge, options) {
     });
     const insert=text=>{if(!provider.canWrite)return;const r=view.state.selection.main;view.dispatch({changes:{from:r.from,to:r.to,insert:text},userEvent:'input',selection:{anchor:r.from+text.length}});if(!suspended)view.focus();};
     const text=provider.doc.getText('markdown');
-    // Where the caret is now, for something that arrives minutes later while the note is being edited.
-    const place=()=>{
-        const mark=Y.createRelativePositionFromTypeIndex(text,view.state.selection.main.to);
-        return value=>{
-            const at=Y.createAbsolutePositionFromRelativePosition(mark,provider.doc);if(!provider.canWrite||at?.type!==text)return false;
-            view.dispatch({changes:{from:at.index,insert:value},annotations:mediaEdit.of(true)});return true;
+    // A place in the note, for what arrives minutes later while the note is being edited: where the caret is
+    // now, or the end of the line at `position`, so that a file dropped on a word goes under its line and not
+    // through it. Each embed gets a line to itself, and the next one the line after.
+    const place=position=>{
+        const mark=Y.createRelativePositionFromTypeIndex(text,position===undefined?view.state.selection.main.to:view.state.doc.lineAt(position).to);
+        return embed=>{
+            const at=Y.createAbsolutePositionFromRelativePosition(mark,provider.doc)?.index;if(!provider.canWrite||at===undefined)return false;
+            const {doc,selection}=view.state,insert=ownLine(embed,doc.sliceString(Math.max(0,at-1),at),doc.sliceString(at,at+1));
+            // A caret that was at the place goes on after the embed.
+            view.dispatch({changes:{from:at,insert},annotations:mediaEdit.of(true),...(selection.main.empty&&selection.main.head===at?{selection:{anchor:at+insert.length}}:{})});return true;
         };
     };
-    const art=new ArtUploads(bridge,options.projectId,{files:()=>artFiles(options.vaultId),place,changed:path=>images.refresh(item=>item===path),modal:action=>images.beneath(action)});
-    const images=new Images(bridge,options.canWrite,insert,message=>bridge.invokeMethodAsync('Status',message),{
+    const art=new ArtUploads(bridge,options.projectId,{files:()=>artFiles(options.vaultId),changed:path=>images.refresh(item=>item===path),modal:action=>images.beneath(action)});
+    const images=new Images(bridge,options.canWrite,message=>bridge.invokeMethodAsync('Status',message),{
         icons:options.icons,viewer:dialog=>art.host(dialog),replaceArt:shown=>art.choose(shown),canEditArt,
         editArt:(shown,choose)=>editArt({projectId:options.projectId,vaultId:options.vaultId},shown,choose),
         reference:entry=>mediaReference(text,entry),
@@ -60,7 +65,7 @@ export function mountEditor(root, bridge, options) {
     // What the offline service did with this vault's art. The instance tells everyone else, not this page.
     const deviceArt=({detail})=>{if(detail.vaultId===options.vaultId)bridge.invokeMethodAsync('ArtChanged',detail.path).catch(()=>{});};
     addEventListener('solo-docs-art',deviceArt);
-    const take=files=>{for(const file of files)if(isArtFile(file.name))art.add(file,{insert:place()});else images.upload(file);};
+    const noteFiles=new NoteFiles(bridge,{images,art});
     function applyAccess(){const editable=provider.canWrite&&!suspended;images.canWrite=editable;view?.dispatch({effects:readOnly.reconfigure([EditorState.readOnly.of(!editable),EditorView.editable.of(editable)])});reportFormat();}
     const noteBody=root.closest('.design-docs-note-body');
     let paletteTimer;
@@ -134,7 +139,7 @@ export function mountEditor(root, bridge, options) {
         yCollab(provider.doc.getText('markdown'),null),textPresence(provider),
         readOnly.of([EditorState.readOnly.of(true),EditorView.editable.of(false)]),
         EditorView.domEventHandlers({focus:()=>{bridge.invokeMethodAsync('Focus',true);},blur:()=>{bridge.invokeMethodAsync('Focus',false);},
-            paste:event=>{const files=[...(event.clipboardData?.files??[])];if(!provider.canWrite||!files.length)return false;event.preventDefault();take(files);return true;},
+            paste:event=>{const files=[...(event.clipboardData?.files??[])];if(!provider.canWrite||!files.length)return false;event.preventDefault();noteFiles.take(files,place());return true;},
             drop:event=>{
                 if(event.dataTransfer?.types.includes('application/x-solo-design-doc-media')){
                     event.preventDefault();
@@ -146,7 +151,10 @@ export function mountEditor(root, bridge, options) {
                     if(position<view.state.doc.length&&!/\s/.test(view.state.doc.sliceString(position,position+1)))raw+=' ';
                     view.dispatch({changes:[{...range,insert:''},{from:position,insert:raw}],annotations:mediaEdit.of(true)});images.dragged=null;return true;
                 }
-                const files=[...(event.dataTransfer?.files??[])];if(!provider.canWrite||!files.length)return false;event.preventDefault();take(files);return true;},
+                const files=[...(event.dataTransfer?.files??[])];if(!provider.canWrite||!files.length)return false;event.preventDefault();
+                // Only known while the drop is handled: a folder comes as a file that can't be read.
+                const folders=new Set([...event.dataTransfer.items].filter(item=>item.kind==='file'&&item.webkitGetAsEntry?.()?.isDirectory).map(item=>item.getAsFile()?.name));
+                noteFiles.take(files,place(view.posAtCoords({x:event.clientX,y:event.clientY},false)??undefined),new Set(files.filter(file=>folders.has(file.name))));return true;},
             dragover:event=>{if(event.dataTransfer?.types.some(type=>type==='Files'||type==='application/x-solo-design-doc-media'))event.preventDefault();},
         }),
 
@@ -192,8 +200,8 @@ export function mountEditor(root, bridge, options) {
             formatCommand(kind,url)(view);view.focus();
         },
         focus:()=>view.focus(),
-        chooseImage:()=>images.choose(),
-        chooseArt:()=>art.choose(),
+        chooseFiles:()=>noteFiles.choose(place()),
+        filePicture:key=>noteFiles.picture(key),
         artChanged:path=>images.refresh(item=>path?item===path:isArt(item)),
         uploading:()=>art.active.size>0,
         sketchesChanged:()=>images.refresh(path=>/\.sketch$/i.test(path)),
@@ -209,6 +217,6 @@ export function mountEditor(root, bridge, options) {
             const wanted=new Set(targets),changes=embeds(text.toString()).filter(e=>wanted.has(e.raw)).map(e=>({from:e.from,to:e.to,insert:''}));
             if(changes.length)view.dispatch({changes,annotations:mediaEdit.of(true)});
         },
-        dispose(){removeSaveGuard?.();removeEventListener('solo-docs-art',deviceArt);root.removeEventListener('solo-note-drop',linkDrop);clearTimeout(paletteTimer);paletteResize.disconnect();view.scrollDOM.removeEventListener('scroll',positionPalette);view.scrollDOM.removeEventListener('scroll',positionFormat);window.removeEventListener('pointerup',dragEnd);noteBody?.removeEventListener('pointermove',showPalette);root.removeEventListener('keydown',typing);palette?.removeEventListener('click',popPalette);themeObserver.disconnect();images.dispose();art.dispose();view.destroy();provider.dispose();root.replaceChildren();},
+        dispose(){removeSaveGuard?.();removeEventListener('solo-docs-art',deviceArt);root.removeEventListener('solo-note-drop',linkDrop);clearTimeout(paletteTimer);paletteResize.disconnect();view.scrollDOM.removeEventListener('scroll',positionPalette);view.scrollDOM.removeEventListener('scroll',positionFormat);window.removeEventListener('pointerup',dragEnd);noteBody?.removeEventListener('pointermove',showPalette);root.removeEventListener('keydown',typing);palette?.removeEventListener('click',popPalette);themeObserver.disconnect();images.dispose();noteFiles.dispose();art.dispose();view.destroy();provider.dispose();root.replaceChildren();},
     };
 }

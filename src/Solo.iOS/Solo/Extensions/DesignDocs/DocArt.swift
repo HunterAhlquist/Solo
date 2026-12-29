@@ -30,6 +30,14 @@ nonisolated struct DocArt: Codable, Hashable, Sendable, Identifiable {
     /// The title with the type of the current version, which is what a download of it is called.
     var fileName: String
 
+    /// Named as what a version was made from, for one made from something other than what it was
+    /// agreed to replace. It is never the current one, so the instance keeps the two beside each other.
+    static let elsewhere = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+
+    /// The version made of a file that was sent, in what the instance answered. None when someone
+    /// has put another in its place already: the current one is then theirs, and still to be seen.
+    func version(of file: UUID?) -> DocArtVersion? { ([current] + conflicts).first { $0.fileId == file } }
+
     func fileName(of version: DocArtVersion) -> String {
         version.type.isEmpty ? title : "\(title).\(version.type)"
     }

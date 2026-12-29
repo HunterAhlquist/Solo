@@ -1,0 +1,138 @@
+@* Says what each file is about to become in the note. Closes with a list of NoteFileChoice, or with
+   Settings for someone who goes to turn file storage on. *@
+@implements IDisposable
+
+<MudDialog>
+    <DialogContent>
+        @{var uses=Uses();var art=_list?.Art??[];}
+        <ul class="design-docs-note-files" aria-label="Files">
+        @for(var i=0;i<_rows.Count;i++){
+            var row=_rows[i];var use=uses[i];var offers=Offers(row);var lapsed=Lapsed(row,use);var problem=Problem(row,lapsed);
+            <li @key="row">
+                <div class="design-docs-note-file-picture" aria-hidden="true">
+                    @if(row.Picture is {} url){<img src="@url" alt="" />}
+                    else if(!row.Ready){<MudProgressCircular Indeterminate="true" Size="Size.Small" />}
+                    else{<MudIcon Icon="@(row.File.Folder||row.File.Size<=0?Icons.Material.Outlined.HelpOutline:Icons.Material.Outlined.Palette)" />}
+                </div>
+                <div class="design-docs-note-file-text">
+                    <MudText Typo="Typo.body1" Class="design-docs-note-file-name" title="@row.File.Name">@row.File.Name</MudText>
+                    @if(!row.File.Folder){<MudText Typo="Typo.caption" Class="d-block">@AttachmentCatalog.FileSize(row.File.Size)</MudText>}
+                    @if(problem is not null){<MudText Typo="Typo.caption" Color="Color.Error" Class="d-block" role="alert">@problem</MudText>}
+                </div>
+                @if(_rows.Count>1){<MudTooltip Text="Leave out"><MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" OnClick="@(()=>Leave(row))" aria-label="@($"Leave out {row.File.Name}")" /></MudTooltip>}
+                @if(offers.Count>1||lapsed){
+                    <div class="design-docs-note-file-use"><MudSelect T="NoteFileUse?" Label="Add as" Variant="Variant.Outlined" Margin="Margin.Dense" Placeholder="Choose…" ShrinkLabel="true"
+                               Value="use" ValueChanged="@(value=>Choose(row,value))" ToStringFunc="@(value=>value is {} chosen?Title(chosen,art):"")">
+                        @foreach(var offer in offers){<MudSelectItem T="NoteFileUse?" Value="offer">@Title(offer,art)</MudSelectItem>}
+                    </MudSelect></div>
+                }else if(offers.Count==1){<MudText Typo="Typo.body2" Class="design-docs-note-file-use">Add as: @Title(offers[0],art)</MudText>}
+                @if(Explanation(row,use) is {} said){<MudText Typo="Typo.caption" Class="design-docs-note-file-use">@said</MudText>}
+            </li>
+        }
+        </ul>
+    </DialogContent>
+    <DialogActions>
+        @if(CanSetUp&&_list is {Available:false}&&_rows.Any(r=>r.Ready&&Offers(r).Count==0)){<MudButton OnClick="@(()=>Dialog.Close(DialogResult.Ok(Settings)))">Open settings</MudButton><MudSpacer />}
+        <MudButton OnClick="@(()=>Dialog.Cancel())">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(!CanSend(Uses()))" OnClick="Send">Upload</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    public const string Settings="settings";
+    // What the dialog asks of the note it is over. Changed says that the vault's art did.
+    public sealed class Source
+    {
+        public required Func<Task<ArtListDto>> Art {get;init;}
+        public required Func<Task<IReadOnlyDictionary<Guid,string>>> Notes {get;init;}
+        // Where the picture read from a file is, or null when none could be.
+        public required Func<int,Task<string?>> Picture {get;init;}
+        public required IReadOnlyList<ArtStep> Steps {get;init;}
+        public event Func<Task>? Changed;
+        public Task Notify()=>Changed?.Invoke()??Task.CompletedTask;
+    }
+    private sealed class Row(NoteFileToAdd file)
+    {
+        public NoteFileToAdd File {get;}=file;
+        public bool Ready {get;set;}=file.Folder||file.Size<=0;
+        public string? Picture {get;set;}
+        // The likeliest, from when that is first shown, or what the person chose.
+        public NoteFileUse? Chosen {get;set;}
+    }
+    [CascadingParameter] private IMudDialogInstance Dialog {get;set;}=default!;
+    [Parameter,EditorRequired] public required IReadOnlyList<NoteFileToAdd> Files {get;set;}
+    [Parameter,EditorRequired] public required Source From {get;set;}
+    // Whether this is someone who can turn file storage on.
+    [Parameter] public bool CanSetUp {get;set;}
+    private readonly List<Row> _rows=[];private readonly SeenArt _seen=new();private IReadOnlyDictionary<Guid,string> _notes=new Dictionary<Guid,string>();
+    private ArtListDto? _list;private bool _asked,_disposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _rows.AddRange(Files.Select(f=>new Row(f)));From.Changed+=Load;
+        await Task.WhenAll(Read(),Ask());
+    }
+    // One after another: each may be a large file, read whole.
+    private async Task Read()
+    {
+        foreach(var row in _rows.Where(r=>!r.Ready).ToList()){
+            if(_disposed)return;
+            row.Picture=await From.Picture(row.File.Key);row.Ready=true;Settle();StateHasChanged();
+        }
+    }
+    private async Task Ask(){await Load();_asked=true;Settle();StateHasChanged();}
+    private Task Load()=>InvokeAsync(async()=>{
+        try{
+            var list=await From.Art();
+            // Only for telling two of one title apart.
+            if(list.Art.GroupBy(a=>a.Title,StringComparer.CurrentCultureIgnoreCase).Any(g=>g.Count()>1))_notes=await From.Notes();
+            if(_disposed)return;
+            _list=list;_seen.See(list.Art,From.Steps);if(_asked)Settle();StateHasChanged();
+        }catch(Exception e)when(e is SoloApiException or HttpRequestException){}
+    });
+    private IReadOnlyList<NoteFileUse> Offers(Row row)=>row.Ready?NoteFileUses.Offered(row.File,row.Picture is not null,_list):[];
+    private IReadOnlyList<NoteFileUse?> Uses()=>NoteFileUses.Settled(_rows.Select(r=>(Offers(r),r.Chosen)).ToList());
+    // Holds each file to what it is shown as, whatever comes and goes in the vault after.
+    private void Settle()
+    {
+        if(!_asked||_rows.Any(r=>!r.Ready))return;
+        var uses=Uses();for(var i=0;i<_rows.Count;i++)_rows[i].Chosen??=uses[i];
+    }
+    // Whether a file was to be something that it can't be any more, and has to be asked about again.
+    private bool Lapsed(Row row,NoteFileUse? use)=>row.Chosen is not null&&use is null&&Offers(row).Count>0;
+    private bool CanSend(IReadOnlyList<NoteFileUse?> uses)
+    {
+        if(_rows.Any(r=>!r.Ready))return false;
+        var any=false;for(var i=0;i<_rows.Count;i++){if(Lapsed(_rows[i],uses[i]))return false;any|=_rows[i].Chosen is not null&&uses[i] is not null;}return any;
+    }
+    private void Choose(Row row,NoteFileUse? use){if(use is not null)row.Chosen=use;}
+    private void Leave(Row row){_rows.Remove(row);Settle();}
+    private string? Problem(Row row,bool lapsed)=>
+        lapsed?"The concept art this was to replace was changed or deleted. Choose again.":
+        row.Ready&&(_asked||row.File.Folder||row.File.Size<=0)&&Offers(row).Count==0?NoteFileUses.Refusal(row.File,_list):null;
+    private string Title(NoteFileUse use,IReadOnlyList<ArtDto> art)=>use.Kind switch{
+        NoteFileKind.Image=>"Image",NoteFileKind.Art=>"Concept art",
+        _=>"New version of "+(art.FirstOrDefault(a=>a.Id==use.ArtId) is {} one?NoteFileUses.Label(one,art,id=>_notes.GetValueOrDefault(id)):"concept art")};
+    private static string? Explanation(Row row,NoteFileUse? use)=>use?.Kind switch{
+        NoteFileKind.Image=>"The picture is shown in the note, no larger than 2,560 pixels a side.",
+        NoteFileKind.Art when row.Picture is null=>"The original file is kept, with its version history. Solo can’t read a picture from it, so it asks you for one next.",
+        NoteFileKind.Art=>"The original file is kept, with its version history, and its picture is shown in the note.",
+        NoteFileKind.Replace=>"The version it replaces stays in the version history.",
+        _=>null};
+    private void Send()
+    {
+        var uses=Uses();if(!CanSend(uses))return;
+        var chosen=new List<NoteFileChoice>();
+        foreach(var (row,use) in _rows.Zip(uses)){
+            if(row.Chosen is null||use is not {} what)continue;
+            ReplacedArt? replacing=null;
+            if(what.Kind==NoteFileKind.Replace){
+                var art=_list!.Art.First(a=>a.Id==what.ArtId);var version=_seen.Version(art,From.Steps);
+                replacing=new(art.Id,new(version.Id,version.PreviewFileId));
+            }
+            chosen.Add(new(row.File.Key,what.Kind.ToString().ToLowerInvariant(),replacing));
+        }
+        Dialog.Close(DialogResult.Ok(chosen));
+    }
+    public void Dispose(){_disposed=true;From.Changed-=Load;}
+}

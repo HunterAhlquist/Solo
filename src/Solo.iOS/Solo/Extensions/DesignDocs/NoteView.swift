@@ -1,4 +1,3 @@
-import PhotosUI
 import SwiftUI
 
 /// One note, live: it reads as what its Markdown means, and a tap in the text
@@ -37,8 +36,14 @@ struct NoteView: View {
     @State private var pickingTask = false
     /// The page's to say, since on a phone what asks for them is in the page's menu.
     @Binding var showingAttachments: Bool
+    #if os(iOS)
     @State private var pickingPhoto = false
-    @State private var pickingArt = false
+    #endif
+    @State private var pickingFiles = false
+    /// Files dropped, pasted or picked, being asked about.
+    @State private var adding: NoteFiles?
+    /// All of those there have been since the sheet came up, to clear up after.
+    @State private var asked: [NoteFile] = []
     @State private var uploading = false
     @State private var newSketch: SketchModel?
 
@@ -67,7 +72,7 @@ struct NoteView: View {
                                  presence: sync.awareness.revision,
                                  header: AnyView(header(clear: headClearance(geometry)).environment(\.theme, theme).environment(session)),
                                  insets: geometry.safeAreaInsets,
-                                 layout: store.noteLayout, onLink: follow) {
+                                 layout: store.noteLayout, onLink: follow, onFiles: ask) {
                     typing = $0
                 }
                 .ignoresSafeArea()
@@ -87,10 +92,7 @@ struct NoteView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // The tools for writing are there while writing, and out of the way of reading.
             if typing, canWrite {
-                NoteFormatBar(proxy: proxy, onLinkNote: { pickingNote = true }, onLinkTask: { pickingTask = true },
-                              onSketch: newSketchPrompt, onImage: { pickingPhoto = true },
-                              onArt: store.takesArt ? { pickingArt = true } : nil,
-                              onAttachments: { showingAttachments = true })
+                formatBar
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -166,9 +168,16 @@ struct NoteView: View {
                                 onInsert: canWrite ? { proxy.insert("![[\($0)]]", ownLine: true) } : nil,
                                 onDeleted: { targets in removeEmbeds(targets.map { "![[\($0)]]" }) })
         }
+        #if os(iOS)
         .picturePicker(isPresented: $pickingPhoto) { await upload($0) }
-        .artPicker(isPresented: $pickingArt) { file in
-            store.addArt(file, to: note.id) { proxy.insert("![[\($0)]]", ownLine: true) }
+        #endif
+        .filesPicker(isPresented: $pickingFiles) { urls in ask(about: urls.map { NoteFile($0) }, at: proxy.place()) }
+        .sheet(item: $adding, onDismiss: {
+            // Those that were sent have handed their copies over by now.
+            asked.forEach { $0.discard() }
+            asked = []
+        }) { files in
+            NoteFilesSheet(store: store, adding: files) { send($0, from: files) }.asSheet(least: 0)
         }
         .task(id: Arrival(id: session.arrivingArt?.noteId == note.id ? session.arrivingArt?.id : nil, ready: canWrite && store.takesArt)) {
             guard canWrite, store.takesArt, let art = session.arrivingArt, art.noteId == note.id else { return }
@@ -375,6 +384,59 @@ struct NoteView: View {
 
     // MARK: Writing
 
+    private var formatBar: some View {
+        #if os(iOS)
+        NoteFormatBar(proxy: proxy, onLinkNote: { pickingNote = true }, onLinkTask: { pickingTask = true }, onSketch: newSketchPrompt,
+                      onFiles: { pickingFiles = true }, onPhoto: { pickingPhoto = true }, onAttachments: { showingAttachments = true })
+        #else
+        NoteFormatBar(proxy: proxy, onLinkNote: { pickingNote = true }, onLinkTask: { pickingTask = true }, onSketch: newSketchPrompt,
+                      onFiles: { pickingFiles = true }, onAttachments: { showingAttachments = true })
+        #endif
+    }
+
+    /// Asks what files are to become in the note, along with any still being asked about.
+    private func ask(about files: [NoteFile], at place: NotePlace?) {
+        guard canWrite else { return files.forEach { $0.discard() } }
+        asked += files
+        if let adding { adding.files += files } else { adding = NoteFiles(files, at: place) }
+    }
+
+    /// Sends files as what each was confirmed to be. Their embeds go one under another where
+    /// they were dropped, each when it has arrived.
+    private func send(_ files: [(file: NoteFile, use: NoteFileUse)], from adding: NoteFiles) {
+        let place = adding.place
+        let insert: (String) -> Bool = { path in place.map { proxy.insert("![[\(path)]]", at: $0) } ?? proxy.insert("![[\(path)]]", ownLine: true) }
+        var images: [(name: String, data: Data)] = []
+        for (file, use) in files {
+            // Read already, where it could be; where not, the upload asks for a picture.
+            let preview: Data?? = file.picture.map { .some($0) }
+            switch use {
+            case .image:
+                if let picture = file.picture { images.append((file.name, picture)) }
+            case .art:
+                if let received = file.handOver() { store.addArt(received.file, to: note.id, preview: preview, owned: true, insert: insert) }
+            case .replace(let id):
+                guard var art = store.art.first(where: { $0.id == id }).map({ adding.asSeen($0, after: store.uploads.steps) }), let received = file.handOver() else { continue }
+                // Made from the version that was taken out, where it was: anyone else's since is not to be written over.
+                let offline = session.docsOffline.art
+                let taken = TakenArts.all(offline.scope).first { $0.art.id == id }?.basis
+                art.current.id = offline.basis(of: art, taken: taken)
+                store.replaceArt(art, with: received.file, preview: preview, owned: true)
+            }
+        }
+        guard !images.isEmpty else { return }
+        uploading = true
+        Task {
+            for image in images {
+                let png = image.data.first != 0xFF
+                guard let stored = await store.uploadImage(to: note.id, name: NoteFileUses.imageName(image.name, png: png), data: image.data,
+                                                           contentType: png ? "image/png" : "image/jpeg") else { continue }
+                if !insert(stored.path) { session.toasts.show("\u{201C}\(image.name)\u{201D} was added. Insert it from Attachments.", .info) }
+            }
+            uploading = false
+        }
+    }
+
     private func newSketchPrompt() {
         prompt = TextPrompt(title: "New sketch", placeholder: "Name") { name in
             guard let sketch = await store.createSketch(in: note.id, name: name) else { return }
@@ -384,6 +446,7 @@ struct NoteView: View {
         }
     }
 
+    #if os(iOS)
     /// The instance takes PNG, JPEG and WebP up to 2,560 pixels a side; a photo
     /// from the library is usually larger and often HEIC, so it is redrawn.
     private func upload(_ data: Data) async {
@@ -397,6 +460,7 @@ struct NoteView: View {
         else { return }
         proxy.insert("![[\(stored.path)]]", ownLine: true)
     }
+    #endif
 
     /// Takes embeds out of the note, each given as the exact text the note wrote for it.
     private func removeEmbeds(_ sources: [String]) {

@@ -104,7 +104,7 @@ Note links remain valid after a rename or move.
 
 ## Add images and sketches
 
-Select **Add image** in the palette, or paste or drop an image into the editor.
+Select **Add image or art** in the palette, or paste or drop an image into the editor. Solo asks [what to add it as](#add-files-to-a-note) before it uploads anything.
 Select **New sketch** to create a [sketch](design-docs-sketches.md).
 Attachments remain rendered while you edit the surrounding text.
 A progress circle shows in each preview until it loads.
@@ -159,12 +159,20 @@ The list uses the last saved copy of the other notes, so an embed added a few se
 Concept art is a file from a drawing app, such as a PSD. Solo stores the original file and shows its picture in the note.
 Use it for work that you draw in another app. For a diagram or a level layout, use a [sketch](design-docs-sketches.md).
 
-A super admin must turn on [file storage](../admin/configuration.md#file-storage) first. Without it, **Add concept art** does not appear.
-
-1. Select **Add concept art** in the palette.
-2. Choose the file. The picture appears at the cursor when the upload is complete.
+A super admin must turn on [file storage](../admin/configuration.md#file-storage) first. Without it, you can add only images.
 
 You can continue to write during the upload. Keep the note open until the upload is complete.
+
+### Add files to a note
+
+The same button adds images and concept art.
+
+1. Drop files on the note, or select **Add image or art** and choose them. In the app for iPhone and iPad, select **From Files**. On other devices, you can also paste files.
+2. For each file, make sure that **Add as** is correct: **Image**, **Concept art**, or a new version of concept art that has the same name.
+3. Select **Upload**. Dropped files appear below the line where you dropped them. Other files appear at the cursor.
+
+In the app for iPhone and iPad, **From Photos** adds a photo as an image immediately.
+If a file can only be concept art and the instance does not accept concept art, Solo tells you why.
 
 ### Which files work
 
