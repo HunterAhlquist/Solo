@@ -9,10 +9,14 @@ using Solo.Extensibility;
 
 namespace Solo.AI.Controllers;
 
-/// <summary>How this instance reaches a model. Super admins only.</summary>
+/// <summary>
+/// How this instance reaches a model. Super admins only, and signed in themselves: a token could otherwise
+/// spend the key without counting toward anybody's day, or send everyone's questions somewhere else.
+/// </summary>
 [ApiController]
 [Route("assistant/settings")]
 [Authorize(Policy = SoloPolicies.SuperAdmin)]
+[SignedInOnly]
 public sealed class AssistantSettingsController(
     McpDbContext db, AssistantKey keys, ModelClients models, ISoloQuery query, ILogger<AssistantSettingsController> logger) : ControllerBase
 {

@@ -51,14 +51,36 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
 
         try
         {
-            await RequireAllowedAsync(name, args, scope, ct);
-            var result = await tool.Handler(args, ct);
-            result = name switch
+            var about = await ProjectAsync(name, args, scope, ct);
+            if (scope.Restricted && about is { Told: true } && !scope.Allows(about.Project))
             {
-                "list_projects" => Allowed(result, scope),
-                "read_design_doc" when scope.Restricted && !(Id(result?["projectId"]) is { } project && scope.Allows(project)) => throw Excluded(),
-                _ => result,
-            };
+                throw Excluded();
+            }
+
+            var result = await tool.Handler(args, ct);
+            switch (name)
+            {
+                case "get_me":
+                    break;
+                case "list_projects":
+                    result = Allowed(result, scope);
+                    scope.Reads(scope.Projects.Select(p => p.Id));
+                    break;
+                case "read_design_doc":
+                    // A note says which project it is in only once it is read.
+                    var home = Id(result?["projectId"]) ?? Guid.Empty;
+                    if (scope.Restricted && !scope.Allows(home))
+                    {
+                        throw Excluded();
+                    }
+
+                    scope.Reads(home);
+                    break;
+                default:
+                    scope.Reads(about.Project);
+                    break;
+            }
+
             scope.Learn(result);
             return new Result(Cut(result?.ToJsonString(Plain) ?? "null", limit), Label(name, args, scope, result));
         }
@@ -76,27 +98,31 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
         new("That project is excluded from the Assistant on this instance. Say so; there is no other way to read it.");
 
     /// <summary>
-    /// Refuses a call about an excluded project before it is made. One whose project can't be told is
-    /// refused as well.
+    /// Which project a call is about, by the one argument its tool goes by. A model can send others along,
+    /// and an allowed project beside an excluded board has to count for nothing. A project that can't be
+    /// told is <see cref="Guid.Empty"/>, which nobody may read. <c>Told</c> is false for the three calls
+    /// that aren't about one, or don't say until they have been answered.
     /// </summary>
-    private async Task RequireAllowedAsync(string name, JsonObject args, AssistantScope scope, CancellationToken ct)
+    private async Task<(bool Told, Guid Project)> ProjectAsync(string name, JsonObject args, AssistantScope scope, CancellationToken ct)
     {
-        if (!scope.Restricted || name is "get_me" or "list_projects" or "read_design_doc")
+        switch (name)
         {
-            return; // A note says which project it is in only once it is read, so that one is checked after.
+            case "get_me" or "list_projects" or "read_design_doc":
+                return (false, Guid.Empty);
+            case "get_project_overview" or "list_members" or "list_boards" or "list_design_docs" or "search_design_docs":
+                return (true, Guid.TryParse(Text(args, "projectId"), out var project) ? project : Guid.Empty);
+            case "list_epics" or "list_epic_groups" or "list_labels" or "list_tasks":
+                return (true, Guid.TryParse(Text(args, "boardId"), out var board) ? await BoardAsync(board) : Guid.Empty);
+            case "get_task" or "list_task_comments":
+                var task = Text(args, "taskId")?.Trim();
+                return (true, Guid.TryParse(task, out var id)
+                    ? await rest.SendAsync<TaskDto>(HttpMethod.Get, $"api/tasks/{id}", null, ct) is { } found ? await BoardAsync(found.BoardId) : Guid.Empty
+                    : Aliases.TryParseSerial(task, out var alias, out _, out _) ? scope.Find(alias)?.Id ?? Guid.Empty : Guid.Empty);
+            default:
+                return (true, Guid.Empty);
         }
 
-        var allowed = Text(args, "projectId") is { } project ? Guid.TryParse(project, out var projectId) && scope.Allows(projectId)
-            : Text(args, "boardId") is { } board ? Guid.TryParse(board, out var boardId) && await BoardAsync(boardId)
-            : Text(args, "taskId") is { } task && (Guid.TryParse(task, out var taskId)
-                ? await rest.SendAsync<TaskDto>(HttpMethod.Get, $"api/tasks/{taskId}", null, ct) is { } found && await BoardAsync(found.BoardId)
-                : Aliases.TryParseSerial(task.Trim(), out var alias, out _, out _) && scope.Allows(alias));
-        if (!allowed)
-        {
-            throw Excluded();
-        }
-
-        async Task<bool> BoardAsync(Guid id)
+        async Task<Guid> BoardAsync(Guid id)
         {
             if (!scope.BoardProjects.TryGetValue(id, out var owner))
             {
@@ -104,7 +130,7 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
                 owner = scope.BoardProjects[id] = found?.ProjectId ?? Guid.Empty;
             }
 
-            return scope.Allows(owner);
+            return owner;
         }
     }
 

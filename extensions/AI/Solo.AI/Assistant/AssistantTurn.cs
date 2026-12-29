@@ -49,7 +49,7 @@ public sealed class AssistantTurn(
         ChannelWriter<AssistantEvent> events, CancellationToken gone)
     {
         var started = DateTimeOffset.UtcNow;
-        using var time = CancellationTokenSource.CreateLinkedTokenSource(gone);
+        using var time = CancellationTokenSource.CreateLinkedTokenSource(gone, running.Deleting.Token);
         time.CancelAfter(TimeSpan.FromMinutes(ModelClients.IsOwnServer(settings) ? 15 : 5));
 
         var scope = await context.ScopeAsync(settings, gone);
@@ -57,17 +57,19 @@ public sealed class AssistantTurn(
         var instructions = designDocs.Available ? Prompt + McpToolCatalog.DesignDocsInstructions : Prompt;
         var declared = tools.Declarations();
 
-        var history = History(settings, conversation, earlier, instructions, declared);
-        earlier.ToList().ForEach(m => { links.Learn(m.Content); links.Learn(m.Text); });
+        var readable = Readable(earlier, scope);
+        var history = History(settings, conversation, readable, earlier, instructions, declared);
+        readable.ForEach(m => { links.Learn(m.Content); links.Learn(m.Text); scope.Reads(m.ProjectIds!); });
 
-        var asked = new ChatMessage(ChatRole.User, await context.QuestionAsync(question, page, caller, scope, links, gone));
+        var asked = new ChatMessage(ChatRole.User, await context.QuestionAsync(question, page, readable.Count < earlier.Count, caller, scope, links, gone));
         var next = earlier.Count == 0 ? 0 : earlier.Max(m => m.Order) + 1;
         var mine = new AssistantMessage
         {
             ConversationId = conversation.Id, Order = next, FromUser = true, Text = question,
-            Parts = Write([new AssistantPart(question)]), Content = Write([asked]),
+            Parts = Write([new AssistantPart(question)]), Content = Write([asked]), ProjectIds = scope.Read,
         };
         var run = new Run(Answer(conversation, settings, next + 1), events, links);
+        running.Id = run.Answer.Id;
         conversation.LastMessageAt = started;
         db.AssistantMessages.Add(mine);
         await db.SaveChangesAsync(gone);
@@ -77,12 +79,16 @@ public sealed class AssistantTurn(
         {
             using var client = models.Create(settings);
             await LoopAsync(client, settings, ModelClients.Options(settings, instructions, declared), [.. history, asked], scope, run,
-                () => SteerAsync(running, run, settings, conversation, time.Token), running, caller.UserId, time.Token);
+                () => SteerAsync(running, run, scope, settings, conversation, time.Token), running, caller.UserId, time.Token);
             run.Answer.State = AssistantMessageState.Complete;
         }
         catch (OperationCanceledException) when (gone.IsCancellationRequested)
         {
             run.Answer.State = AssistantMessageState.Stopped;
+        }
+        catch (OperationCanceledException) when (running.Deleting.IsCancellationRequested)
+        {
+            run.Fail("deleted", "This chat was deleted somewhere else.");
         }
         catch (OperationCanceledException) when (time.IsCancellationRequested)
         {
@@ -92,7 +98,7 @@ public sealed class AssistantTurn(
         {
             run.Fail(problem.Code, problem.Message);
         }
-        catch (Exception error)
+        catch (Exception error) when (error is not DbUpdateException)
         {
             var problem = ModelErrors.Explain(error, settings);
             run.Fail(problem.Code, problem.Message);
@@ -100,7 +106,7 @@ public sealed class AssistantTurn(
             logger.LogWarning("The Assistant's provider failed: {Kind}, status {Status}.", error.GetType().Name, (int?)ModelErrors.Status(error));
         }
 
-        Keep(run, conversation);
+        Keep(run, scope, conversation);
         var answer = run.Answer;
         // However it ended, and most of all when nobody is listening any more.
         await db.SaveChangesAsync(CancellationToken.None);
@@ -126,45 +132,53 @@ public sealed class AssistantTurn(
         State = AssistantMessageState.Failed,
     };
 
-    private void Keep(Run run, AssistantConversation conversation)
+    private void Keep(Run run, AssistantScope scope, AssistantConversation conversation)
     {
         run.End();
         run.Answer.Text = run.Text;
         run.Answer.Parts = Write(run.Parts);
         run.Answer.Content = run.Added.Count > 0 ? Write(run.Added) : null;
+        run.Answer.ProjectIds = scope.Read;
         run.Answer.CreatedAt = conversation.LastMessageAt = DateTimeOffset.UtcNow;
         db.AssistantMessages.Add(run.Answer);
     }
 
     /// <summary>
     /// Takes in what was said while the answer was being made, between one step of it and the next. The
-    /// answer so far is kept as one, and what comes after is another. Null when nothing was said.
+    /// answer so far is kept as one, and what comes after is another. All of it at once: with an answer
+    /// begun after each, the ones between would be blank.
     /// </summary>
-    private async Task<ChatMessage?> SteerAsync(
-        AssistantRun running, Run run, AssistantSettings settings, AssistantConversation conversation, CancellationToken ct)
+    private async Task<IReadOnlyList<ChatMessage>> SteerAsync(
+        AssistantRun running, Run run, AssistantScope scope, AssistantSettings settings, AssistantConversation conversation, CancellationToken ct)
     {
-        if (running.Next() is not { } said)
+        var said = running.Said();
+        if (said.Count == 0)
         {
-            return null;
+            return [];
         }
 
-        var message = new ChatMessage(ChatRole.User, said);
         run.Answer.State = AssistantMessageState.Complete;
-        Keep(run, conversation);
-        db.AssistantMessages.Add(new AssistantMessage
+        Keep(run, scope, conversation);
+        var order = run.Answer.Order;
+        var messages = said.Select(text => new ChatMessage(ChatRole.User, text)).ToList();
+        db.AssistantMessages.AddRange(messages.Select(message => new AssistantMessage
         {
-            ConversationId = conversation.Id, Order = run.Answer.Order + 1, FromUser = true, Text = said,
-            Parts = Write([new AssistantPart(said)]), Content = Write([message]),
-        });
+            ConversationId = conversation.Id, Order = ++order, FromUser = true, Text = message.Text,
+            Parts = Write([new AssistantPart(message.Text)]), Content = Write([message]), ProjectIds = scope.Read,
+        }));
         await db.SaveChangesAsync(ct);
-        run.Begin(Answer(conversation, settings, run.Answer.Order + 2));
-        await run.Events.WriteAsync(new("steered", new { text = said, messageId = run.Answer.Id }), ct);
-        return message;
+        run.Begin(Answer(conversation, settings, order + 1));
+        foreach (var text in said)
+        {
+            await run.Events.WriteAsync(new("steered", new { text, messageId = run.Answer.Id }), ct);
+        }
+
+        return messages;
     }
 
     private async Task LoopAsync(
         IChatClient client, AssistantSettings settings, ChatOptions options, List<ChatMessage> sent, AssistantScope scope, Run run,
-        Func<Task<ChatMessage?>> steer, AssistantRun running, Guid user, CancellationToken ct)
+        Func<Task<IReadOnlyList<ChatMessage>>> steer, AssistantRun running, Guid user, CancellationToken ct)
     {
         var steps = 0;
         var room = ModelClients.ContextOf(settings);
@@ -177,6 +191,13 @@ public sealed class AssistantTurn(
                 throw new AssistantProblem("full", run.Calls == 0
                     ? "This conversation has grown as long as the model can hold. Start a new chat to go on."
                     : "There was more to read here than the model can hold. Ask about one board or one task.");
+            }
+
+            // Before every call and not only the first: one question can make many, and every thing added to
+            // it many more. What goes over is at most the one call that was under way.
+            if (run.Calls > 0 && await RemainingAsync(db, settings, user, ct) <= 0)
+            {
+                throw new AssistantProblem("limit", "That was the last of today's share of the Assistant. It starts over at midnight, UTC.");
             }
 
             run.Calls++;
@@ -195,9 +216,13 @@ public sealed class AssistantTurn(
                     : null;
                 if (calls.Count > 0)
                 {
-                    // A call that is never answered can't be sent back.
+                    // A call that is never answered can't be sent back. Its words can, and something has to be:
+                    // what was looked up before it can't be followed by a question.
                     run.Added.RemoveRange(run.Added.Count - reply.Messages.Count, reply.Messages.Count);
                     sent.RemoveRange(sent.Count - reply.Messages.Count, reply.Messages.Count);
+                    var words = string.Concat(reply.Messages.Where(m => m.Role == ChatRole.Assistant).Select(m => m.Text));
+                    sent.Add(new ChatMessage(ChatRole.Assistant, string.IsNullOrWhiteSpace(words) ? "(I was cut off here.)" : words));
+                    run.Added.Add(sent[^1]);
                 }
 
                 if (run.Text.Length == 0 && run.Answer.Note is null)
@@ -211,11 +236,7 @@ public sealed class AssistantTurn(
                 }
 
                 // Something was said while it wrote. That is asked now, as if it had been asked next.
-                while (await steer() is { } more)
-                {
-                    sent.Add(more);
-                }
-
+                sent.AddRange(await steer());
                 steps = 0;
                 continue;
             }
@@ -228,9 +249,9 @@ public sealed class AssistantTurn(
 
             sent.Add(await LookUpAsync(calls, scope, run, limit, steps == MaxCalls - 1, ct));
             run.Added.Add(sent[^1]);
-            while (await steer() is { } said)
+            if (await steer() is { Count: > 0 } said)
             {
-                sent.Add(said);
+                sent.AddRange(said);
                 steps = 0;
             }
         }
@@ -243,6 +264,7 @@ public sealed class AssistantTurn(
         var pieces = new List<ChatResponseUpdate>();
         var wrote = 0;
         var counted = false;
+        var begun = false;
         try
         {
             await foreach (var piece in client.GetStreamingResponseAsync(sent, options, ct))
@@ -261,6 +283,8 @@ public sealed class AssistantTurn(
                             throw new ModelStreamException(error.Message);
                     }
                 }
+
+                begun = true;
             }
 
             await run.PauseAsync(ct);
@@ -271,7 +295,9 @@ public sealed class AssistantTurn(
         }
         finally
         {
-            if (!counted)
+            // One that was refused, or never got there, cost nothing. One that was stopped may not have said a
+            // word yet, and did.
+            if (!counted && (begun || ct.IsCancellationRequested))
             {
                 await CountAsync(null);
             }
@@ -335,12 +361,14 @@ public sealed class AssistantTurn(
 
     /// <summary>
     /// What was said before, as this model has to be sent it: its own messages exactly as they were, or
-    /// their text alone when anything they were said under has changed since.
+    /// their text alone when anything they were said under has changed since. What is left out counts
+    /// toward that: without it, the rest is another conversation.
     /// </summary>
     private static List<ChatMessage> History(
-        AssistantSettings settings, AssistantConversation conversation, IReadOnlyList<AssistantMessage> earlier, string instructions, IList<AITool> declared)
+        AssistantSettings settings, AssistantConversation conversation, IReadOnlyList<AssistantMessage> readable,
+        IReadOnlyList<AssistantMessage> earlier, string instructions, IList<AITool> declared)
     {
-        var under = Fingerprint(settings, instructions, declared);
+        var under = Fingerprint(settings, instructions, declared, earlier.Except(readable).Select(m => m.Order).Order());
         if (conversation.Fingerprint != under)
         {
             conversation.Fingerprint = under;
@@ -348,7 +376,7 @@ public sealed class AssistantTurn(
         }
 
         var history = new List<ChatMessage>();
-        foreach (var message in earlier.OrderBy(m => m.Order))
+        foreach (var message in readable)
         {
             if (message.Order >= conversation.SequenceStart && message.Content is { } content &&
                 JsonSerializer.Deserialize<List<ChatMessage>>(content, AIJsonUtilities.DefaultOptions) is { } exact)
@@ -370,10 +398,51 @@ public sealed class AssistantTurn(
         return history;
     }
 
-    private static string Fingerprint(AssistantSettings settings, string instructions, IEnumerable<AITool> declared) =>
+    /// <summary>
+    /// What may be sent to a model again: the questions, each with its answer, whose projects can all still
+    /// be read. A question goes with its answer, or it would look like one that never got any.
+    /// </summary>
+    private static List<AssistantMessage> Readable(IReadOnlyList<AssistantMessage> earlier, AssistantScope scope)
+    {
+        var readable = new List<AssistantMessage>();
+        var exchange = new List<AssistantMessage>();
+        foreach (var message in earlier.OrderBy(m => m.Order))
+        {
+            if (message.FromUser && exchange is [.., { FromUser: false }])
+            {
+                Settle();
+            }
+
+            exchange.Add(message);
+        }
+
+        Settle();
+        return readable;
+
+        void Settle()
+        {
+            if (exchange.All(m => m.ProjectIds is { } projects && projects.All(scope.Allows)))
+            {
+                readable.AddRange(exchange);
+            }
+
+            exchange.Clear();
+        }
+    }
+
+    /// <summary>What is left of one person's day.</summary>
+    public static async Task<long> RemainingAsync(McpDbContext db, AssistantSettings settings, Guid user, CancellationToken ct)
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var used = await db.AssistantUsage.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == user && u.Day == today, ct);
+        return Math.Max(0, settings.DailyTokens - (used?.CountedTokens ?? 0));
+    }
+
+    private static string Fingerprint(AssistantSettings settings, string instructions, IEnumerable<AITool> declared, IEnumerable<int> leftOut) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0',
             [settings.Provider.ToString(), ModelClients.AddressOf(settings), settings.Model, instructions,
-                .. declared.OfType<AIFunctionDeclaration>().Select(t => t.Name + t.Description + t.JsonSchema.GetRawText())]))));
+                .. declared.OfType<AIFunctionDeclaration>().Select(t => t.Name + t.Description + t.JsonSchema.GetRawText()),
+                .. leftOut.Select(order => order.ToString())]))));
 
     private static int Size(ChatOptions options, List<ChatMessage> messages) =>
         (options.Instructions?.Length ?? 0) +

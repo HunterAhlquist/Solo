@@ -146,12 +146,16 @@
     private Guid? _conversation;
     private bool _ready, _made, _open, _busy, _gone;
     private int _greetings;
+    /// <summary>Which chat from before is being opened. One that comes after something else was done is let go.</summary>
+    private int _recalls;
 
     // Of the answer being given.
     private CancellationTokenSource? _stop;
     private TaskCompletionSource _hurry = new();
     /// <summary>The server has the question, and what is added to it can be sent there.</summary>
     private bool _taken;
+    /// <summary>The answer's own name with the server. What is added too late for it isn't added to the next.</summary>
+    private Guid? _answer;
     private bool _allHeard;
     private int _unsaid;
 
@@ -207,6 +211,7 @@
     {
         _open = false;
         _greetings++;
+        _recalls++;
         StateHasChanged();
         await FaceAsync("close");
         if (!_open)
@@ -264,6 +269,7 @@
 
     private async Task BackAsync()
     {
+        _recalls++;
         await FaceAsync("mood", "idle");
         await FaceAsync("view", "chat");
         if (_turns.Count == 0 && _greeting is null)
@@ -274,9 +280,15 @@
 
     private async Task RecallAsync(AssistantConversationDto past)
     {
+        var mine = ++_recalls;
         try
         {
             var found = await Api.ConversationAsync(past.Id);
+            if (mine != _recalls || _busy)
+            {
+                return;
+            }
+
             (_conversation, _greeting, _refusal, _heard) = (found.Id, null, null, null);
             _turns.Clear();
             _turns.AddRange(found.Messages.Select(AssistantTurn.From));
@@ -286,6 +298,11 @@
         }
         catch (Exception e) when (e is SoloApiException or HttpRequestException)
         {
+            if (mine != _recalls)
+            {
+                return;
+            }
+
             _past = null;
             _pastProblem = "That one couldn't be opened. Go back and try again in a moment.";
         }
@@ -384,7 +401,7 @@
     {
         try
         {
-            await Api.SteerAsync(_conversation!.Value, text);
+            await Api.SteerAsync(_conversation!.Value, _answer, text);
         }
         catch (Exception e) when (e is SoloApiException or HttpRequestException)
         {
@@ -397,6 +414,7 @@
         while (true)
         {
             _greetings++;
+            _recalls++;
             (_greeting, _refusal, _heard, _busy, _taken, _allHeard, _unsaid) = (null, null, null, true, false, false, 0);
             (_stop, _hurry) = (new CancellationTokenSource(), new TaskCompletionSource());
             var asked = AssistantTurn.Asked(text);
@@ -469,7 +487,7 @@
                 _unsaid += next.Type == "text" ? next.Text?.Length ?? 0 : 0;
                 if (next.Type == "started")
                 {
-                    (_conversation, _taken) = (next.ConversationId, true);
+                    (_conversation, _answer, _taken) = (next.ConversationId, next.MessageId, true);
                     // What was added before there was anything to add it to.
                     foreach (var early in _waiting.ToList())
                     {
@@ -527,6 +545,12 @@
                     break;
                 case "steered":
                     _waiting.Remove(next.Text ?? "");
+                    if (answer.Bits.Count == 0)
+                    {
+                        // Two things were added at once. One answer comes to both, and none between them.
+                        _turns.Remove(answer);
+                    }
+
                     _turns.Add(AssistantTurn.Asked(next.Text ?? ""));
                     _turns.Add(new AssistantTurn(false));
                     await FaceAsync("mood", "thinking");

@@ -93,6 +93,9 @@ namespace Solo.AI.Migrations
                         .IsRequired()
                         .HasColumnType("json");
 
+                    b.PrimitiveCollection<Guid[]>("ProjectIds")
+                        .HasColumnType("uuid[]");
+
                     b.Property<string>("State")
                         .IsRequired()
                         .HasMaxLength(20)

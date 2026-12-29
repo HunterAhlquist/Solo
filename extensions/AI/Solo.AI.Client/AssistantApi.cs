@@ -39,7 +39,9 @@ public sealed class AssistantApi(ISoloClientApi api)
         }
     }
 
-    public Task SteerAsync(Guid conversationId, string text) => api.SendAsync(HttpMethod.Post, $"{Root}/steer", new { conversationId, text });
+    /// <param name="messageId">The answer it is for, as <c>started</c> named it.</param>
+    public Task SteerAsync(Guid conversationId, Guid? messageId, string text) =>
+        api.SendAsync(HttpMethod.Post, $"{Root}/steer", new { conversationId, text, messageId });
 
     public Task<AssistantSettingsDto> SettingsAsync() => api.GetAsync<AssistantSettingsDto>($"{Root}/settings");
 
@@ -79,6 +81,7 @@ public sealed record AssistantEvent
 {
     public string Type { get; init; } = "";
     public Guid? ConversationId { get; init; }
+    public Guid? MessageId { get; init; }
     public string? Id { get; init; }
     public string? Tool { get; init; }
     public string? Text { get; init; }

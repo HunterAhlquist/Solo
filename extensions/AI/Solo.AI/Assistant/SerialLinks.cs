@@ -25,6 +25,7 @@ public sealed partial class SerialLinks
     private readonly HashSet<string> _known = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _projects;
     private readonly StringBuilder _waiting = new();
+    private char _last = ' ';
 
     /// <param name="projects">Project aliases. A date has the shape of a serial and this is what tells them apart.</param>
     public SerialLinks(IEnumerable<string> projects) => _projects = new(projects, StringComparer.OrdinalIgnoreCase);
@@ -41,19 +42,27 @@ public sealed partial class SerialLinks
         }
     }
 
-    /// <summary>Links a piece of an answer, holding back a word that isn't finished: a serial arrives in pieces.</summary>
+    /// <summary>
+    /// Links a piece of an answer, holding back the end of it that a serial could still be made of: one
+    /// arrives in pieces. Only that, as not every language puts a space after a word.
+    /// </summary>
     public string Next(string piece)
     {
         _waiting.Append(piece);
-        var all = _waiting.ToString();
-        var end = all.LastIndexOfAny([' ', '\n', '\t']) + 1;
-        if (end == 0)
+        var end = _waiting.Length;
+        while (end > 0 && (char.IsAsciiLetterOrDigit(_waiting[end - 1]) || "|`-\u2010\u2011\u2013".Contains(_waiting[end - 1])))
         {
-            return "";
+            end--;
         }
 
+        if (end == _waiting.Length && end > 0 && char.IsHighSurrogate(_waiting[end - 1]))
+        {
+            end--; // Half a character.
+        }
+
+        var ready = _waiting.ToString(0, end);
         _waiting.Remove(0, end);
-        return Link(all[..end]);
+        return Link(ready);
     }
 
     /// <summary>What was held back.</summary>
@@ -64,16 +73,20 @@ public sealed partial class SerialLinks
         return rest;
     }
 
-    public string Link(string text) => Written().Replace(text, match =>
+    private string Link(string text)
     {
-        var serial = Regex.Replace(match.Groups["serial"].Value, "[‐‑–]", "-").ToUpperInvariant();
-        if (!_known.Contains(serial))
+        var before = _last;
+        _last = text.Length > 0 ? text[^1] : _last;
+        return Written().Replace(text, match =>
         {
-            return match.Value;
-        }
+            var serial = Regex.Replace(match.Groups["serial"].Value, "[‐‑–]", "-").ToUpperInvariant();
+            if (!_known.Contains(serial))
+            {
+                return match.Value;
+            }
 
-        // Already the text of a link, or part of an address.
-        var before = match.Index > 0 ? text[match.Index - 1] : ' ';
-        return before is '[' or '/' or '=' or '#' ? match.Value : $"||{serial}||";
-    });
+            // Already the text of a link, or part of an address.
+            return (match.Index > 0 ? text[match.Index - 1] : before) is '[' or '/' or '=' or '#' ? match.Value : $"||{serial}||";
+        });
+    }
 }

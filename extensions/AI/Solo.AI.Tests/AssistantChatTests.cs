@@ -137,6 +137,54 @@ public sealed class AssistantChatTests : ComponentTestBase
         Assert.Contains("Only the boss", Assert.Single(_api.Steered));
     }
 
+    [Fact]
+    public async Task Two_things_taken_in_at_once_leave_no_blank_answer_between_them()
+    {
+        var chat = Render<AssistantEntry>();
+        var answer = Guid.NewGuid();
+        await AskAsync(chat, "What next?");
+        _api.Tell("started", new { conversationId = Guid.NewGuid(), messageId = answer });
+        _api.Tell("text", new { text = "The dragon." });
+        await chat.WaitForAssertionAsync(() => Assert.Equal("The dragon.", chat.Find(".assistant__said").TextContent), Time);
+        await AskAsync(chat, "Only the boss");
+        await AskAsync(chat, "No swords");
+        Assert.All(_api.Steered, s => Assert.Contains(answer.ToString(), s));
+        _api.Tell("steered", new { text = "Only the boss", messageId = Guid.NewGuid() });
+        _api.Tell("steered", new { text = "No swords", messageId = Guid.NewGuid() });
+        _api.Tell("text", new { text = "The boss." });
+        _api.Tell("done", new { });
+        _api.End();
+        await chat.WaitForAssertionAsync(() => Assert.Equal("Send", Button(chat).GetAttribute("title")), Time);
+        Assert.Equal(["What next?", "The dragon.", "Only the boss", "No swords", "The boss."],
+            chat.FindAll(".assistant__turn").Select(t => t.TextContent.Trim()));
+    }
+
+    /// <summary>Selected, and then left for the chat that was there: it isn't what is being looked at any more.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_chat_that_opens_late_leaves_the_one_being_answered_alone(bool opened)
+    {
+        var chat = Render<AssistantEntry>();
+        _api.Opening = new TaskCompletionSource();
+        await chat.InvokeAsync(() => { _ = chat.Find("button[title=History]").ClickAsync(new()); });
+        await chat.WaitForAssertionAsync(() => Assert.Single(chat.FindAll(".assistant__past")), Time);
+        await chat.InvokeAsync(() => { _ = chat.Find(".assistant__past > button").ClickAsync(new()); });
+        await chat.InvokeAsync(() => { _ = chat.Find("[data-back]").ClickAsync(new()); });
+        await AskAsync(chat, "What next?");
+        var conversation = Guid.NewGuid();
+        _api.Tell("started", new { conversationId = conversation });
+        await chat.InvokeAsync(() => opened ? _api.Opening.TrySetResult() : _api.Opening.TrySetException(new HttpRequestException()));
+        _api.Tell("text", new { text = "The dragon." });
+        _api.Tell("done", new { });
+        _api.End();
+        await chat.WaitForAssertionAsync(() => Assert.Equal("Send", Button(chat).GetAttribute("title")), Time);
+        Assert.Equal(["What next?", "The dragon."], chat.FindAll(".assistant__turn").Select(t => t.TextContent.Trim()));
+        Assert.DoesNotContain("couldn't be opened", chat.Markup);
+        await AskAsync(chat, "And then?");
+        await chat.WaitForAssertionAsync(() => Assert.Equal(conversation.ToString(), _api.AskedIn[^1]), Time);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -251,6 +299,7 @@ public sealed class AssistantChatTests : ComponentTestBase
         public SoloApiException? Refusal { get; set; }
         public TaskCompletionSource? Deleting { get; set; }
         public bool DeleteAsked { get; private set; }
+        public TaskCompletionSource? Opening { get; set; }
         public List<string> Asked { get; } = [];
         public List<string?> AskedIn { get; } = [];
         public List<string> Steered { get; } = [];
@@ -287,14 +336,24 @@ public sealed class AssistantChatTests : ComponentTestBase
 
         private static readonly AssistantConversationDto Before = new(Guid.NewGuid(), "Before", DateTimeOffset.UtcNow);
 
-        public Task<T> GetAsync<T>(string path, CancellationToken ct = default) => Task.FromResult((T)(object)(
+        public async Task<T> GetAsync<T>(string path, CancellationToken ct = default)
+        {
+            if (Opening is not null && path.EndsWith($"/{Before.Id}"))
+            {
+                await Opening.Task;
+            }
+
+            return (T)Answer(path);
+        }
+
+        private object Answer(string path) =>
             path.EndsWith("/conversations") ? new List<AssistantConversationDto> { Before }
             : path.EndsWith($"/{Before.Id}") ? new AssistantConversationDetailDto(Before.Id, Before.Title,
             [
                 new(Guid.NewGuid(), true, [new("What next?")], AssistantMessageState.Complete, null, DateTimeOffset.UtcNow),
                 new(Guid.NewGuid(), false, [new("Rest.")], AssistantMessageState.Complete, null, DateTimeOffset.UtcNow),
             ])
-            : new AssistantStatusDto(Available, 1000, DateTimeOffset.UtcNow)));
+            : new AssistantStatusDto(Available, 1000, DateTimeOffset.UtcNow);
 
         public Task SendAsync(HttpMethod method, string path, object? body = null, CancellationToken ct = default)
         {

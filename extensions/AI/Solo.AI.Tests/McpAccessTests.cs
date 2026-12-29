@@ -150,7 +150,7 @@ public class McpAccessTests : ComponentTestBase
         var page = RenderPage();
 
         var link = page.Find("link[rel=stylesheet]");
-        Assert.Equal("https://solo.test/api/extensions/mcp/content/mcp.css", link.GetAttribute("href"));
+        Assert.Matches(@"^https://solo\.test/api/extensions/mcp/content/mcp\.css\?v=[0-9]+(\.[0-9]+){2}$", link.GetAttribute("href"));
     }
 
     /// <summary>

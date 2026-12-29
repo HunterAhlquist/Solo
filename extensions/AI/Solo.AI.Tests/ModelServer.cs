@@ -52,12 +52,18 @@ public sealed class ModelServer : IAsyncDisposable
     }
 
     /// <summary>Words, the ones after the first held back until <paramref name="hold"/> is done.</summary>
-    public ModelServer Says(string text, Task? hold = null, string finish = "stop") => Then(async (_, context) =>
+    public ModelServer Says(string text, Task? hold = null, string finish = "stop")
     {
         var words = text.Split(' ');
-        for (var i = 0; i < words.Length; i++)
+        return Says(words.Select((word, i) => word + (i == words.Length - 1 ? "" : " ")).ToArray(), hold, finish);
+    }
+
+    /// <summary>The same, in pieces of the test's choosing.</summary>
+    public ModelServer Says(string[] pieces, Task? hold = null, string finish = "stop") => Then(async (_, context) =>
+    {
+        for (var i = 0; i < pieces.Length; i++)
         {
-            await SendAsync(context, new() { ["content"] = words[i] + (i == words.Length - 1 ? "" : " ") });
+            await SendAsync(context, new() { ["content"] = pieces[i] });
             if (i == 0 && hold is not null)
             {
                 await hold.WaitAsync(context.RequestAborted);
@@ -67,7 +73,7 @@ public sealed class ModelServer : IAsyncDisposable
         await EndAsync(context, finish);
     });
 
-    public ModelServer Calls(string tool, object arguments, Task? hold = null) => Then(async (_, context) =>
+    public ModelServer Calls(string tool, object arguments, Task? hold = null, string finish = "tool_calls") => Then(async (_, context) =>
     {
         if (hold is not null)
         {
@@ -82,7 +88,7 @@ public sealed class ModelServer : IAsyncDisposable
                 ["function"] = new JsonObject { ["name"] = tool, ["arguments"] = System.Text.Json.JsonSerializer.Serialize(arguments) },
             }),
         });
-        await EndAsync(context, "tool_calls");
+        await EndAsync(context, finish);
     });
 
     public ModelServer Refuses(int status, string message) => Then((_, context) =>

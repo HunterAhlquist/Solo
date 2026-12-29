@@ -260,6 +260,11 @@ jobs:
       - name: Test the Roadmaps extension
         run: dotnet test extensions/Roadmap/Solo.Roadmap.slnx -c Release --logger "trx" --results-directory TestResults
 
+      # Solo AI and Design Docs both bundle scripts as they are packed.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
       # Solo AI, with the MCP server, ships as an extension package rather than inside the
       # image: an operator drops it into the extensions volume and restarts.
       # Every PR proves the package still assembles. A tagged build only packs
@@ -290,10 +295,6 @@ jobs:
           path: artifacts/solo-roadmap-*.zip
           if-no-files-found: error
           retention-days: 7
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
 
       - name: Package the Design Docs extension
         run: build/pack-design-docs-extension.sh

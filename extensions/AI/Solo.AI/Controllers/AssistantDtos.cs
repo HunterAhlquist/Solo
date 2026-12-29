@@ -22,9 +22,14 @@ public sealed record AskAssistantRequest(
     [Required, StringLength(20_000, MinimumLength = 1)] string Text,
     [StringLength(500)] string? Page);
 
+/// <param name="MessageId">
+/// The answer it is for, as <c>started</c> named it. One that comes in late is then refused, and not added
+/// to the next answer, which has already been asked it. Null from an app that doesn't say.
+/// </param>
 public sealed record SteerAssistantRequest(
     Guid ConversationId,
-    [Required, StringLength(20_000, MinimumLength = 1)] string Text);
+    [Required, StringLength(20_000, MinimumLength = 1)] string Text,
+    Guid? MessageId = null);
 
 /// <param name="HasKey">Whether one is stored or set in the environment. What it is, is never told.</param>
 /// <param name="KeyProblem">Why the environment's key can't be used with these settings.</param>
