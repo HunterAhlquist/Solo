@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.ServerSentEvents;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Microsoft.AspNetCore.Components.WebAssembly.Http;
 using Solo.Shared;
 using Solo.Shared.Dtos;
 using Solo.Shared.Extensibility;
@@ -52,6 +55,30 @@ public sealed partial class ApiClient(HttpClient http, InstanceConnection instan
         request.Content.Headers.ContentType = new(contentType);
         using var response = await http.SendAsync(request, ct);
         return await ReadAsync<T>(response, ct);
+    }
+
+    async IAsyncEnumerable<SoloServerEvent> ISoloClientApi.StreamAsync(
+        HttpMethod method, string path, object? body, [EnumeratorCancellation] CancellationToken ct)
+    {
+        using var request = BuildRequest(method, path, body);
+        request.Headers.Accept.Add(new("text/event-stream"));
+        // Without this the browser hands the response over once it is complete.
+        request.SetBrowserResponseStreamingEnabled(true);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        await EnsureSuccessAsync(response, ct);
+        if (response.Content.Headers.ContentType?.MediaType != "text/event-stream")
+        {
+            // A page from a proxy, or the app's own index for a path that doesn't
+            // exist. Parsed as events it would be an empty stream, which says
+            // nothing about what went wrong.
+            throw new ApiException(response.StatusCode, "Not a stream", $"{path} did not answer with server-sent events.");
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        await foreach (var item in SseParser.Create(stream).EnumerateAsync(ct))
+        {
+            yield return new(item.EventType, item.Data);
+        }
     }
 
     // -- Bootstrap ----------------------------------------------------------

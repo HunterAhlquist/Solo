@@ -81,7 +81,7 @@ Extensions__DevelopmentDirectories__0="$PWD/pkg" dotnet run --project /path/to/S
 
 To load a second folder, also set `Extensions__DevelopmentDirectories__1`.
 
-A build with `-o` puts all dependencies in the folder. Solo ignores the copies of the libraries that it supplies. This layout is acceptable for development. For a release, make a clean package.
+A build with `-o` puts all dependencies in the folder. Solo ignores the copies of the libraries that it supplies, whatever their version. This layout is acceptable for development. For a release, make a clean package.
 
 After each change, build again and restart Solo.
 
