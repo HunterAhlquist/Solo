@@ -56,6 +56,7 @@ Update the server first, and then its extensions. The database is upgraded on th
 - In the app for iPhone, iPad and Mac, an extension's settings panel says that a change needing a super admin is made in Solo on the web: the page it runs in can't administer the instance.
 - The app for iPhone, iPad and Mac signs in to an extension's page on an instance whose address has capitals, a default port or an IPv6 host. In the roadmap's timeline, a bar resize or a milestone move that the system interrupts is saved where it got to, and live updates carry on.
 - An extension's page can have the desktop app for Windows and Linux open a file in another app and hear when it is saved. Only file types of drawing apps can be opened, and the app is chosen in a dialog of the desktop app's own. Design Docs uses it for concept art.
+- When a page in the desktop app for Windows and Linux stops reading a response, the app closes the request to the instance too. It used to stay open until the instance had finished writing.
 - The desktop app uses `semver` 7.8.6, which fixes a denial of service in reading version ranges (GHSA-rfgr-cjwv-66j6).
 - The installers are built with patched versions of `tar` (8.1.2), `minimatch` (11.0.10) and `cross-spawn` (7.1.2), which electron-builder uses while packaging. None of them is shipped inside the app.
 
@@ -65,19 +66,25 @@ Update the server first, and then its extensions. The database is upgraded on th
 - Contract 1.17.0 also adds `ThemeDto.Background`, the picture a theme puts behind the app.
 - Contract 1.17.0 also adds `UpcomingReminderDto` and `NotificationDto.Key`, for scheduling deadline reminders on a device.
 - Contract 1.17.0 also adds `InstanceSettingsDto.Background` and `BackgroundLight`, `InstanceBranding.MaxBackgroundBytes` and `BackgroundContentTypes`, and `BackgroundScheme`, for the picture an admin puts behind the app.
+- Contract 1.19.0: `ISoloClientApi.StreamAsync` reads an endpoint's server-sent events as they arrive, and `ISoloMarkdownRenderer` draws Markdown as core draws descriptions, with images as links if asked.
+- Contract 1.19.0 also lets a package bring a library that the instance doesn't have when its name starts with `System.` or `Microsoft.Extensions.`, such as `Microsoft.Extensions.AI`. Before, Solo looked for it in the instance only and the package failed to load. Where the instance has the library, at any version, its copy is still the one used.
 - Contract 1.18.0: file storage, for files people replace as a whole. `ISoloFiles` reads an extension's own files on the server, `ISoloFileReferences` (with `AddFileReferences<T>()`) tells the instance which are still in use so that it can delete the rest, and `solo.files` in the web client uploads, resumes, reads and downloads them without the bytes passing through .NET.
 
 ### Extensions
 
-#### MCP Server (1.6.7)
-- Rebuilt on contract 1.18.0.
+#### MCP Server (1.7.0)
+- An assistant can read design docs: list a project's notes, search them and read them, with the access of the person whose token it uses. It needs Design Docs 1.8.0, and sees text only, not sketches or concept art.
+- An assistant can read a task's comments, and gets everything unfinished in a project in one call, where "what should I do next?" used to take four calls for each board.
+- Tools that only read say so, so an AI client can run them without asking each time.
+- Rebuilt on contract 1.19.0.
 - Only someone signed in to Solo can generate, rotate or revoke an MCP token. A lesser credential that Solo issues for a session, such as the short-lived one an app gives a page it shows, is refused.
 
-#### Roadmaps (1.10.4)
-- Rebuilt on contract 1.18.0.
+#### Roadmaps (1.10.5)
+- Rebuilt on contract 1.19.0.
 - A project's owners can create and delete its roadmaps, not only a super admin.
 
-#### Design Docs (1.7.2)
+#### Design Docs (1.8.0)
+- Endpoints for reading design docs from outside the editor: a project's notes by path, a search over names and text, and a note's text in pieces. The MCP Server extension uses them.
 - Concept art: keep a drawing's own file in a note, from Photoshop, Procreate, Clip Studio Paint, Krita, Affinity or any other app, up to the instance's file limit. **Add image or art** uploads it and shows its picture in the note, where it stacks, opens and moves as an image does. The viewer downloads the original, replaces it with a newer one and lists its versions; the ten before the current one are kept, and any of them can be made current again. Everyone with the note open sees a replacement at once. If two people replace the same version, both files are kept and either can be chosen. The art keeps its title through every replacement, and downloads are named after it. In the web client, the desktop app, and the app for iPhone, iPad and Mac. It needs file storage, which a super admin turns on.
 - Solo reads the picture out of PSD, Procreate, Affinity, Krita, OpenRaster, PNG, JPEG and WebP files, and TIFF in the app for iPhone, iPad and Mac. For a file it can't read, it asks for a PNG to show, or keeps the art without one.
 - One **Add image or art** button takes any file, on the web, in the desktop app and in the app for iPhone, iPad and Mac. Files can also be dropped on a note, where they go under the line they are dropped on, or pasted into it except on an iPhone or iPad. Before anything is sent, a dialog shows what each file will be added as (an image, concept art, or a new version of art with the same name) and lets you change it. A file is only suggested as a new version of art from the same note; art from another note is in the list, with its note's name. The web editor used to send dropped and pasted files at once, and the app for Mac used to write a dropped file's path into the text. A file that needs concept art on an instance without it says what is missing.
@@ -95,7 +102,7 @@ Update the server first, and then its extensions. The database is upgraded on th
 - In the app for iPhone, iPad and Mac, what was written in a note or sketch and not yet acknowledged when you leave it, out of reach of the instance, is sent once the instance can be reached, or when you open it again. It is kept on the device until the instance has it, so it is still sent after the app quits, you sign out or you turn to another instance, even with the note open again: the next time you are signed in to that instance. A downloaded document the device couldn't save says so and tries again, where it said it was saved. A downloaded note opened offline can be written in. A large imported note is uploaded once.
 - In the app for iPhone, iPad and Mac, a sketch with a stroke at coordinates far off the page no longer closes the app each time it opens, nor does a malformed message about where someone else is drawing, or one that would have the app hold far more of it than was sent, a stroke finished while the page redraws no longer disappears, and the select and lasso tools show the pointer.
 - In the sketch editor, the pen and the eraser show their size: a circle as wide as the mark, where the pointer or a hovering Apple Pencil is, in place of the arrow. It grows as a pen presses.
-- Rebuilt on contract 1.18.0.
+- Rebuilt on contract 1.19.0.
 - A project's owners can create, rename, close, reopen and delete its design docs, not only a super admin.
 - In the sketch editor, a two-finger tap undoes and a three-finger tap redoes. A tap has to be quick and still, so pinching and panning work as before, and the finger that lands first never leaves a stray mark.
 - In a note, a task item (`- [ ] buy milk`, `- [x] done`, `1. [ ] numbered`) shows as a checkbox. Click or tap it to tick or untick it; put the caret in the box to edit it as text. Notes you can only read show the boxes but don't tick.

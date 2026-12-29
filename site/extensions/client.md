@@ -76,6 +76,7 @@ await Api.SendAsync(HttpMethod.Put, $"api/tasks/{taskId}/schedule",
 | `GetAsync<T>(path)` | A `GET` request. Returns the response as `T`. |
 | `SendAsync<T>(method, path, body)` | A request with a response body. Solo sends `body` as JSON. |
 | `SendAsync(method, path, body)` | A request with no response body. |
+| `StreamAsync(method, path, body)` | A request with a response that arrives in parts. See [Read an answer as it arrives](#read-an-answer-as-it-arrives). |
 | `Resolve(path)` | A full address for a file that the browser gets. |
 | `ResolveExternal(path)` | A full address that a person copies out of Solo. |
 
@@ -95,6 +96,36 @@ The desktop app serves the client from `http://localhost:41321` and sends API re
 | `ResolveExternal` | The address of the instance | An address that a person pastes into a different program. |
 
 If you show `Resolve` output to a person, the address works only on their own computer.
+
+## Read an answer as it arrives
+
+Contract 1.19 added this. `StreamAsync` reads server-sent events and gives you each one when it arrives.
+
+```csharp
+await foreach (var item in Api.StreamAsync(HttpMethod.Post, "api/ext/plans/explain", new { planId }, stop.Token))
+{
+    if (item.Type == "text") answer += item.Data;
+    if (item.Type == "done") complete = true;
+    StateHasChanged();
+}
+```
+
+- An error status throws `SoloApiException` before the first event.
+- To stop, cancel the token or leave the loop. The server then cancels the request.
+- Send a last event that says that the answer is complete. If it does not arrive, the connection stopped too early.
+
+On the server, return `TypedResults.ServerSentEvents` from the action, and set the header `X-Accel-Buffering: no`. Without the header, some reverse proxies hold the events back.
+
+## Show Markdown
+
+Contract 1.19 added this. Inject `ISoloMarkdownRenderer` to show Markdown as Solo shows a description. It removes raw HTML and unsafe links, and makes links from serial numbers such as `||DMD-PXW26-2||`.
+
+```razor
+@Markdown.Render(plan.Summary)
+@Markdown.Render(answer, new() { Images = false })
+```
+
+With `Images = false`, an image becomes a link. Use this for text that a program wrote. A browser sends a request to the address of an image immediately, and the address can contain private text.
 
 ## Move files
 

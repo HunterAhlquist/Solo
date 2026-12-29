@@ -14,23 +14,36 @@ back a list of everything.
 
 ## Read the whole project
 
-`list_projects` → `list_boards(projectId)` → for each board with `isOpen: true`:
-`list_epic_groups`, `list_epics`, `list_tasks`, `list_labels`. Labels belong to
-the board, so a task's `labelId` only resolves to a name against its own board's
-list.
+`list_projects` → `get_project_overview(projectId)`. One call answers with every
+open board: its epics in order, and each unfinished task with its serial, status,
+assignees, label, dates, sub-task count and the start of its description.
+Finished work is only counted.
 
-Every board. A project's real next action is often on the board the user wasn't
-looking at.
+Every board in it. A project's real next action is often on the board the user
+wasn't looking at.
+
+Then read closely, but only what could win or block. For the handful of tasks
+that matter:
+
+- `get_task` for the whole description, when the overview's ends in "…".
+- `list_task_comments`. A wait is usually written down here and nowhere else.
+- `read_design_doc` for each link under `notes`, and `search_design_docs` when a
+  task names something it doesn't explain. These exist only when the instance has
+  Design Docs.
+
+`get_project_overview` ships in MCP package 1.7.0. Without it, walk
+`list_boards` → `list_epic_groups`, `list_epics`, `list_tasks` and `list_labels`
+for each board with `isOpen: true`.
 
 ## What the fields are telling you
 
 | Signal | Reading |
 |---|---|
-| `rank` | Priority within its column or epic. Lower rank = higher on the board = what the author meant to do next. |
-| epic groups | Phases. Unfinished work in an earlier group usually gates a later one. |
+| order | Priority. Tasks and epics come in the board's order, so earlier = what the author meant to do next. |
+| `group` on an epic | A phase. Unfinished work in an earlier group usually gates a later one. |
 | `deadlineAt` | A date, not an instant. Overdue or near-due outranks rank order. |
-| `subTasks` partially ticked | Work already in flight. Cheaper to land than anything unstarted. |
-| many `InProgress` | The answer is probably "finish one of these", not "start something". |
+| `subTasks` partly finished | Work already in flight. Cheaper to land than anything unstarted. |
+| many tasks `InProgress` | The answer is probably "finish one of these", not "start something". |
 | `createdAt` old + `Unstarted` | Either it doesn't matter or it's stuck. Worth naming either way. |
 
 ## Blockers — Solo doesn't model them, so derive them
@@ -38,10 +51,14 @@ looking at.
 There is no blocker field, no dependency edge, no "blocked" status. Infer them,
 and say which signal each one came from so the user can overrule you:
 
-- **`||SERIAL||` links.** The strongest signal, because someone wrote it on
-  purpose. Resolve each with `get_task`; a task pointing at something that isn't
-  Finished is a candidate blocked task.
-- **Sequencing words** in descriptions: *after, once, depends on, needs, blocked
+- **`||SERIAL||` links**, listed under `mentions`. The strongest signal, because
+  someone wrote it on purpose. A task pointing at another unfinished one is a
+  candidate blocked task. A serial that isn't in the overview is finished,
+  deleted or on a closed board; `get_task` says which.
+- **Comments.** "Waiting on", "blocked until", a question nobody answered.
+- **Design docs.** A note can say that one system needs another first, which
+  neither task mentions.
+- **Sequencing words** in descriptions and comments: *after, once, depends on, needs, blocked
   by, requires, follow-up to*.
 - **Position.** A task in an epic that sits in a later group than unfinished work
   in an earlier one.

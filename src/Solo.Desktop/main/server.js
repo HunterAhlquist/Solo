@@ -94,6 +94,17 @@ function createSoloServer({ clientDir, getTarget }) {
         xfwd: false,
     });
 
+    // When the page gives up on a response, so does the request behind it.
+    // http-proxy listens for `aborted` on the incoming request, which Node no
+    // longer emits once that request has been read to its end — so for a stream
+    // the page stopped, the instance would write on to nobody, and never learn
+    // that whatever it was doing for the page is no longer wanted.
+    proxy.on('proxyReq', (proxyReq, _req, res) => {
+        res.once('close', () => {
+            if (!res.writableFinished) proxyReq.destroy();
+        });
+    });
+
     proxy.on('error', (err, req, resOrSocket) => {
         if (resOrSocket instanceof http.ServerResponse) {
             if (!resOrSocket.headersSent) {

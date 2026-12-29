@@ -29,6 +29,8 @@ The contract version is the version of the two contract packages. Declare the lo
 | 1.10 | Server, client | Client-sent live messages with refreshed sender roles; markdown insertion actions and link labels; authenticated binary API calls; blob images. |
 | 1.17 | Client | [The kit](client.md#the-kit), `Solo.Shared.Kit`, and [`[WebPage]`](client.md#pages-and-webpage). |
 | 1.18 | Server and client | [File storage](server.md#store-files): `ISoloFiles`, `ISoloFileReferences`, `AddFileReferences`, and [`solo.files`](client.md#move-files) in the browser. |
+| 1.19 | Client | [`ISoloClientApi.StreamAsync`](client.md#read-an-answer-as-it-arrives) and [`ISoloMarkdownRenderer`](client.md#show-markdown). |
+| 1.19 | Server | No new interface. A package can contain a library that the instance does not have, if the name starts with `System.` or `Microsoft.Extensions.`. |
 
 `ContractVersion.Current` in `Solo.Shared.Extensibility` holds the contract version of an instance.
 

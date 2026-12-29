@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Solo.Mcp.Tests;
@@ -28,6 +29,9 @@ public sealed class McpWorkflowTests : IDisposable
         services.AddSingleton(restType, Activator.CreateInstance(restType, new object?[4])!);
         services.AddSingleton(assembly.GetType("Solo.Mcp.Protocol.McpPromptCatalog", true)!);
         services.AddSingleton(assembly.GetType("Solo.Mcp.Protocol.McpToolCatalog", true)!);
+        // An instance without Design Docs.
+        services.AddSingleton<EndpointDataSource>(new DefaultEndpointDataSource());
+        services.AddSingleton(assembly.GetType("Solo.Mcp.Protocol.DesignDocsRoutes", true)!);
         _services = services.BuildServiceProvider();
         _server = ActivatorUtilities.CreateInstance(_services, serverType);
         _handle = serverType.GetMethod("HandleAsync")!;

@@ -67,6 +67,8 @@ public sealed class McpExtension : ISoloExtension
         // for every caller, unlike the tool catalog which closes over a
         // per-request REST client.
         services.AddSingleton<McpPromptCatalog>();
+        // Singleton: it reads the host's routes once.
+        services.AddSingleton<DesignDocsRoutes>();
         services.AddScoped<McpServer>();
     }
 }

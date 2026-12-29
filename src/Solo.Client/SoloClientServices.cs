@@ -36,6 +36,9 @@ public static class SoloClientServices
         // web client does.
         services.AddSingleton<Solo.Shared.Kit.ISoloKitRenderer, Kit.MudKitRenderer>();
 
+        // Core's Markdown, for extensions that show text people or programs wrote.
+        services.AddSingleton<ISoloMarkdownRenderer, SoloMarkdownRenderer>();
+
         // Empty at boot. The endpoints serving extension client halves are
         // authenticated, so App.razor fills this once there is a signed-in user
         // and re-renders to let the router pick up their routes.

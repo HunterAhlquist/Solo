@@ -326,6 +326,8 @@ roadmap.zip
 
 **"Private dependencies" means yours alone.** The instance supplies `Solo.Shared`, `Solo.Extensibility`, MudBlazor, ASP.NET Core, EF Core and Npgsql, and a package's own copy of any of them is never the one that runs. A build's output folder contains all of them, so copy out your own assemblies rather than zipping the folder — `build/pack-mcp-extension.sh` filters the same list.
 
+The instance decides for whole families of names, `System.*` and `Microsoft.Extensions.*` among them. From contract 1.19, a library in one of those that the instance *doesn't* have, `Microsoft.Extensions.AI` for example, is taken from the package. The instance goes by name alone: if it has the library at any version, that is the one you get, and a package built against a newer one fails to load. So check the version of everything your library brings with it against what the instance ships.
+
 Drop the zip in the extensions directory (`Extensions__Directory`, `/data/extensions` in the deployment template) and **restart** — controllers and DI are fixed once the host is built, so there is no rescan.
 
 **While developing**, skip the zip: point `Extensions__DevelopmentDirectories__0` at a package-shaped directory and it loads the same way through the same validation.
@@ -1250,3 +1252,50 @@ public sealed class PicturesController(
 - **`solo.files.upload` resumes.** `onStarted` hands you the upload's id; pass it back as `resume` with the same file, after a reload even, and only the missing pieces are sent. A different file, or the same one edited since, is told by its content and rejected, so the two never mix; upload it without `resume`. Two tabs carrying on one upload with different versions can't mix either: finishing fails with `status` 409. Telling takes a secure context: on a plain `http` address, resuming sends the whole file again. Unfinished uploads are kept for seven days after their last piece.
 - **`solo.files.save` for a download, `solo.files.open` to read.** A plain link to a file can't work, since a link can't sign itself in; `save` gets a single-use address the browser downloads from directly.
 - **Never send a large file through `ISoloClientApi.SendBytesAsync`.** It takes a `byte[]`, which is the whole file in WebAssembly memory.
+
+## Contract 1.19: streamed answers, core's Markdown, and libraries the instance lacks
+
+Declare 1.19 in `soloClientVersion` for either of the client seams, and in `soloApiVersion` if the package ships a library described under [Package and install](#11-package-and-install).
+
+### Read an answer while it is written
+
+`ISoloClientApi.StreamAsync` sends a request and yields server-sent events as they arrive:
+
+```csharp
+await foreach (var item in Api.StreamAsync(HttpMethod.Post, "api/ext/plans/explain", new { planId }, _stop.Token))
+{
+    if (item.Type == "text") _answer += item.Data;
+    if (item.Type == "done") _complete = true;
+    StateHasChanged();
+}
+```
+
+```csharp
+[HttpPost("explain"), Authorize]
+public IResult Explain(ExplainRequest request, CancellationToken ct)
+{
+    // Or a reverse proxy such as nginx keeps the pieces until it has a bufferful.
+    Response.Headers["X-Accel-Buffering"] = "no";
+    return TypedResults.ServerSentEvents(ExplainAsync(request, ct));
+}
+```
+
+- **Check everything before the first event.** Until then a refusal is an ordinary status, and the page gets a `SoloApiException`. After that the status has gone out, and a failure has to be an event of your own.
+- **End with an event that says so.** A stream cut off on the way looks exactly like one that finished.
+- **Stop when the page does.** Cancelling, or leaving the loop, closes the connection and cancels the action's `ct`. Pass it on to whatever is doing the work.
+- **Send something every 15 seconds or so** while there is nothing to say. Proxies close connections that are quiet for long.
+
+It is for one reader waiting for one answer. To tell open pages that something changed, use [live topics](#contract-14) instead.
+
+### Draw Markdown
+
+`ISoloMarkdownRenderer` draws Markdown as core draws descriptions and comments: raw HTML and script links taken out, `||SERIAL||` linked to its task, note links labelled.
+
+```razor
+@inject ISoloMarkdownRenderer Markdown
+
+@Markdown.Render(plan.Summary)
+@Markdown.Render(_answer, new() { Images = false })
+```
+
+Set `Images = false` for text a program wrote. A page may load an image from any https address, so drawing `![](https://elsewhere.example/?q=…)` sends whatever the address carries, without a click. Shown as a link, it goes nowhere until someone follows it.

@@ -20,9 +20,16 @@ namespace Solo.Mcp.Protocol;
 /// concurrency, so each update fetches first and merges, and callers pass only
 /// the fields they mean to change.</para>
 /// </remarks>
-public sealed partial class McpToolCatalog(SoloRestClient rest, McpPromptCatalog prompts)
+public sealed partial class McpToolCatalog(SoloRestClient rest, McpPromptCatalog prompts, DesignDocsRoutes designDocs)
 {
-    public const string Instructions =
+    public string Instructions => designDocs.Available ? CoreInstructions + DesignDocsInstructions : CoreInstructions;
+
+    private const string DesignDocsInstructions =
+        " Design docs say what is meant and why, where tasks say what to do: when a task's text isn't enough, " +
+        "look there with search_design_docs. Links of the form /docs/note/… in descriptions and comments are " +
+        "notes, which read_design_doc takes as they are.";
+
+    private const string CoreInstructions =
         "Before acting, call get_workflow to read the matching Solo workflow: " +
         "solo-create-task for bug reports or requests to track work; solo-implement-task " +
         "before implementing a task flagged for LLM work; solo-summarize-work for what to " +
@@ -44,7 +51,7 @@ public sealed partial class McpToolCatalog(SoloRestClient rest, McpPromptCatalog
         "with native prompt support.";
 
     private readonly IReadOnlyDictionary<string, McpTool> _tools =
-        Build(rest, prompts).ToDictionary(tool => tool.Name, StringComparer.Ordinal);
+        Build(rest, prompts, designDocs).ToDictionary(tool => tool.Name, StringComparer.Ordinal);
 
     public IReadOnlyCollection<McpTool> Tools => (IReadOnlyCollection<McpTool>)_tools.Values;
 
@@ -54,7 +61,7 @@ public sealed partial class McpToolCatalog(SoloRestClient rest, McpPromptCatalog
     // The catalog
     // -----------------------------------------------------------------------
 
-    private static List<McpTool> Build(SoloRestClient rest, McpPromptCatalog prompts)
+    private static List<McpTool> Build(SoloRestClient rest, McpPromptCatalog prompts, DesignDocsRoutes designDocs)
     {
         var taskRef = Text("Task: id (GUID) or full serial number like \"DMD-PXW26-2\"");
         var parentRef = Text("Parent task: id (GUID) or full serial number");
@@ -69,28 +76,37 @@ public sealed partial class McpToolCatalog(SoloRestClient rest, McpPromptCatalog
             new McpTool("list_projects", "List projects",
                 "Lists every Solo project the signed-in user is a member of.",
                 Schema(),
-                (_, ct) => rest.GetAsync("api/projects", ct)),
+                (_, ct) => rest.GetAsync("api/projects", ct),
+                ReadOnly: true),
 
             new McpTool("get_me", "Who am I",
                 "The Solo user this token belongs to. Its id is what a task's assigneeIds are " +
                 "matched against, so an agent assigning work to itself starts here.",
                 Schema(),
-                (_, ct) => rest.GetAsync("api/users/me", ct)),
+                (_, ct) => rest.GetAsync("api/users/me", ct),
+                ReadOnly: true),
 
             new McpTool("list_members", "List project members",
                 "Lists a project's members — the only way to put a name to the assigneeIds a task " +
                 "carries. Assignment goes by userId, not the membership id: a pending invite has a " +
                 "null userId and cannot be assigned until that person first signs in.",
                 Schema(("projectId", Uuid("Project id"), true)),
-                (args, ct) => rest.GetAsync($"api/projects/{RequireGuid(args, "projectId")}/members", ct)),
+                (args, ct) => rest.GetAsync($"api/projects/{RequireGuid(args, "projectId")}/members", ct),
+                ReadOnly: true),
 
             new McpTool("list_boards", "List boards",
                 "Lists the boards of a project.",
                 Schema(("projectId", Uuid("Project id"), true)),
-                (args, ct) => rest.GetAsync($"api/projects/{RequireGuid(args, "projectId")}/boards", ct)),
+                (args, ct) => rest.GetAsync($"api/projects/{RequireGuid(args, "projectId")}/boards", ct),
+                ReadOnly: true),
+
+            OverviewTool(rest),
 
             ..EpicTools(rest),
             ..GroupTools(rest),
+            // Another package's, so only when this instance has it: a tool that can only fail is worse
+            // than none.
+            ..designDocs.Available ? DesignDocsTools(rest) : [],
 
             // The board's labels, not the project's: those are only defaults
             // stamped onto each new board as copies, and no task can carry one.
@@ -100,25 +116,29 @@ public sealed partial class McpToolCatalog(SoloRestClient rest, McpPromptCatalog
                 "label (labelId) of the matching kind (Task/SubTask). Every board has its own " +
                 "copies, so a label id from one board is rejected on another.",
                 Schema(("boardId", Uuid("Board id"), true)),
-                (args, ct) => rest.GetAsync($"api/boards/{RequireGuid(args, "boardId")}/labels", ct)),
+                (args, ct) => rest.GetAsync($"api/boards/{RequireGuid(args, "boardId")}/labels", ct),
+                ReadOnly: true),
 
             new McpTool("list_tasks", "List tasks",
                 "Lists every task on a board in rank order, including status, epic, " +
                 "label and sub-tasks.",
                 Schema(("boardId", Uuid("Board id"), true)),
-                (args, ct) => rest.GetAsync($"api/boards/{RequireGuid(args, "boardId")}/tasks", ct)),
+                (args, ct) => rest.GetAsync($"api/boards/{RequireGuid(args, "boardId")}/tasks", ct),
+                ReadOnly: true),
 
             new McpTool("list_llm_tasks", "List LLM work",
                 "Lists flagged tasks with eligible assignee ids on a board. Filter by your user's id " +
                 "and task status before choosing work; this metadata does not claim or start a task.",
                 Schema(("boardId", Uuid("Board id"), true)),
-                (args, ct) => rest.GetAsync($"api/ext/mcp/tasks/boards/{RequireGuid(args, "boardId")}/llm-work", ct)),
+                (args, ct) => rest.GetAsync($"api/ext/mcp/tasks/boards/{RequireGuid(args, "boardId")}/llm-work", ct),
+                ReadOnly: true),
 
             new McpTool("get_task_llm_work", "Get LLM work flag",
                 "Reads a task's LLM work flag, flagged assignees and concurrency version.",
                 Schema(("taskId", taskRef, true)),
                 async (args, ct) => await rest.GetAsync(
-                    $"api/ext/mcp/tasks/{await ResolveTaskIdAsync(rest, RequireString(args, "taskId"), ct)}/llm-work", ct)),
+                    $"api/ext/mcp/tasks/{await ResolveTaskIdAsync(rest, RequireString(args, "taskId"), ct)}/llm-work", ct),
+                ReadOnly: true),
 
             new McpTool("set_task_llm_work", "Set LLM work flag",
                 "Marks or unmarks a task for LLM work. Requires an assignee with active MCP access when enabling.",
@@ -137,7 +157,17 @@ public sealed partial class McpToolCatalog(SoloRestClient rest, McpPromptCatalog
                 "Fetches one task by id or serial number, including its sub-tasks.",
                 Schema(("taskId", taskRef, true)),
                 async (args, ct) => await rest.GetAsync(
-                    $"api/tasks/{await ResolveTaskIdAsync(rest, RequireString(args, "taskId"), ct)}", ct)),
+                    $"api/tasks/{await ResolveTaskIdAsync(rest, RequireString(args, "taskId"), ct)}", ct),
+                ReadOnly: true),
+
+            // Comments are where a wait gets written down: "blocked until the art is in".
+            new McpTool("list_task_comments", "List task comments",
+                "Lists a task's comments, oldest first, with their authors. What a task is waiting for is " +
+                "often said here and nowhere else.",
+                Schema(("taskId", taskRef, true)),
+                async (args, ct) => await rest.GetAsync(
+                    $"api/tasks/{await ResolveTaskIdAsync(rest, RequireString(args, "taskId"), ct)}/comments", ct),
+                ReadOnly: true),
 
             new McpTool("create_task", "Create a task",
                 "Creates a task on a board. New tasks start Unstarted and are appended " +
@@ -440,6 +470,19 @@ public sealed partial class McpToolCatalog(SoloRestClient rest, McpPromptCatalog
                 $"\"{name}\" must be a date in YYYY-MM-DD form, not \"{text}\".");
     }
 
+    private static int? OptionalInteger(JsonObject args, string name)
+    {
+        var text = OptionalString(args, name);
+        if (text is null)
+        {
+            return null;
+        }
+
+        return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+            ? number
+            : throw new McpToolException($"\"{name}\" must be a whole number of 0 or more, not \"{text}\".");
+    }
+
     private static bool RequireBool(JsonObject args, string name)
     {
         if (args.TryGetPropertyValue(name, out var node) &&
@@ -525,6 +568,9 @@ public sealed partial class McpToolCatalog(SoloRestClient rest, McpPromptCatalog
             ["items"] = new JsonObject { ["type"] = "string", ["format"] = "uuid" },
             ["description"] = description,
         };
+
+    private static JsonObject Integer(string description, int minimum) =>
+        new() { ["type"] = "integer", ["minimum"] = minimum, ["description"] = description };
 
     private static JsonObject Flag(string description) =>
         new() { ["type"] = "boolean", ["description"] = description };

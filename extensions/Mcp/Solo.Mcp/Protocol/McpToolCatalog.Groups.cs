@@ -21,7 +21,8 @@ public sealed partial class McpToolCatalog
                 "Combine with list_epics and its groupId to find each group's epics. " +
                 "Groups and ungrouped epics share the board's top-level rank order.",
                 Schema(("boardId", board, true)),
-                (args, ct) => rest.GetAsync($"api/boards/{RequireGuid(args, "boardId")}/groups", ct)),
+                (args, ct) => rest.GetAsync($"api/boards/{RequireGuid(args, "boardId")}/groups", ct),
+                ReadOnly: true),
 
             new McpTool("create_epic_group", "Create epic group",
                 "Creates an empty group at the end of the board's groups and ungrouped epics.",

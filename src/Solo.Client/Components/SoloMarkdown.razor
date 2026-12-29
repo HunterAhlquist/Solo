@@ -20,12 +20,12 @@
 @if (NavigationLocked)
 {
     <div class="markdown-locked">
-        <MudMarkdown Value="@Rendered" MarkdownPipeline="@SoloMarkdownPipeline.Instance" />
+        <MudMarkdown Value="@Rendered" MarkdownPipeline="@Pipeline" />
     </div>
 }
 else
 {
-    <MudMarkdown Value="@Rendered" MarkdownPipeline="@SoloMarkdownPipeline.Instance" />
+    <MudMarkdown Value="@Rendered" MarkdownPipeline="@Pipeline" />
 }
 
 @code {
@@ -39,6 +39,13 @@ else
     /// </summary>
     [Parameter]
     public bool NavigationLocked { get; set; }
+
+    /// <summary>False to show images as links (<see cref="Solo.Shared.Extensibility.SoloMarkdownOptions.Images"/>).</summary>
+    [Parameter]
+    public bool Images { get; set; } = true;
+
+    private Markdig.MarkdownPipeline Pipeline =>
+        Images ? SoloMarkdownPipeline.Instance : SoloMarkdownPipeline.WithoutImages;
 
     private string Rendered = string.Empty;
     private MarkdownContributions? _contributions;

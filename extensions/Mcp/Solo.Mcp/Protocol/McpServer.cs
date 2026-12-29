@@ -115,7 +115,7 @@ public sealed class McpServer(McpToolCatalog catalog, McpPromptCatalog prompts, 
             _ => null,
         };
 
-    private static JsonObject Initialize(JsonObject? parameters)
+    private JsonObject Initialize(JsonObject? parameters)
     {
         // Echo the client's revision when we speak it, so a client pinned to an
         // older one is not forced to downgrade the session.
@@ -129,9 +129,10 @@ public sealed class McpServer(McpToolCatalog catalog, McpPromptCatalog prompts, 
             ["protocolVersion"] = agreed,
             ["capabilities"] = new JsonObject
             {
-                // No listChanged on either: both catalogs are fixed at build
-                // time, so promising change notifications would be a promise
-                // never kept.
+                // No listChanged on either: both catalogs are fixed for as
+                // long as the host runs (what they depend on needs a restart to
+                // change), so promising change notifications would be a
+                // promise never kept.
                 ["tools"] = new JsonObject(),
                 ["prompts"] = new JsonObject(),
             },
@@ -141,7 +142,7 @@ public sealed class McpServer(McpToolCatalog catalog, McpPromptCatalog prompts, 
                 ["title"] = "Solo",
                 ["version"] = ServerVersion,
             },
-            ["instructions"] = McpToolCatalog.Instructions,
+            ["instructions"] = catalog.Instructions,
         };
     }
 
@@ -150,13 +151,21 @@ public sealed class McpServer(McpToolCatalog catalog, McpPromptCatalog prompts, 
         var tools = new JsonArray();
         foreach (var tool in catalog.Tools.OrderBy(t => t.Name, StringComparer.Ordinal))
         {
-            tools.Add(new JsonObject
+            var entry = new JsonObject
             {
                 ["name"] = tool.Name,
                 ["title"] = tool.Title,
                 ["description"] = tool.Description,
                 ["inputSchema"] = tool.InputSchema.DeepClone(),
-            });
+            };
+            // Only ever a promise that a tool changes nothing. The others are left at the protocol's own
+            // assumption, that a tool may.
+            if (tool.ReadOnly)
+            {
+                entry["annotations"] = new JsonObject { ["readOnlyHint"] = true };
+            }
+
+            tools.Add(entry);
         }
 
         return new JsonObject { ["tools"] = tools };
