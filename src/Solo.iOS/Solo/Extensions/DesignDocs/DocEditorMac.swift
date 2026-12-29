@@ -173,6 +173,7 @@ struct SyncedTextEditor: NSViewRepresentable {
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticTextReplacementEnabled = false
         view.isAutomaticLinkDetectionEnabled = false
+        FieldSpelling.check(view)
         view.setAccessibilityLabel("Note text")
         view.isEditable = editable
 
@@ -722,6 +723,22 @@ struct SyncedTextEditor: NSViewRepresentable {
             guard replacementString == "\n", !carrying, textView.undoManager?.isUndoing != true,
                   textView.undoManager?.isRedoing != true else { return true }
             return !carryOn(textView, from: range)
+        }
+
+        /// Spelling is checked in what is words, and not in code, addresses and the names of files.
+        func textView(_ view: NSTextView, didCheckTextIn range: NSRange, types checkingTypes: NSTextCheckingTypes,
+                      options: [NSSpellChecker.OptionKey: Any], results: [NSTextCheckingResult], orthography: NSOrthography,
+                      wordCount: Int) -> [NSTextCheckingResult] {
+            let source = view.string
+            if parsed?.text != source { parsed = (source, LiveMarkdown(source)) }
+            let unspelled = parsed?.markdown.unspelled() ?? []
+            return results.filter { result in
+                // Not which language it is taken to be in, which is no mistake found.
+                guard result.resultType != .orthography else { return true }
+                // Counted from where the checking began, which is seldom the note's start.
+                let found = NSRange(location: range.location + result.range.location, length: result.range.length)
+                return !unspelled.contains { NSIntersectionRange($0, found).length > 0 }
+            }
         }
 
         /// Makes Return's edit where there is one to make. False where it is only a new line.

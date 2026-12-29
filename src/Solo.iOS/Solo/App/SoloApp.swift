@@ -19,6 +19,8 @@ struct SoloApp: App {
         BackgroundSync.install()
         #else
         PressurePresence.watchTrackpad()
+        FieldSpelling.watch()
+        LookUpPanel.leaveKeyboard()
         #endif
     }
 

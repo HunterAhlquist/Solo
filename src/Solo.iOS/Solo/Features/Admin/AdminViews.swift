@@ -493,7 +493,7 @@ struct AdminEmailView: View {
                 .themedRow()
 
                 Section("Sender") {
-                    field("Name", \.fromName, prompt: session.siteName)
+                    field("Name", \.fromName, prompt: session.siteName, words: true)
                     field("Address", \.fromAddress, prompt: "solo@example.com", keyboard: .emailAddress)
                 }
                 .themedRow()
@@ -563,14 +563,14 @@ struct AdminEmailView: View {
     }
 
     private func field(_ title: String, _ keyPath: WritableKeyPath<UpdateEmailSettingsRequest, String?>, prompt: String,
-                       keyboard: TouchKeyboardType = .default) -> some View {
+                       keyboard: TouchKeyboardType = .default, words: Bool = false) -> some View {
         LabeledContent(title) {
             TextField(title, text: Binding(get: { form[keyPath: keyPath] ?? "" }, set: { form[keyPath: keyPath] = $0 }),
                       prompt: Text(prompt))
                 .labelsHidden()
                 .keyboardType(keyboard)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+                .textInputAutocapitalization(words ? .words : .never)
+                .autocorrectionDisabled(!words)
                 .multilineTextAlignment(.trailing)
         }
     }

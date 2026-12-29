@@ -26,6 +26,63 @@ import Testing
         #expect(has(spans(text, caret: 10), .hidden, "# ", in: text))
     }
 
+    /// Which of `words` are left to be checked for spelling, each looked for where it first is.
+    private func spelled(_ words: [String], in text: String) -> [String] {
+        let unspelled = LiveMarkdown(text).unspelled()
+        return words.filter { word in
+            let range = (text as NSString).range(of: word)
+            #expect(range.location != NSNotFound, "\(word)")
+            return !unspelled.contains { NSIntersectionRange($0, range).length > 0 }
+        }
+    }
+
+    @Test func onlyWordsAreSpelled() {
+        let text = """
+        # Thsi headng
+        A wrd in **bld**, `cde`, [labl](https://exmaple.com/pth "titl"), <https://bre.exmaple.com> and [[Nte|shwn]].
+
+        ![[skt/Arna.sketch]] ![altt](pth/Hro.png)
+
+        ```swfit
+        lte x = 1
+        ```
+        <dvi>hlo</dvi>
+        """
+        let words = ["Thsi", "headng", "wrd", "bld", "labl", "shwn"]
+        let rest = ["cde", "exmaple.com/pth", "bre.exmaple", "Arna", "Hro", "swfit", "lte", "dvi"]
+        #expect(spelled(words + rest, in: text) == words)
+    }
+
+    @Test func onlyWordsAreSpelledInATable() {
+        let text = """
+        | Nme | Whre |
+        |---|---|
+        | `cde` wrng | [labl](docs/pge.md) ![[Arna.sketch]] |
+        | ``a ` tck`` aftr | <https://exmaple.com> lst |
+        """
+        let words = ["Nme", "Whre", "wrng", "labl", "aftr", "lst"]
+        #expect(spelled(words + ["cde", "pge", "Arna", "tck", "exmaple"], in: text) == words)
+    }
+
+    @Test func anAddressWrittenOutIsNotSpelled() {
+        let text = """
+        See https://solo.exmaple.com/pth_(on)?q=thng, www.exmpl.org or wrte to sombody@exmale.com (or mailto:othr@exmle.com) tday.
+
+        [refrnce]: docs/pge.md "titl"
+        """
+        let words = ["See", "wrte", "tday", "refrnce"]
+        #expect(spelled(words + ["exmaple", "pth_", "thng", "exmpl", "sombody", "exmale", "othr", "pge"], in: text) == words)
+    }
+
+    /// It is asked with every few keys, about notes anybody in the project can have written.
+    @Test(arguments: ["`", "``a", "](", "[a]", "a@", "aaaa", "www.", "a:", "|`a", "http://"])
+    func whatIsNotSpelledIsFoundQuickly(_ piece: String) {
+        let text = "| a |\n|---|\n| " + String(repeating: piece, count: 20_000) + " |\n\n" + String(repeating: piece, count: 20_000)
+        let started = ContinuousClock.now
+        _ = LiveMarkdown(text).unspelled()
+        #expect(ContinuousClock.now - started < .seconds(2), "\(piece)")
+    }
+
     /// A dash under a line of text is, to CommonMark, a setext heading's underline — and while a
     /// bullet is being started it is a line with nothing but its dash on it, which made the text
     /// above it a heading until the bullet had something in it. Two dashes and more still are one.

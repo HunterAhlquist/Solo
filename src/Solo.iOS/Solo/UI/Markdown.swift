@@ -241,6 +241,10 @@ struct MarkdownEditorSheet: View {
                     TextEditor(text: $text, selection: $selection)
                         .font(.system(.body, design: .monospaced))
                         .focused($focused)
+                        #if os(macOS)
+                        // Said outright, or SwiftUI turns the checking of spelling off again with every key (`FieldSpelling`).
+                        .autocorrectionDisabled(false)
+                        #endif
                         .scrollContentBackground(.hidden)
                         .padding(.horizontal, 12)
                         .overlay(alignment: .topLeading) {
