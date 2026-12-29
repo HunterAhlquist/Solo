@@ -14,8 +14,8 @@ public sealed class DocumentRelay(DesignDocsDbContext db,RelayState memory,ISolo
         DocProtocol.Request? r;
         try {r=JsonSerializer.Deserialize<DocProtocol.Request>(m.Data??"{}",DocProtocol.Json);}catch(JsonException){return;}
         if(r is null)return;
-        var vaultId=await db.Notes.Where(n=>n.Id==id).Select(n=>(Guid?)n.VaultId).SingleOrDefaultAsync(ct)
-            ??await db.Sketches.Where(s=>s.Id==id).Select(s=>(Guid?)s.VaultId).SingleOrDefaultAsync(ct);
+        var vaultId=await db.Notes.Where(n=>n.Id==id&&db.Vaults.Any(v=>v.Id==n.VaultId&&v.ProjectId==m.ProjectId)).Select(n=>(Guid?)n.VaultId).SingleOrDefaultAsync(ct)
+            ??await db.Sketches.Where(s=>s.Id==id&&db.Vaults.Any(v=>v.Id==s.VaultId&&v.ProjectId==m.ProjectId)).Select(s=>(Guid?)s.VaultId).SingleOrDefaultAsync(ct);
         if(vaultId is null)return;
         if(m.Kind=="awareness") {
             // Presence arrives at pointer rate from every drawer. Taking the vault row lock here

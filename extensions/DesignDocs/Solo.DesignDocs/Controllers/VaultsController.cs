@@ -157,8 +157,8 @@ public sealed class VaultsController(DesignDocsDbContext db, ISoloQuery query, I
         if(!await db.Vaults.AnyAsync(v=>v.Id==vaultId&&v.ProjectId==projectId,ct)) return NotFound();
         var n=await db.Notes.SingleOrDefaultAsync(n=>n.Id==id&&n.VaultId==vaultId,ct);if(n is null) return NotFound();
         var candidates=await db.Notes.Where(x=>x.VaultId==vaultId&&x.Id!=id&&x.Markdown.Contains("[[")&&x.Markdown.Contains(n.Name)).Select(x=>x.Markdown).ToListAsync(ct);
-        return new RenameImpactDto(candidates.Count(markdown=>System.Text.RegularExpressions.Regex.Matches(markdown,@"(?<!!)\[\[([^\]#|]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
-            .Any(match=>{var target=match.Groups[1].Value;if(target.EndsWith(".md",StringComparison.OrdinalIgnoreCase))target=target[..^3];return target==n.Name||target.EndsWith("/"+n.Name,StringComparison.Ordinal);})));
+        return new RenameImpactDto(candidates.Count(markdown=>AttachmentPaths.LinkTargets(markdown)
+            .Any(target=>{if(target.EndsWith(".md",StringComparison.OrdinalIgnoreCase))target=target[..^3];return target==n.Name||target.EndsWith("/"+n.Name,StringComparison.Ordinal);})));
     }
     [HttpPut("{vaultId:guid}/notes/{id:guid}/copy"), Authorize(Policy=SoloPolicies.ProjectWrite)]
     public async Task<IActionResult> Copy(Guid projectId, Guid vaultId, Guid id, CopyRequest r, CancellationToken ct)
