@@ -491,7 +491,9 @@ struct ReceivedArtSheet: View {
         if session.docsOffline.refuses(place.id) {
             session.toasts.show("You can\u{2019}t change \u{201C}\(place.name)\u{201D} any more. Choose another design doc.", .warning)
             (store, artId, noteId) = (nil, nil, nil)
-            return await findPlaces()
+            await findPlaces()
+            // The same one, if it was opened to them again meanwhile, which `task(id:)` takes for no change.
+            return await openPlace()
         }
         busy = true
         defer { busy = false }

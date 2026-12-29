@@ -489,6 +489,8 @@ final class OfflineArt {
             let vault = vaults.vault(change.vaultId)
             // A download that never got through has nothing to say about what may be sent.
             guard vault.flatMap({ $0.ready ? !$0.unavailable && $0.canWrite : nil }) ?? (change.shared == true),
+                  // What is said of shared art while it waits (`SharedArtList`) is what is done with it.
+                  !(change.shared == true && vaults.refuses(change.vaultId)),
                   // The note has to be there before its art can be, and so does the design doc.
                   !vaults.awaitsCreation(change.noteId), !vaults.awaitsCreation(change.vaultId),
                   (waits[change.id] ?? .distantPast) < .now else { continue }
