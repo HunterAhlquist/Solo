@@ -7,7 +7,7 @@ lede: The page where a super admin sets the branding, email, the audit retention
 
 Select **Admin settings** at the bottom of the sidebar. Only a super admin sees this entry.
 
-The page has six parts: **Branding**, **Email**, **Audit retention**, **Theme**, **Extensions** and **Users**.
+The page has seven parts: **Branding**, **Email**, **Audit retention**, **Theme**, **Extensions**, **File storage** and **Users**.
 
 ## Branding
 
@@ -106,8 +106,16 @@ An entry with the state **data present, package missing** has a **Delete data** 
 2. Select **Delete data**.
 3. Type the ID of the extension to confirm.
 
-> Solo deletes the schema of the extension and each row in it. Solo also deletes the values that the extension added to tasks, epics and boards. You cannot get this data back.
+> Solo deletes the schema of the extension and each row in it. Solo also deletes the values that the extension added to tasks, epics and boards, and the files that it stored. You cannot get this data back.
 {: .danger}
+
+## File storage
+
+This card shows where extensions store large files. It has nothing to change: you set the directory in the [configuration](configuration.md#file-storage) of the container.
+
+- **Off** means that no directory is set. Extensions cannot store files.
+- When file storage works, the card shows the number of files, their total size, the directory and the free space on the disk.
+- When there is a problem, the card shows the reason. Solo then accepts no uploads and deletes no files.
 
 ## Users
 

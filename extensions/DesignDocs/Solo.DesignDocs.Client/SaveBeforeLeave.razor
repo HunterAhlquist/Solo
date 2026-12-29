@@ -21,6 +21,9 @@
             var saved=await Save();
             if(!saved&&!_disposed)Snackbar.Add($"This {ContentName} did not finish saving. It stays open so your changes are retained. Try again when saving is available.",Severity.Warning);
             completion.TrySetResult(saved);return saved;
+        }catch(OperationCanceledException){
+            // The person chose to stay.
+            completion.TrySetResult(false);return false;
         }catch(JSException){
             if(!_disposed)Snackbar.Add($"Could not finish saving this {ContentName}. It stays open. Try again when saving is available.",Severity.Warning);
             completion.TrySetResult(false);return false;

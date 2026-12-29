@@ -23,7 +23,5 @@
     public required string Name { get; set; }
 
     [Parameter]
-    public bool Sketch { get; set; }
-
-    private string Kind => Sketch ? "sketch" : "image";
+    public string Kind { get; set; } = "image";
 }

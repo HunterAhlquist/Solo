@@ -34,6 +34,10 @@ struct RootView: View {
                             .environment(session)
                             .environment(session.toasts)
                             .environment(session.navigator)
+                            #if os(macOS)
+                            .overlay(alignment: .bottom) { ArtEditList(editing: session.artEditing) }
+                            #endif
+                            .overlay(alignment: .bottom) { SharedArtList(overTabs: true).environment(session) }
                             .overlay { RestartOverlay(session: session) }
                             .overlay { ToastOverlay(isMain: true).environment(session.toasts) }
                             .id([AnyHashable(ObjectIdentifier(session)), AnyHashable(day)])
@@ -53,6 +57,7 @@ struct RootView: View {
                 AddInstanceSheet()
             }
         }
+        .modifier(AsksAboutArt())
         // The instances that aren't showing have no live connection: they are asked what is
         // unread now and then, for as long as the app is up.
         .task {
@@ -70,6 +75,9 @@ struct RootView: View {
                 model.session?.hub.resume()
                 model.session?.hosted.cameForward()
                 model.session?.docsOffline.sync()
+                #if os(macOS)
+                model.session?.artEditing.lookAgain()
+                #endif
                 Task {
                     // Out of reach when it was last in front: it may not be now.
                     if model.session?.offlineMode == true { await model.session?.checkConnection() }
@@ -89,6 +97,8 @@ struct RootView: View {
             }
         }
         .onOpenURL { model.open($0) }
+        // In a window that is up already: left to itself the system opens one more for each file or link.
+        .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
     }
 }
 

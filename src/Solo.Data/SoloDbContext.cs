@@ -28,6 +28,8 @@ public class SoloDbContext(DbContextOptions<SoloDbContext> options) : DbContext(
     public DbSet<EmailSettings> EmailSettings => Set<EmailSettings>();
     public DbSet<EmailMessage> EmailMessages => Set<EmailMessage>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
+    public DbSet<StoredFile> StoredFiles => Set<StoredFile>();
+    public DbSet<FileUpload> FileUploads => Set<FileUpload>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -294,6 +296,34 @@ public class SoloDbContext(DbContextOptions<SoloDbContext> options) : DbContext(
         modelBuilder.Entity<ImageAsset>(e =>
         {
             e.Property(i => i.ContentType).HasMaxLength(100);
+        });
+
+        modelBuilder.Entity<StoredFile>(e =>
+        {
+            e.Property(f => f.Id).ValueGeneratedNever();
+            e.Property(f => f.ExtensionId).HasMaxLength(64);
+            e.Property(f => f.Name).HasMaxLength(FileLimits.NameLength);
+            e.Property(f => f.ContentType).HasMaxLength(100);
+            e.Property(f => f.Sha256).HasMaxLength(64);
+            e.HasIndex(f => f.ExtensionId);
+            e.HasIndex(f => f.ProjectId);
+            // Deleting a project takes the rows; the sweep then finds the files
+            // on disk with no row and clears them.
+            e.HasOne<Project>().WithMany()
+                .HasForeignKey(f => f.ProjectId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany()
+                .HasForeignKey(f => f.UploadedBy).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<FileUpload>(e =>
+        {
+            e.Property(f => f.ExtensionId).HasMaxLength(64);
+            e.Property(f => f.Name).HasMaxLength(FileLimits.NameLength);
+            e.HasIndex(f => f.CreatedAt);
+            e.HasOne<Project>().WithMany()
+                .HasForeignKey(f => f.ProjectId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany()
+                .HasForeignKey(f => f.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         // Per-extension field bags. jsonb on Postgres; the unit-test SQLite

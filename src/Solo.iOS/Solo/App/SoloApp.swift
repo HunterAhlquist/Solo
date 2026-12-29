@@ -80,6 +80,9 @@ struct SoloApp: App {
                 .preferredColorScheme(model.themes.preference.colorScheme)
                 .task { await model.launch() }
         }
+        .backgroundTask(.urlSession(matching: { $0.hasPrefix(ArtCourier.prefix) })) { identifier in
+            await OfflineErrands.run(identifier, showing: model.session?.docsOffline)
+        }
         #endif
     }
 }

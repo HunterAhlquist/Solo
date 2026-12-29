@@ -1,0 +1,24 @@
+@* Not every app keeps a picture inside its file that anything else can read. The art is
+   still welcome: the artist can supply the picture, or do without one. *@
+
+<MudDialog>
+    <DialogContent>
+        <MudText Typo="Typo.body1">Solo can’t read a picture from “@Name”. Export a PNG from your art app and add it as the preview. The original file is kept as it is.</MudText>
+        @if(CanKeep){<MudText Typo="Typo.body2" Class="mt-2">You can also keep the preview the note shows now, but it won’t match the new file.</MudText>}
+        @if(Problem is not null){<MudAlert Severity="Severity.Error" Dense="true" Class="mt-3">“@Problem” isn’t an image this browser can open.</MudAlert>}
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialog.Cancel())">Cancel</MudButton>
+        @if(CanKeep){<MudButton OnClick="@(() => Close("keep"))">Keep current preview</MudButton>}
+        else{<MudButton OnClick="@(() => Close("none"))">Add without preview</MudButton>}
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="@(() => Close("choose"))">Choose PNG</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialog {get;set;}=default!;
+    [Parameter,EditorRequired] public required string Name {get;set;}
+    [Parameter] public bool CanKeep {get;set;}
+    [Parameter] public string? Problem {get;set;}
+    private void Close(string choice)=>Dialog.Close(DialogResult.Ok(choice));
+}

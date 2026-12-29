@@ -10,7 +10,7 @@ export function protectMedia(field, notify = () => {}) {
             });
         });
         if (!blocked) return transaction;
-        notify('Open the attachment viewer to remove photos or sketches.');
+        notify('Open the attachment viewer to remove an attachment.');
         return [];
     });
 }

@@ -211,7 +211,8 @@ test('requests for a named vault do not load or project unrelated downloaded vau
     const store=new VaultStore(id()),vaultId=id(),projectId=id(),base=snapshot(vaultId,id());
     await store.put('vaults',{id:vaultId,projectId,base,ready:true});
     const agent=await startOffline({invokeMethodAsync:async()=>({status:0})},{instance:'test',userId:'writer',store});
-    await agent.sync();const all=store.all.bind(store);let vaultScans=0,queueScans=0;
+    // The look for concept art to move that follows a sync isn't a request.
+    await agent.sync();await wait(50);const all=store.all.bind(store);let vaultScans=0,queueScans=0;
     store.all=name=>{if(name==='vaults')vaultScans++;if(name==='queue')queueScans++;return all(name);};
     try{
         const root=`api/ext/design-docs/projects/${projectId}/vaults/`;
@@ -251,7 +252,7 @@ test('recovery includes both deleted remote notes and current notes added after 
     const base=snapshot(vaultId,currentId);base.tree.notes[0].name='Current';const recovery=snapshot(vaultId,oldId);recovery.tree.notes[0].name='Deleted';
     await store.put('vaults',{id:vaultId,projectId,base,recovery});
     for(const [noteId,text] of [[oldId,'Recovered offline text'],[currentId,'Newer note text']]){const doc=new Y.Doc();doc.getText('markdown').insert(0,text);await store.updateDocument(noteId,projectId,vaultId,[Y.encodeStateAsUpdate(doc)]);doc.destroy();}
-    try{const files=unzipSync((await recoveryArchive(store,vaultId)).bytes);assert.equal(strFromU8(files['Deleted.md']),'Recovered offline text');assert.equal(strFromU8(files['Current.md']),'Newer note text');assert.ok(files['solo-recovery.json']);}
+    try{const files=unzipSync(new Uint8Array(await (await recoveryArchive(store,vaultId)).blob.arrayBuffer()));assert.equal(strFromU8(files['Deleted.md']),'Recovered offline text');assert.equal(strFromU8(files['Current.md']),'Newer note text');assert.ok(files['solo-recovery.json']);}
     finally{await store.close();}
 });
 

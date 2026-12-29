@@ -1,0 +1,25 @@
+@* Only for a vault with concept art, whose originals can be larger than everything else in it together. *@
+
+<MudDialog>
+    <DialogContent>
+        <MudText Typo="Typo.body1">Concept art is exported as its preview, the picture the notes show.</MudText>
+        <MudCheckBox T="bool" @bind-Value="_originals" Disabled="TooLarge" Color="Color.Primary" Class="mt-2"
+                     Label="@($"Include original art files ({Art.Count} {(Art.Count==1?"file":"files")}, {AttachmentCatalog.FileSize(Size)})")" />
+        @if(TooLarge){<MudText Typo="Typo.body2" Class="mt-1">The originals don’t fit: a ZIP can hold 512 MB. Download them one at a time from each artwork instead.</MudText>}
+        @if(Plain>0&&!_originals){<MudText Typo="Typo.body2" Class="mt-1">@(Plain==1?"1 artwork has":$"{Plain} artworks have") no preview and will be missing from the ZIP without the original.</MudText>}
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialog.Cancel())">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="@(() => Dialog.Close(DialogResult.Ok(_originals)))">Export</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private const long Limit=512L*1024*1024;
+    [CascadingParameter] private IMudDialogInstance Dialog {get;set;}=default!;
+    [Parameter,EditorRequired] public required IReadOnlyList<ArtDto> Art {get;set;}
+    private bool _originals;
+    private long Size=>Art.Sum(a=>a.Current.Size);
+    private bool TooLarge=>Size>=Limit;
+    private int Plain=>Art.Count(a=>a.Current.PreviewFileId is null);
+}

@@ -12,6 +12,8 @@ public sealed class DesignDocsDbContext(DbContextOptions<DesignDocsDbContext> op
     public DbSet<Sketch> Sketches => Set<Sketch>();
     public DbSet<DocUpdate> DocUpdates => Set<DocUpdate>();
     public DbSet<DocImage> Images => Set<DocImage>();
+    public DbSet<ConceptArt> ConceptArt => Set<ConceptArt>();
+    public DbSet<ConceptArtVersion> ConceptArtVersions => Set<ConceptArtVersion>();
     public DbSet<MemberColor> MemberColors => Set<MemberColor>();
 
     public DbSet<OfflineReceipt> OfflineReceipts => Set<OfflineReceipt>();
@@ -66,6 +68,19 @@ public sealed class DesignDocsDbContext(DbContextOptions<DesignDocsDbContext> op
             e.ToTable("Images"); e.Property(x => x.Path).HasMaxLength(1024);
             e.HasOne<Vault>().WithMany().HasForeignKey(x => x.VaultId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.VaultId, x.Path }).IsUnique(); e.Property(x => x.Version).IsRowVersion();
+        });
+        b.Entity<ConceptArt>(e => {
+            e.ToTable("ConceptArt"); e.Property(x => x.Title).HasMaxLength(200); e.Property(x => x.Path).HasMaxLength(1024);
+            e.HasOne<Note>().WithMany().HasForeignKey(x => new { x.NoteId, x.VaultId })
+                .HasPrincipalKey(x => new { x.Id, x.VaultId }).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.VaultId, x.Path }).IsUnique(); e.Property(x => x.Version).IsRowVersion();
+        });
+        b.Entity<ConceptArtVersion>(e => {
+            e.ToTable("ConceptArtVersions"); e.Property(x => x.Name).HasMaxLength(255);
+            e.HasOne<ConceptArt>().WithMany().HasForeignKey(x => x.ArtId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.ArtId, x.CreatedAt });
+            // What the sweep asks about: whether a file is still in use.
+            e.HasIndex(x => x.SourceFileId); e.HasIndex(x => x.PreviewFileId);
         });
         b.Entity<MemberColor>(e => {
             e.ToTable("MemberColors"); e.HasKey(x => new { x.ProjectId, x.UserId });

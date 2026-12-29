@@ -64,9 +64,11 @@ services:
       Setup__Password: "CHANGE_ME_SETUP_PASSWORD"
       Themes__Directory: "/data/themes"
       Extensions__Directory: "/data/extensions"
+      Files__Directory: "/data/files"
     volumes:
       - solo-themes:/data/themes
       - solo-extensions:/data/extensions
+      - solo-files:/data/files
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
       interval: 30s
@@ -93,6 +95,7 @@ volumes:
   solo-pgdata:
   solo-themes:
   solo-extensions:
+  solo-files:
 ```
 
 Replace each `CHANGE_ME` value before the first start.

@@ -95,6 +95,11 @@ final class DocVaultStore {
     private(set) var tree: DocTree?
     private(set) var images: [DocImage] = []
     private(set) var sketches: [DocSketch] = []
+    private(set) var art: [DocArt] = []
+    /// Whether this instance can take concept art: it has file storage, and a Design Docs new enough to use it.
+    private(set) var takesArt = false
+    private(set) var artLimit: Int64 = 0
+    let uploads: ArtUploads
     private(set) var loadError: String?
     private(set) var deleted = false
     /// Bumped when a sketch somewhere in the vault was drawn on, so its previews redraw.
@@ -119,6 +124,7 @@ final class DocVaultStore {
         self.session = session
         self.projectId = projectId
         self.vaultId = vaultId
+        uploads = ArtUploads(session: session, projectId: projectId, vaultId: vaultId)
         let stored = UserDefaults.standard.stringArray(forKey: "solo.docs.\(vaultId.compact).folders") ?? []
         openFolders = Set(stored.compactMap(UUID.init))
         // Asked for by whether it is there: never kept reads as nought, and nought is a margin.
@@ -178,6 +184,7 @@ final class DocVaultStore {
         guard started else { return }
         started = false
         subscriptions = []
+        uploads.closed()
         await session.hub.unsubscribe(projectId: projectId, topic: DocTopics.vault(vaultId))
     }
 
@@ -196,6 +203,8 @@ final class DocVaultStore {
             images = view.images
             sketches = view.sketches
             loadError = nil
+            // An instance whose Design Docs came before the art was part of a download says nothing of it there.
+            if let list = view.art { show(list) } else { await loadArt() }
             return
         }
         do {
@@ -203,16 +212,34 @@ final class DocVaultStore {
             tree = fresh
             loadError = nil
             // Attachments are only worth asking for once there is a note to show them in.
+            async let art: Void = loadArt()
             if let lists = try? await (session.api.docImages(projectId, vaultId), session.api.docSketches(projectId, vaultId)) {
                 images = lists.0
                 sketches = lists.1
             }
+            await art
         } catch let error as APIError where error.status == 404 {
             deleted = tree != nil
             loadError = "This design doc isn't available."
         } catch {
             if tree == nil { loadError = "The design doc couldn't load." }
         }
+    }
+
+    private func show(_ list: DocArtList) {
+        art = list.art
+        takesArt = list.available
+        artLimit = list.maxFileBytes
+    }
+
+    private func loadArt() async {
+        do {
+            show(try await session.api.docArt(projectId, vaultId))
+        } catch let error as APIError where error.isNotFound {
+            // An instance whose Design Docs came before concept art.
+            art = []
+            takesArt = false
+        } catch {}
     }
 
     // MARK: The tree
@@ -308,18 +335,24 @@ final class DocVaultStore {
         return matches.count == 1 ? matches[0] : nil
     }
 
-    /// The image an embed names: exact path, then beside the note, then an unambiguous file name.
-    func resolveImage(_ target: String, from note: DocNote?) -> DocImage? {
+    /// The image an embed names.
+    func resolveImage(_ target: String, from note: DocNote?) -> DocImage? { find(target, from: note, in: images, path: \.path) }
+
+    /// The concept art an embed names, found as an image is.
+    func resolveArt(_ target: String, from note: DocNote?) -> DocArt? { find(target, from: note, in: art, path: \.path) }
+
+    /// What a path in a note means: exactly that path, then beside the note, then an unambiguous file name.
+    private func find<T>(_ target: String, from note: DocNote?, in items: [T], path: (T) -> String) -> T? {
         if target.hasPrefix("/") || target.contains("://") { return nil }
-        if let exact = Self.canonical(target), let found = images.first(where: { $0.path == exact }) {
+        if let exact = Self.canonical(target), let found = items.first(where: { path($0) == exact }) {
             return found
         }
         if let note, let relative = Self.canonical(folderPath(note.folderId) + target),
-           let found = images.first(where: { $0.path == relative }) {
+           let found = items.first(where: { path($0) == relative }) {
             return found
         }
         let name = target.replacingOccurrences(of: "\\", with: "/").split(separator: "/").last.map(String.init) ?? target
-        let matches = images.filter { $0.path.split(separator: "/").last.map(String.init) == name }
+        let matches = items.filter { path($0).split(separator: "/").last.map(String.init) == name }
         return matches.count == 1 ? matches[0] : nil
     }
 
@@ -341,6 +374,25 @@ final class DocVaultStore {
         guard let data, let decoded = PlatformImage(data: data) else { return nil }
         pictures[key] = decoded
         return decoded
+    }
+
+    /// A version of concept art as its preview, or as the kind of file it is where it has none.
+    /// A stored file never changes, so one picture serves for good.
+    func picture(_ version: DocArtVersion) async -> PlatformImage? {
+        let key = "art:\(version.previewFileId?.compact ?? version.type)"
+        if let cached = pictures[key] { return cached }
+        let made: PlatformImage?
+        if let preview = version.previewFileId {
+            var data = session.docsOffline.art.file(preview).flatMap { try? Data(contentsOf: $0) }
+            if data == nil { data = try? await session.api.bytes("api/files/\(preview.api)").0 }
+            made = data.flatMap { PlatformImage(data: $0) }
+        } else {
+            let renderer = ImageRenderer(content: ArtPlaceholder(type: version.type))
+            renderer.scale = 2
+            made = renderer.cgImage.map(PlatformImage.picture)
+        }
+        if let made { pictures[key] = made }
+        return made
     }
 
     /// A sketch as a picture: its page, replayed from its stored strokes.
@@ -526,6 +578,69 @@ final class DocVaultStore {
         }
         await load()
         return done
+    }
+
+    // MARK: Concept art
+
+    /// Sends a file to be new art of a note. `insert` puts its embed where the caret is; false
+    /// when that note is no longer open. `preview` is given where the person was asked for it
+    /// already, as nil when they gave none.
+    func addArt(_ file: URL, to noteId: UUID, preview: Data?? = nil, insert: @escaping (String) -> Bool) {
+        uploads.add(file, to: noteId, limit: artLimit, preview: preview) { [weak self, session] made in
+            // Known before its embed is drawn, or the row would be text for a moment.
+            await self?.load()
+            if !insert(made.path) {
+                session.toasts.show("\u{201C}\(made.title)\u{201D} was added. Insert it from Attachments.", .info)
+            }
+        }
+    }
+
+    func replaceArt(_ art: DocArt, with file: URL) {
+        uploads.add(file, to: art.noteId, replacing: art, limit: artLimit) { [weak self] _ in await self?.load() }
+    }
+
+    func artVersions(_ id: UUID) async -> [DocArtVersion]? {
+        await session.save {
+            try session.docsOffline.onlineArt(id)
+            return try await session.api.docArtVersions(projectId, vaultId, id)
+        }
+    }
+
+    /// What only the instance can do about art, and what it then has, kept with the download there may be.
+    private func online(_ art: DocArt, _ operation: () async throws -> DocArt) async -> Bool {
+        await run {
+            try session.docsOffline.onlineArt(art.id)
+            session.docsOffline.learned(try await operation(), in: vaultId)
+        }
+    }
+
+    /// Makes a version current: an older one, or the other side of a conflict.
+    func useArt(_ art: DocArt, _ version: DocArtVersion) async -> Bool {
+        await online(art) { try await session.api.useDocArtVersion(projectId, vaultId, art, version.id) }
+    }
+
+    func keepArt(_ art: DocArt, over version: DocArtVersion) async -> Bool {
+        await online(art) { try await session.api.keepDocArt(projectId, vaultId, art.id, over: version.id) }
+    }
+
+    func renameArt(_ art: DocArt, to title: String) async {
+        _ = await online(art) { try await session.api.renameDocArt(projectId, vaultId, art, title: title) }
+    }
+
+    func deleteArt(_ id: UUID) async -> Bool {
+        await load()
+        guard let current = art.first(where: { $0.id == id }) else { return true }
+        return await run {
+            try session.docsOffline.onlineArt(id)
+            try await session.api.deleteDocArt(projectId, vaultId, current)
+            session.docsOffline.artDeleted(id, in: vaultId)
+        }
+    }
+
+    /// The names of the project's members, by user, for saying who made a version.
+    func authors() async -> [UUID: String] {
+        guard let details = try? await session.api.project(projectId) else { return [:] }
+        return Dictionary(details.members.compactMap { member in member.userId.map { ($0, member.name) } }, uniquingKeysWith: { first, _ in first })
     }
 
     /// What each note embeds, by the raw targets its text writes. From the notes as they

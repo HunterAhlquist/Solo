@@ -14,6 +14,8 @@ nonisolated struct OfflineBase: Codable, Sendable {
     var tree: DocTree
     var sketches: [DocSketch]
     var images: [DocImage]
+    /// Its concept art, from an instance that has any.
+    var art: DocArtList?
     var canWrite: Bool
     var canManage: Bool
     /// Whether this person may write in the project at all: what `canWrite` goes back to
@@ -22,12 +24,13 @@ nonisolated struct OfflineBase: Codable, Sendable {
     /// Set only on a design doc as shown, with a deletion still to send laid over it.
     var deleted = false
 
-    private enum CodingKeys: String, CodingKey { case tree, sketches, images, canWrite, canManage, projectWrite }
+    private enum CodingKeys: String, CodingKey { case tree, sketches, images, art, canWrite, canManage, projectWrite }
 
-    init(tree: DocTree, sketches: [DocSketch] = [], images: [DocImage] = [], canWrite: Bool, canManage: Bool, projectWrite: Bool) {
+    init(tree: DocTree, sketches: [DocSketch] = [], images: [DocImage] = [], art: DocArtList? = nil, canWrite: Bool, canManage: Bool, projectWrite: Bool) {
         self.tree = tree
         self.sketches = sketches
         self.images = images
+        self.art = art
         self.canWrite = canWrite
         self.canManage = canManage
         self.projectWrite = projectWrite
@@ -38,6 +41,7 @@ nonisolated struct OfflineBase: Codable, Sendable {
         tree = try container.decode(DocTree.self, forKey: .tree)
         sketches = try container.decode([DocSketch].self, forKey: .sketches)
         images = try container.decode([DocImage].self, forKey: .images)
+        art = try container.decodeIfPresent(DocArtList.self, forKey: .art)
         canWrite = try container.decode(Bool.self, forKey: .canWrite)
         canManage = try container.decodeIfPresent(Bool.self, forKey: .canManage) ?? false
         projectWrite = try container.decodeIfPresent(Bool.self, forKey: .projectWrite) ?? canWrite

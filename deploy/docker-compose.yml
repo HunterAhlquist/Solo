@@ -72,6 +72,15 @@ services:
       # See docs/extension-plan.md.
       Extensions__Directory: "/data/extensions"
 
+      # -- File storage -------------------------------------------------------
+      # Large files that extensions keep, outside the database, backed by the
+      # volume mounted below. Leave this out to switch file storage off. Back
+      # the folder up as well as the database: the database first, then the files.
+      Files__Directory: "/data/files"
+      # The largest single file, in MB, and how much space to leave on the disk:
+      #   Files__MaxFileMB: "500"
+      #   Files__MinimumFreeGB: "2"
+
       # -- Updates ------------------------------------------------------------
       # The instance checks this repository's newest release for a newer server
       # version and newer versions of the extensions installed below, and shows
@@ -122,6 +131,13 @@ services:
       # settings then lists it as installed-but-absent and offers to drop it.
       - solo-extensions:/data/extensions
 
+      # Stored files. Same ownership caveat for a host path: the app (UID 1654)
+      # has to be able to write here. Solo keeps a marker file, .solo-files, at
+      # the top and refuses a folder without it once it has used one, so that a
+      # volume that failed to mount is never mistaken for an empty one. The names
+      # inside are ids; people download files under their own names from Solo.
+      - solo-files:/data/files
+
     # The aspnet base image ships no curl/wget; probe the TCP port via bash.
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
@@ -167,3 +183,4 @@ volumes:
   solo-pgdata:
   solo-themes:
   solo-extensions:
+  solo-files:

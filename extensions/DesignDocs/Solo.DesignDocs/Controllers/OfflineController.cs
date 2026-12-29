@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Solo.DesignDocs.Contracts;
 using Solo.DesignDocs.Data;
 using Solo.DesignDocs.Media;
@@ -15,7 +16,7 @@ namespace Solo.DesignDocs.Controllers;
 
 [ApiController, Route("projects/{projectId:guid}/vaults/{vaultId:guid}/offline"),
  Authorize(Policy=SoloPolicies.ProjectRead), TypeFilter(typeof(DesignDocsErrors))]
-public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, ISoloLiveUpdates live):ControllerBase
+public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, ISoloLiveUpdates live, [FromKeyedServices("design-docs")] ISoloFiles files):ControllerBase
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private async Task<Vault?> Lock(Guid projectId,Guid vaultId,CancellationToken ct)
@@ -43,7 +44,8 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
         foreach(var id in ids)clocks.TryAdd(id,"0");
         var tree=new TreeDto(VaultsController.Dto(v),await db.Folders.Where(f=>f.VaultId==vaultId).Select(f=>new FolderDto(f.Id,f.ParentId,f.Name,f.Version)).ToListAsync(ct),notes.Select(VaultsController.Dto).ToArray());
         var images=(await db.Images.AsNoTracking().Where(i=>i.VaultId==vaultId).Select(i=>new DocImage{Id=i.Id,Path=i.Path,ContentType=i.ContentType,Width=i.Width,Height=i.Height,Bytes=i.Bytes,Version=i.Version}).ToListAsync(ct)).Select(Dto).ToArray();
-        return new OfflineManifest(tree,sketches.Select(Dto).ToArray(),images,clocks,!v.IsClosed&&await CanWrite(ct),VaultsController.CanManage(await query.CallerAsync(ct)),await CanWrite(ct));
+        return new OfflineManifest(tree,sketches.Select(Dto).ToArray(),images,clocks,!v.IsClosed&&await CanWrite(ct),VaultsController.CanManage(await query.CallerAsync(ct)),await CanWrite(ct),
+            new ArtListDto(files.IsAvailable,files.MaxFileBytes,await ArtController.ListAsync(db,vaultId,ct)));
     }
     [HttpGet("documents/{id:guid}")]
     public async Task<ActionResult<OfflineDocument>> Read(Guid projectId,Guid vaultId,Guid id,[FromQuery]string after="0",CancellationToken ct=default)

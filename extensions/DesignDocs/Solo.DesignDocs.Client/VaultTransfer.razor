@@ -2,6 +2,7 @@
 @inject ISoloClientApi HostApi
 @inject IJSRuntime Js
 @inject ISnackbar Snackbar
+@inject IDialogService Dialogs
 <div class="design-docs-transfer">
     @if(_busy){<MudProgressCircular Indeterminate="true" Size="Size.Small" /><MudButton OnClick="Cancel">Cancel</MudButton>}
     <MudText Typo="Typo.caption" role="status">@_progress</MudText>
@@ -13,14 +14,20 @@
     private VaultTransferSession? _session;private bool _busy;private string _progress="";
     public async Task Export(){
         if(_busy)return;
-        _busy=true;
+        _busy=true;_progress="";
         try {
             if(_session is not null)await _session.DisposeAsync();
             _session=new(Api,Js,ProjectId,Tree.Vault.Name,text=>InvokeAsync(()=>{_progress=text;StateHasChanged();}));
-            await _session.ExportAsync(Tree);_progress="Export ready.";
+            var art=await _session.ArtAsync(Tree.Vault.Id);var originals=false;
+            if(art is {Count:>0}){
+                if(await DocDialogs.Export(Dialogs,art) is not {} include){_progress="";return;}
+                originals=include;
+            }
+            await _session.ExportAsync(Tree,art??[],originals);
+            _progress=art is null?"Export ready, without concept art: that needs a connection to the instance.":"Export ready.";
         }catch(OperationCanceledException){_progress="Export canceled.";}
         catch(Exception e)when(e is SoloApiException or JSException or HttpRequestException){Snackbar.Add(e.Message,Severity.Error);_progress="Export stopped.";}
-        finally{_busy=false;}
+        finally{_busy=false;StateHasChanged();}
     }
     private void Cancel()=>_session?.Cancel();
     public async ValueTask DisposeAsync(){if(_session is not null)await _session.DisposeAsync();}

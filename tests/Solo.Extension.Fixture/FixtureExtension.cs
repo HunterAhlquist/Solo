@@ -13,6 +13,7 @@ public sealed class FixtureExtension : ISoloExtension
         services.AddEventHandler<FixtureEventHandler>();
         services.AddLiveMessageHandler<FixtureLiveHandler>();
         services.AddCredentialIssuer<FixtureCredentialIssuer>();
+        services.AddFileReferences<FixtureFileReferences>();
         services.AddSingleton<FixtureEventLog>();
     }
 }

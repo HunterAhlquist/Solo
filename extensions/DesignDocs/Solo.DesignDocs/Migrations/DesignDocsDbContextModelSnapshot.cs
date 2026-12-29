@@ -18,10 +18,106 @@ namespace Solo.DesignDocs.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("ext_design_docs")
-                .HasAnnotation("ProductVersion", "10.0.13")
+                .HasAnnotation("ProductVersion", "10.0.14")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+
+            modelBuilder.Entity("Solo.DesignDocs.Data.ConceptArt", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CurrentVersionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("NoteId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Path")
+                        .IsRequired()
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("VaultId")
+                        .HasColumnType("uuid");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NoteId", "VaultId");
+
+                    b.HasIndex("VaultId", "Path")
+                        .IsUnique();
+
+                    b.ToTable("ConceptArt", "ext_design_docs");
+                });
+
+            modelBuilder.Entity("Solo.DesignDocs.Data.ConceptArtVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ArtId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("Height")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsConflict")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<Guid?>("PreviewFileId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Size")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("SourceFileId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("Width")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PreviewFileId");
+
+                    b.HasIndex("SourceFileId");
+
+                    b.HasIndex("ArtId", "CreatedAt");
+
+                    b.ToTable("ConceptArtVersions", "ext_design_docs");
+                });
 
             modelBuilder.Entity("Solo.DesignDocs.Data.DocImage", b =>
                 {
@@ -366,6 +462,25 @@ namespace Solo.DesignDocs.Migrations
                         .IsUnique();
 
                     b.ToTable("Vaults", "ext_design_docs");
+                });
+
+            modelBuilder.Entity("Solo.DesignDocs.Data.ConceptArt", b =>
+                {
+                    b.HasOne("Solo.DesignDocs.Data.Note", null)
+                        .WithMany()
+                        .HasForeignKey("NoteId", "VaultId")
+                        .HasPrincipalKey("Id", "VaultId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Solo.DesignDocs.Data.ConceptArtVersion", b =>
+                {
+                    b.HasOne("Solo.DesignDocs.Data.ConceptArt", null)
+                        .WithMany()
+                        .HasForeignKey("ArtId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Solo.DesignDocs.Data.DocImage", b =>

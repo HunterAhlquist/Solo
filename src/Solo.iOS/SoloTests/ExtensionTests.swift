@@ -211,11 +211,10 @@ import ZIPFoundation
         #expect(OfflineRecovery.notes(of: whole) { _ in "" }.keys.contains("World/Towns/Deep.md"))
     }
 
-    @Test func theArchiveIsAZipOfItsFiles() throws {
+    @Test func theArchiveIsAZipOfItsFiles() async throws {
         let files = ["World/Filed.md": Data("# Filed\n".utf8), "solo-recovery.json": Data("{}".utf8),
                      "attachments/x/Photo.jpg": Data((0..<4000).map { UInt8($0 % 251) })]
-        let data = try OfflineRecovery.zip(files)
-        let archive = try Archive(data: data, accessMode: .read)
+        let archive = try Archive(url: try await OfflineRecovery.zip(files, as: "a.zip"), accessMode: .read)
         #expect(archive.map(\.path).sorted() == files.keys.sorted())
         for (path, expected) in files {
             var read = Data()
@@ -228,7 +227,7 @@ import ZIPFoundation
 
     /// The names in an archive are the instance's. Whatever it sends, nothing in the archive
     /// is addressed to anywhere but the folder the archive is opened into.
-    @Test func nothingInTheArchiveLeadsOutOfIt() throws {
+    @Test func nothingInTheArchiveLeadsOutOfIt() async throws {
         #expect(OfflineRecovery.entryName("World/Towns/Deep.md") == "World/Towns/Deep.md")
         #expect(OfflineRecovery.entryName("../../Library/Preferences/x.plist") == "Library/Preferences/x.plist")
         #expect(OfflineRecovery.entryName("/etc/hosts") == "etc/hosts")
@@ -238,8 +237,8 @@ import ZIPFoundation
         #expect(OfflineRecovery.entryName("../..") == "unnamed")
 
         // Two that come to the same name are both kept.
-        let data = try OfflineRecovery.zip(["../Note.md": Data("up".utf8), "Note.md": Data("here".utf8)])
-        let archive = try Archive(data: data, accessMode: .read)
+        let zip = try await OfflineRecovery.zip(["../Note.md": Data("up".utf8), "Note.md": Data("here".utf8)], as: "a.zip")
+        let archive = try Archive(url: zip, accessMode: .read)
         #expect(archive.map(\.path).sorted() == ["2-Note.md", "Note.md"])
     }
 

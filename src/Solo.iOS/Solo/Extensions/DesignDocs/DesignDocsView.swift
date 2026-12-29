@@ -25,6 +25,7 @@ struct DesignDocsView: View {
     @State private var reviewing = false
     /// Its recovery archive, asked for from the bar.
     @State private var exporting = false
+    @State private var choosing: ArtDownloadChoice?
     /// The open note's attachments, which the note shows (`NoteView`) and, on a phone, this
     /// page's menu asks for.
     @State private var showingAttachments = false
@@ -87,6 +88,7 @@ struct DesignDocsView: View {
             if let vault = store?.vault { OfflineProblemsSheet(vault: vault) }
         }
         .exportsRecovery(of: store?.vault?.id, when: $exporting)
+        .choosesArtDownload($choosing)
     }
 
     @ViewBuilder
@@ -265,7 +267,8 @@ struct DesignDocsView: View {
             // On a phone it is on the page that lists the notes, and not again on each of them.
             if let store, let project, let vault = store.vault, wide || noteId == nil {
                 DocDownloadControl(projectId: project.id, projectAlias: project.alias, vault: vault,
-                                   review: { reviewing = true }, export: { exporting = true }, confirm: { confirmation = $0 })
+                                   review: { reviewing = true }, export: { exporting = true }, confirm: { confirmation = $0 },
+                                   choose: { choosing = $0 })
             }
         }
     }
@@ -363,6 +366,7 @@ private struct DocDownloadControl: View {
     var review: () -> Void
     var export: () -> Void
     var confirm: (Confirmation) -> Void
+    var choose: (ArtDownloadChoice) -> Void
 
     var body: some View {
         let offline = session.docsOffline
@@ -381,6 +385,7 @@ private struct DocDownloadControl: View {
                             Button("Review Changes…", systemImage: "exclamationmark.triangle", action: review)
                         }
                     }
+                    if let kept = offline.vault(vault.id) { artFiles(kept) }
                     Button("Export Recovery Zip…", systemImage: "archivebox", action: export)
                     Button("Remove Download", systemImage: "trash", role: .destructive) {
                         confirm(Confirmation(
@@ -394,15 +399,17 @@ private struct DocDownloadControl: View {
                     Label("Downloaded", systemImage: symbol(pending: pending, problems: problems, reachable: offline.reachable))
                         .foregroundStyle(problems > 0 ? theme.warning : theme.primary)
                 }
+                .menuToggles()
                 .help("Downloaded to this device")
             } else {
                 Button("Download for Offline", systemImage: "icloud.and.arrow.down") {
                     Task {
-                        if let problem = await offline.download(projectId: projectId, projectAlias: projectAlias, vault: vault) {
-                            session.toasts.show(problem, .error)
-                        } else {
-                            session.toasts.show("\(vault.name) is on this device. Changes made offline are sent when the instance is back in reach.", .success)
-                        }
+                        // Originals come along unless someone says otherwise, and with none yet there is nothing to ask.
+                        let art = (try? await session.api.docArt(projectId, vault.id))?.art ?? []
+                        guard !art.isEmpty else { return download(originals: true) }
+                        choose(ArtDownloadChoice(count: art.count, bytes: art.reduce(0) { $0 + $1.current.size }, room: OfflineArt.room) {
+                            download(originals: $0)
+                        })
                     }
                 }
                 .help("Download this design doc to read and write it offline")
@@ -410,9 +417,43 @@ private struct DocDownloadControl: View {
         }
     }
 
+    private func download(originals: Bool) {
+        Task {
+            if let problem = await session.docsOffline.download(projectId: projectId, projectAlias: projectAlias, vault: vault, originals: originals) {
+                session.toasts.show(problem, .error)
+            } else {
+                session.toasts.show("\(vault.name) is on this device. Changes made offline are sent when the instance is back in reach.", .success)
+            }
+        }
+    }
+
+    /// What there is to say about the original files of its concept art, and whether to keep them.
+    @ViewBuilder private func artFiles(_ kept: OfflineVault) -> some View {
+        let art = session.docsOffline.art, files = kept.base?.art?.art ?? [], left = art.left(in: kept)
+        if !files.isEmpty {
+            Section(artStatus(left: left, reachable: session.docsOffline.reachable)) {
+                Toggle("Keep Original Art Files", systemImage: "paintpalette", isOn: Binding(
+                    get: { kept.originals == true },
+                    set: { session.docsOffline.keepOriginals(vault.id, $0) }))
+            }
+        }
+    }
+
+    private func artStatus(left: (count: Int, bytes: Int64), reachable: Bool) -> String {
+        let art = session.docsOffline.art
+        if let problem = art.problem { return problem }
+        if reachable, let transfer = art.transfer, transfer.sending || left.count > 0 {
+            let share = transfer.share.formatted(.percent.precision(.fractionLength(0)))
+            let one = "\(transfer.sending ? "Uploading" : "Downloading") “\(transfer.title)” · \(share)"
+            return left.count > 1 ? "\(one) · \(left.count) files left" : one
+        }
+        guard left.count > 0 else { return "Concept art" }
+        return "\(left.count) art \(left.count == 1 ? "file" : "files") still to download · \(left.bytes.formatted(.byteCount(style: .file)))"
+    }
+
     private func summary(pending: Int, problems: Int, reachable: Bool) -> String {
         if problems > 0 { return "\(problems) \(problems == 1 ? "change needs" : "changes need") attention. What was written is kept." }
-        if pending > 0 { return "\(reachable ? "Sending" : "Offline") · \(pending) \(pending == 1 ? "document" : "documents") changed on this device" }
+        if pending > 0 { return "\(reachable ? "Sending" : "Offline") · \(pending) \(pending == 1 ? "change" : "changes") made on this device" }
         return reachable ? "On this device · in step with the instance" : "Offline · on this device"
     }
 
@@ -490,24 +531,51 @@ private struct OfflineProblemsSheet: View {
     }
 }
 
+/// Whether a download takes the original files of the design doc's concept art along, which can
+/// be larger than everything else in it together.
+struct ArtDownloadChoice: Identifiable {
+    let id = UUID()
+    var count: Int
+    var bytes: Int64
+    /// What the device has room for, where it says.
+    var room: Int64?
+    var download: (_ originals: Bool) -> Void
+
+    var message: String {
+        let size = "This design doc has \(count) original art \(count == 1 ? "file" : "files"), \(bytes.formatted(.byteCount(style: .file))) in all."
+        if let room, room < bytes {
+            return "\(size) This device has room for about \(max(0, room).formatted(.byteCount(style: .file))) more, so they won\u{2019}t all fit."
+        }
+        return "\(size) They download in the background, and the notes can be read before they are here."
+    }
+}
+
+private extension View {
+    func choosesArtDownload(_ choice: Binding<ArtDownloadChoice?>) -> some View {
+        alert("Download the original art files too?", isPresented: Binding(get: { choice.wrappedValue != nil }, set: { if !$0 { choice.wrappedValue = nil } }),
+              presenting: choice.wrappedValue) { asked in
+            Button("Download Everything") { asked.download(true) }.keyboardShortcut(.defaultAction)
+            Button("Previews Only") { asked.download(false) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text($0.message) }
+    }
+}
+
 /// A recovery archive, as something the system can be asked to save.
 struct RecoveryArchive: FileDocument {
     static let readableContentTypes: [UTType] = [.zip]
-    var name: String
-    var data: Data
+    /// The archive itself, which can be larger than memory.
+    var file: URL
 
-    init(name: String, data: Data) {
-        self.name = name
-        self.data = data
-    }
+    init(file: URL) { self.file = file }
 
-    init(configuration: ReadConfiguration) throws {
-        name = configuration.file.filename ?? "recovery.zip"
-        data = configuration.file.regularFileContents ?? Data()
-    }
+    // Only ever saved.
+    init(configuration: ReadConfiguration) throws { throw CocoaError(.featureUnsupported) }
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
+        let wrapper = try FileWrapper(url: file)
+        wrapper.preferredFilename = file.lastPathComponent
+        return wrapper
     }
 }
 
@@ -530,21 +598,26 @@ private struct RecoveryExport: ViewModifier {
                 guard let vaultId else { return }
                 Task {
                     do {
-                        let made = try await session.docsOffline.recoveryArchive(vaultId, dark: theme.isDark)
-                        archive = RecoveryArchive(name: made.name, data: made.data)
+                        archive = RecoveryArchive(file: try await session.docsOffline.recoveryArchive(vaultId, dark: theme.isDark))
                         saving = true
                     } catch {
                         session.toasts.error(error, fallback: "The archive couldn't be made.")
                     }
                 }
             }
-            .fileExporter(isPresented: $saving, document: archive, contentType: .zip,
-                          defaultFilename: archive?.name ?? "recovery.zip") { result in
-                archive = nil
+            .fileExporter(isPresented: $saving, document: archive, contentTypes: [.zip]) { result in
+                discard()
                 if case .failure(let error) = result {
                     session.toasts.error(error, fallback: "The archive couldn't be saved.")
                 }
+            } onCancellation: {
+                discard()
             }
+    }
+
+    private func discard() {
+        if let file = archive?.file { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        archive = nil
     }
 }
 

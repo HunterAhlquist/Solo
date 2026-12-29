@@ -129,6 +129,7 @@
         var pgdata = hostPath('cg-pgdata');
         var themes = hostPath('cg-themes');
         var extensions = hostPath('cg-extensions');
+        var files = hostPath('cg-files');
 
         document.querySelectorAll('#cg-settings [aria-invalid="true"]').forEach(function (input) {
             issues.push(input.id);
@@ -147,6 +148,7 @@
             pgdata: pgdata,
             themes: themes,
             extensions: extensions,
+            files: files,
             tunnelToken: tunnel
                 ? required('cg-tunnel-token', 'CHANGE_ME_TUNNEL_TOKEN')
                 : null,
@@ -193,7 +195,8 @@
             '      Setup__Username: ' + yamlString(form.setupUsername),
             '      Setup__Password: ' + yamlString(form.setupPassword),
             '      Themes__Directory: "/data/themes"',
-            '      Extensions__Directory: "/data/extensions"');
+            '      Extensions__Directory: "/data/extensions"',
+            '      Files__Directory: "/data/files"');
 
         if (!form.updates) {
             lines.push('      Updates__Enabled: "false"');
@@ -203,6 +206,7 @@
             '    volumes:',
             volume(form.themes, 'solo-themes', '/data/themes'),
             volume(form.extensions, 'solo-extensions', '/data/extensions'),
+            volume(form.files, 'solo-files', '/data/files'),
             '    healthcheck:',
             '      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]',
             '      interval: 30s',
@@ -250,10 +254,10 @@
         return lines.join('\n') + '\n';
     }
 
-    // The packages directories need the container's user. Postgres sets up
+    // The directories Solo itself uses need the container's user. Postgres sets up
     // its own directory, so it is not in the list.
     function chownCommands(form) {
-        var paths = [form.themes, form.extensions].filter(Boolean).map(shellQuote);
+        var paths = [form.themes, form.extensions, form.files].filter(Boolean).map(shellQuote);
         if (!paths.length) {
             return '';
         }

@@ -59,9 +59,10 @@ struct ZoomablePicture: UIViewRepresentable {
     /// them — they are glass. Handed in, because a page of a paged tab view is not told of them.
     var bars = EdgeInsets()
 
-    func makeUIView(context: Context) -> ZoomScrollView { ZoomScrollView() }
+    func makeUIView(context: Context) -> ZoomPage { ZoomPage() }
 
-    func updateUIView(_ view: ZoomScrollView, context: Context) {
+    func updateUIView(_ page: ZoomPage, context: Context) {
+        let view = page.scrollView
         view.margin = margin
         let bars = UIEdgeInsets(top: bars.top, left: bars.leading, bottom: bars.bottom, right: bars.trailing)
         if view.contentInset != bars { view.contentInset = bars }
@@ -71,6 +72,31 @@ struct ZoomablePicture: UIViewRepresentable {
         view.pictureView.layer.magnificationFilter = pixelated ? .nearest : .linear
         view.holder.layer.shadowOpacity = shadow ? 0.25 : 0
         view.show(picture)
+    }
+}
+
+/// Holds the picture's scroll view over the whole height of the pager it is in. A paged `TabView`
+/// lays its pages out between the bars, however a page asks to ignore them: left at that, a
+/// zoomed picture is cut off where the glass begins, and one fitted clear of the bars is clear of
+/// them twice over.
+final class ZoomPage: UIView {
+    let scrollView = ZoomScrollView()
+
+    init() {
+        super.init(frame: .zero)
+        addSubview(scrollView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // The pager and not the window, which the viewer moves about in as it opens and closes.
+        var pager = superview
+        while let view = pager, !(view is UIScrollView) { pager = view.superview }
+        let whole = pager.map { $0.convert($0.bounds, to: self) } ?? bounds
+        scrollView.frame = CGRect(x: 0, y: whole.minY, width: bounds.width, height: whole.height)
     }
 }
 

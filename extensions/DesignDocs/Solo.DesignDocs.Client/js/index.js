@@ -18,4 +18,9 @@ import {touchSupported,pressureSeen} from './sketch/pressure.js';
 export const supportsTouch=()=>touchSupported(navigator);
 export const hasPressure=()=>pressureSeen(globalThis.localStorage);
 
-export {startOffline,offlineRequest,offlineAction,offlineStatus} from "./offline/session.js";
+export {saveArt} from "./offline/art.js";
+export {startOffline,offlineRequest,offlineAction,offlineStatus,offlineRoom} from "./offline/session.js";
+
+import {docsRequest} from "./offline/session.js";
+import {startEditing as edit} from "./media/edit.js";
+export const startEditing=(bridge,userId)=>edit(bridge,{userId,ask:docsRequest});

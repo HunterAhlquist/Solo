@@ -6,15 +6,17 @@ import SwiftUI
 // swipe through, edit, replace or remove. The reader and the live editor both
 // draw their rows with this, so a note looks the same read or being written.
 
-/// An image or a sketch a note embeds.
+/// An image, a sketch or concept art a note embeds.
 enum NoteEmbed: Hashable {
     case image(DocImage)
     case sketch(DocSketch)
+    case art(DocArt)
 
     var id: UUID {
         switch self {
         case .image(let image): image.id
         case .sketch(let sketch): sketch.id
+        case .art(let art): art.id
         }
     }
 
@@ -22,10 +24,27 @@ enum NoteEmbed: Hashable {
         switch self {
         case .image(let image): image.path
         case .sketch(let sketch): sketch.path
+        case .art(let art): art.path
         }
     }
 
-    var name: String { path.split(separator: "/").last.map(String.init) ?? path }
+    var name: String {
+        // Known by its title, which can change; its path, which can't, only starts out the same.
+        if case .art(let art) = self { return art.title }
+        return path.split(separator: "/").last.map(String.init) ?? path
+    }
+
+    /// What someone who can't see it is told it is.
+    var label: String { kind.prefix(1).uppercased() + kind.dropFirst() + " " + name }
+
+    /// What it is called in a sentence.
+    var kind: String {
+        switch self {
+        case .image: "image"
+        case .sketch: "sketch"
+        case .art: "concept art"
+        }
+    }
 
     var isSketch: Bool {
         if case .sketch = self { true } else { false }
@@ -36,6 +55,16 @@ enum NoteEmbed: Hashable {
         switch self {
         case .image(let image): DocMarkdown.owner(ofPath: image.path)
         case .sketch(let sketch): sketch.noteId
+        case .art(let art): art.noteId
+        }
+    }
+
+    /// The embed as the vault has it now: a replaced image has a new version, a redrawn sketch a new revision.
+    func current(in store: DocVaultStore) -> NoteEmbed {
+        switch self {
+        case .image(let image): store.images.first { $0.id == image.id }.map(NoteEmbed.image) ?? self
+        case .sketch(let sketch): store.sketches.first { $0.id == sketch.id }.map(NoteEmbed.sketch) ?? self
+        case .art(let art): store.art.first { $0.id == art.id }.map(NoteEmbed.art) ?? self
         }
     }
 }
@@ -62,6 +91,9 @@ struct NoteMediaContext {
         if path.lowercased().hasSuffix(".sketch") {
             return store.resolveSketch(path, from: note.id).map(NoteEmbed.sketch)
         }
+        if path.lowercased().hasSuffix(".art") {
+            return store.resolveArt(path, from: note).map(NoteEmbed.art)
+        }
         return store.resolveImage(path, from: note).map(NoteEmbed.image)
     }
 
@@ -76,29 +108,26 @@ struct NoteMediaContext {
     }
 }
 
-/// An embed's picture, loaded: the stored image, or the sketch's page.
+/// An embed's picture, loaded: the stored image, the sketch's page, or the art's preview.
 private struct NoteMediaPicture<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     var embed: NoteEmbed
     var store: DocVaultStore
+    /// The version of concept art to show instead of its current one.
+    var version: DocArtVersion? = nil
     var onLoad: (PlatformImage) -> Void = { _ in }
     @ViewBuilder var content: (PlatformImage?, Bool) -> Content
 
     @State private var picture: PlatformImage?
     @State private var failed = false
 
-    /// The embed as the vault has it now: a replaced image has a new version, a redrawn sketch a new revision.
-    private var current: NoteEmbed {
-        switch embed {
-        case .image(let image): store.images.first { $0.id == image.id }.map(NoteEmbed.image) ?? embed
-        case .sketch(let sketch): store.sketches.first { $0.id == sketch.id }.map(NoteEmbed.sketch) ?? embed
-        }
-    }
+    private var current: NoteEmbed { embed.current(in: store) }
 
     private var key: String {
         switch current {
         case .image(let image): "\(image.id.compact):\(image.version)"
         case .sketch(let sketch): "\(sketch.id.compact):\(sketch.version):\(store.sketchRevision):\(colorScheme == .dark)"
+        case .art(let art): "\((version ?? art.current).id.compact)"
         }
     }
 
@@ -108,6 +137,7 @@ private struct NoteMediaPicture<Content: View>: View {
                 let loaded: PlatformImage? = switch current {
                 case .image(let image): await store.picture(image)
                 case .sketch(let sketch): await store.sketchPicture(sketch, dark: colorScheme == .dark)
+                case .art(let art): await store.picture(version ?? art.current)
                 }
                 if let loaded {
                     picture = loaded
@@ -190,7 +220,7 @@ struct NoteMediaStack: View {
                 .rotationEffect(.degrees(Self.angle(entry.embed.path) * (entries.count > 1 ? 2 : 1)))
                 .offset(x: (10 + CGFloat(min(index, 7)) * Self.step) * scale, y: (12 + CGFloat(index % 2) * 6) * scale)
                 .zIndex(entry.id == front ? Double(entries.count + 1) : Double(index))
-                .accessibilityLabel("\(entry.embed.isSketch ? "Sketch" : "Image") \(entry.embed.name)")
+                .accessibilityLabel(entry.embed.label)
                 .accessibilityHint("Opens it full screen")
             }
             if entries.count > 1 {
@@ -232,6 +262,28 @@ struct NoteMediaViewer: View {
     @State private var replacing = false
     @State private var removing = false
     @State private var busy = false
+    @State private var replacingArt: DocArt?
+    @State private var choosingArt = false
+    @State private var history: DocArt?
+    @State private var showingOther = false
+    @State private var download: ArtDownload.Request?
+    @State private var downloaded: Double?
+    #if os(macOS)
+    @State private var edited: EditsArt.Request?
+    #endif
+
+    /// The art in view, as it stands now.
+    private var art: DocArt? {
+        if case .art(let art) = entry?.embed.current(in: context.store) { art } else { nil }
+    }
+
+    /// What a conflict offers in place of the art in view, while the person is looking at that.
+    private func other(for entry: NoteMediaEntry) -> DocArtVersion? {
+        guard showingOther, entry.id == self.entry?.id else { return nil }
+        return art?.conflicts.first
+    }
+
+    private var title: String { entry?.embed.current(in: context.store).name ?? "" }
 
     private var entry: NoteMediaEntry? { entries.first { $0.id == current } ?? entries.first }
 
@@ -269,7 +321,7 @@ struct NoteMediaViewer: View {
                 // the arrows at its sides for the ones beside it.
                 ZStack {
                     if let entry {
-                        NoteMediaPage(embed: entry.embed, store: context.store, bars: proxy.safeAreaInsets) {
+                        NoteMediaPage(embed: entry.embed, store: context.store, version: other(for: entry), bars: proxy.safeAreaInsets) {
                             pictures[entry.id] = $0
                         }
                         .id(entry.id)
@@ -294,7 +346,7 @@ struct NoteMediaViewer: View {
                 #else
                 TabView(selection: $current) {
                     ForEach(entries) { entry in
-                        NoteMediaPage(embed: entry.embed, store: context.store, bars: proxy.safeAreaInsets) {
+                        NoteMediaPage(embed: entry.embed, store: context.store, version: other(for: entry), bars: proxy.safeAreaInsets) {
                             pictures[entry.id] = $0
                         }
                         .tag(entry.id)
@@ -309,7 +361,7 @@ struct NoteMediaViewer: View {
             #if os(macOS)
             // A window of its own on a Mac, with nothing behind it to show through.
             .themedBackground()
-            .navigationTitle(entry?.embed.name ?? "")
+            .navigationTitle(title)
             .titleIsInBar()
             #endif
             .toolbar {
@@ -318,14 +370,35 @@ struct NoteMediaViewer: View {
                 }
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 0) {
-                        Text(entry?.embed.name ?? "").font(.headline).lineLimit(1)
+                        Text(title).font(.headline).lineLimit(1)
                         if entries.count > 1, let index = entries.firstIndex(where: { $0.id == current }) {
-                            Text("\(index + 1) of \(entries.count)").font(.caption2).foregroundStyle(theme.textSecondary)
+                            Text("\(index + 1) of \(entries.count)").font(.caption2).foregroundStyle(.secondary)
                         }
                     }
+                    #if os(iOS)
+                    // On glass, as the buttons beside it are: a zoomed picture passes under it.
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .glassEffect(.regular, in: .capsule)
+                    #endif
                 }
                 .bareOnMac()
                 ToolbarItemGroup(placement: .bottomBar) { actions }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if context.canWrite, let art, let other = art.conflicts.first {
+                    ArtConflictBar(store: context.store, art: art, other: other, showingOther: $showingOther)
+                        .padding(.top, 8)
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    #if os(macOS)
+                    ArtEditList(editing: session.artEditing)
+                    #endif
+                    SharedArtList()
+                    ArtUploadList(uploads: context.store.uploads)
+                }
             }
         }
         // The page it rose from is gone while this is up, so there is nothing for a material to
@@ -334,7 +407,18 @@ struct NoteMediaViewer: View {
         #if os(iOS)
         .navigationTransition(.zoom(sourceID: current, in: zoom))
         #endif
-        .onChange(of: current, initial: true) { _, id in onSelect(id) }
+        .onChange(of: current, initial: true) { _, id in
+            onSelect(id)
+            showingOther = false
+        }
+        .artPicker(isPresented: $choosingArt) { file in
+            if let replacingArt { context.store.replaceArt(replacingArt, with: file) }
+        }
+        .sheet(item: $history) { ArtHistorySheet(store: context.store, artId: $0.id, canWrite: context.canWrite) }
+        .downloadsArt($download, progress: $downloaded)
+        #if os(macOS)
+        .modifier(EditsArt(projectId: context.store.projectId, vaultId: context.store.vaultId, request: $edited, progress: $downloaded))
+        #endif
         .picturePicker(isPresented: $replacing) { await replace(with: $0) }
         #if os(iOS)
         .fullScreenCover(item: $editing, onDismiss: { context.store.sketchChanged() }) { SketchEditor(model: $0).withoutBackdropPicture() }
@@ -364,7 +448,32 @@ struct NoteMediaViewer: View {
     @ViewBuilder
     private var actions: some View {
         if let entry {
-            if case .sketch(let sketch) = entry.embed {
+            if let art {
+                if let downloaded {
+                    ProgressView(value: downloaded).progressViewStyle(.circular).controlSize(.small)
+                } else {
+                    Button("Download Original", systemImage: "arrow.down.circle") {
+                        let version = other(for: entry) ?? art.current
+                        download = ArtDownload.Request(version, of: art, in: context.store, session: session)
+                    }
+                }
+                if context.canWrite, context.store.takesArt {
+                    Button("Replace Concept Art", systemImage: "arrow.trianglehead.2.clockwise.rotate.90") {
+                        // What is replaced is what the person sees now, not what is current once they found the file.
+                        replacingArt = art
+                        choosingArt = true
+                    }
+                }
+                #if os(macOS)
+                if context.canWrite, context.store.takesArt, ArtApps.types.contains(art.current.type) {
+                    EditInAppMenu(type: art.current.type) { edited = EditsArt.Request(art: art, app: $0) } other: {
+                        edited = EditsArt.Request(art: art, app: nil)
+                    }
+                    .disabled(edited != nil)
+                }
+                #endif
+                Button("Version History", systemImage: "clock.arrow.circlepath") { history = art }
+            } else if case .sketch(let sketch) = entry.embed {
                 Button(context.canWrite ? "Edit Sketch" : "Open Sketch", systemImage: "pencil.tip.crop.circle") {
                     editing = SketchModel(session: session, projectId: context.store.projectId, vaultId: context.store.vaultId,
                                           sketch: sketch, mayWrite: context.canWrite)
@@ -373,7 +482,8 @@ struct NoteMediaViewer: View {
                 Button("Replace Image", systemImage: "arrow.trianglehead.2.clockwise.rotate.90") { replacing = true }
                     .disabled(busy)
             }
-            if let picture = pictures[entry.id] {
+            // Art is shared as its original, above.
+            if art == nil, let picture = pictures[entry.id] {
                 let name = entry.embed.isSketch ? entry.embed.name.replacingOccurrences(of: ".sketch", with: ".png") : entry.embed.name
                 ShareLink(item: Image(platform: picture), preview: SharePreview(name, image: Image(platform: picture)))
             }
@@ -390,15 +500,18 @@ struct NoteMediaViewer: View {
             if context.canWrite {
                 Button("Remove", systemImage: "trash", role: .destructive) { removing = true }
                     .disabled(busy)
-                    .confirmationDialog("What do you want to do with \u{201C}\(entry.embed.name)\u{201D}?", isPresented: $removing,
+                    .confirmationDialog("What do you want to do with \u{201C}\(title)\u{201D}?", isPresented: $removing,
                                         titleVisibility: .visible) {
-                        Button("Remove from Note") { remove(deleting: false) }
+                        // Opened from the attachments, it is in no note to be taken out of.
+                        if !entry.ref.source.isEmpty { Button("Remove from Note") { remove(deleting: false) } }
                         Button("Delete Permanently", role: .destructive) { remove(deleting: true) }
                         Button("Cancel", role: .cancel) {}
                     } message: {
-                        let kind = entry.embed.isSketch ? "sketch" : "image"
-                        Text("Removing takes the embed out of this note; the \(kind) stays in the design doc. "
-                            + "Deleting also deletes the \(kind), and anywhere else it is embedded shows it as unavailable.")
+                        let kind = entry.embed.kind
+                        let deleting = "Deleting \(entry.ref.source.isEmpty ? "" : "also ")deletes the \(kind)\(art == nil ? "" : " with all its versions"), "
+                            + "and anywhere \(entry.ref.source.isEmpty ? "" : "else ")it is embedded shows it as unavailable."
+                        Text(entry.ref.source.isEmpty ? deleting
+                            : "Removing takes the embed out of this note; the \(kind) stays in the design doc. " + deleting)
                     }
             }
         }
@@ -413,6 +526,7 @@ struct NoteMediaViewer: View {
                 let done = switch entry.embed {
                 case .image(let image): await context.store.deleteImage(image.id)
                 case .sketch(let sketch): await context.store.deleteSketch(sketch.id)
+                case .art(let art): await context.store.deleteArt(art.id)
                 }
                 guard done else { return }
             }
@@ -445,11 +559,12 @@ struct NoteMediaViewer: View {
 private struct NoteMediaPage: View {
     var embed: NoteEmbed
     var store: DocVaultStore
+    var version: DocArtVersion? = nil
     var bars: EdgeInsets
     var onLoad: (PlatformImage) -> Void
 
     var body: some View {
-        NoteMediaPicture(embed: embed, store: store, onLoad: onLoad) { picture, failed in
+        NoteMediaPicture(embed: embed, store: store, version: version, onLoad: onLoad) { picture, failed in
             ZStack {
                 if let picture {
                     ZoomablePicture(picture: picture, pixelated: embed.isSketch, margin: 24, cornerRadius: 6, shadow: true,

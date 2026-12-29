@@ -120,6 +120,9 @@ var host = builder.Build();
 await host.Services.GetRequiredService<InstanceConnection>()
     .ResolveExternalAddressAsync(host.Services.GetRequiredService<IJSRuntime>());
 
+// Extensions' scripts move stored files themselves, signed in as this client is.
+await host.Services.GetRequiredService<BrowserCredential>().ConnectAsync();
+
 // The boot splash and the tab title are plain HTML, on screen before the API
 // has said what this instance is called. Leave the name behind for the next
 // boot's js/theme-boot.js, the same way the theme leaves its colours.

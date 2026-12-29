@@ -100,4 +100,32 @@ public sealed class SchemaTests(PostgresFixture postgres)
         db.Add(new DocUpdate { DocumentId = Guid.NewGuid(), Data = [1] });
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
     }
+
+    [SkippableTheory]
+    [InlineData(false)][InlineData(true)]
+    public async Task Deleting_note_or_vault_takes_its_art_and_every_version(bool deleteVault)
+    {
+        await using var db = await Database();
+        var vault = new Vault { Name = "Design" }; var note = new Note { VaultId = vault.Id, Name = "Note" };
+        var art = new ConceptArt { VaultId = vault.Id, NoteId = note.Id, Title = "Boss", Path = "attachments/n/Boss.art" };
+        var version = new ConceptArtVersion { ArtId = art.Id, SourceFileId = Guid.NewGuid(), Name = "Boss.psd" }; art.CurrentVersionId = version.Id;
+        db.AddRange(vault, note, art, version, new ConceptArtVersion { ArtId = art.Id, SourceFileId = Guid.NewGuid(), Name = "Boss.kra", IsConflict = true });
+        await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+        if (deleteVault) await db.Vaults.Where(v => v.Id == vault.Id).ExecuteDeleteAsync();
+        else await db.Notes.Where(n => n.Id == note.Id).ExecuteDeleteAsync();
+        Assert.Empty(await db.ConceptArt.ToListAsync()); Assert.Empty(await db.ConceptArtVersions.ToListAsync());
+    }
+
+    [SkippableFact]
+    public async Task Art_shares_a_vault_with_its_note_and_a_path_with_no_other_art()
+    {
+        await using var db = await Database();
+        var a = new Vault { Name = "A" }; var b = new Vault { Name = "B" }; var note = new Note { VaultId = a.Id, Name = "Note" };
+        db.AddRange(a, b, note, new ConceptArt { VaultId = a.Id, NoteId = note.Id, Path = "x.art" }); await db.SaveChangesAsync();
+        foreach (var vault in new[] { a, b })
+        {
+            db.ChangeTracker.Clear(); db.Add(new ConceptArt { VaultId = vault.Id, NoteId = note.Id, Path = "x.art" });
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        }
+    }
 }

@@ -217,16 +217,23 @@ final class APIClient {
     }
 
     private func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let data: Data
-        let response: URLResponse
+        let (data, response) = try await reaching { try await session.data(for: request) }
+        return (data, try answered(response, data, to: request))
+    }
+
+    /// Runs a request, and tells an instance that can't be reached from one that answers.
+    private func reaching<T: Sendable>(_ request: () async throws -> T) async throws -> T {
         do {
-            (data, response) = try await session.data(for: request)
+            return try await request()
         } catch let error as URLError where error.code != .cancelled {
             reachable = false
             onReachabilityChanged?(false)
             throw ConnectionError(host: host)
         }
+    }
 
+    /// The answer's head, or what the instance refused with, which its body says.
+    private func answered(_ response: URLResponse, _ data: Data, to request: URLRequest) throws -> HTTPURLResponse {
         guard let http = response as? HTTPURLResponse else {
             throw ConnectionError(host: host)
         }
@@ -243,7 +250,61 @@ final class APIClient {
             }
             throw error
         }
-        return (data, http)
+        return http
+    }
+
+    // MARK: Large files
+
+    /// Sends a file's bytes from memory a piece at a time (FileStorage.swift), telling how much of them has gone.
+    func send(piece: Data, _ path: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Data {
+        var request = request("PUT", path)
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        // Counted from the last sign of life. The answer waits for the instance's disk.
+        request.timeoutInterval = 60
+        let (data, response) = try await reaching {
+            try await session.upload(for: request, from: piece, delegate: TransferDelegate(progress))
+        }
+        _ = try answered(response, data, to: request)
+        return data
+    }
+
+    /// Downloads to a file, never through memory. The file is the caller's to move or remove.
+    func download(_ path: String, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        var request = request("GET", path)
+        request.setValue("*/*", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 60
+        let (file, response) = try await reaching {
+            try await session.download(for: request, delegate: TransferDelegate(progress))
+        }
+        let refusal = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } == true ? Data() : (try? Data(contentsOf: file)) ?? Data()
+        do {
+            _ = try answered(response, refusal, to: request)
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw error
+        }
+        return file
+    }
+}
+
+/// Tells how far one transfer has got. It stands in the session's delegate's place for its
+/// task, so it keeps the session's rule about redirects too.
+nonisolated private final class TransferDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let progress: @Sendable (Double) -> Void
+    private let redirects = RedirectGuard()
+    private var observation: NSKeyValueObservation?
+
+    init(_ progress: @escaping @Sendable (Double) -> Void) {
+        self.progress = progress
+    }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        observation = task.progress.observe(\.fractionCompleted) { [progress] now, _ in progress(now.fractionCompleted) }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        redirects.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: request, completionHandler: completionHandler)
     }
 }
 

@@ -203,8 +203,8 @@ jobs:
         with:
           node-version: 24
 
-      - name: Check browser input, offline caching and release assembly
-        run: node --test build/test-tooltip-input.mjs build/test-offline-cache.mjs build/test-release-artifacts.mjs
+      - name: Check browser input, offline caching, file transfers and release assembly
+        run: node --test build/test-tooltip-input.mjs build/test-offline-cache.mjs build/test-file-transfer.mjs build/test-release-artifacts.mjs
 
       - name: Check release channels, manifest baselines and release gating
         run: |

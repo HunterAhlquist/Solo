@@ -111,9 +111,13 @@ compose file.
             Setup__Username: "admin"
             Setup__Password: "CHANGE_ME_SETUP_PASSWORD"
 
+            # Where extensions keep large files. Without it, they can't.
+            Files__Directory: "/data/files"
+
          volumes:
             - solo-themes:/data/themes
             - solo-extensions:/data/extensions
+            - solo-files:/data/files
 
          healthcheck:
             test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
@@ -141,6 +145,7 @@ compose file.
       solo-pgdata:
       solo-themes:
       solo-extensions:
+      solo-files:
    ```
    Replace every `CHANGE_ME` value before the first start. The setup password
    is the one that matters most, since it is the way in until setup finishes:
@@ -321,13 +326,15 @@ full feature list is in [its README](extensions/Roadmap/Solo.Roadmap/README.md).
 ### Design Docs (bundled extension)
 
 **`solo-design-docs`** ([source](extensions/DesignDocs)) adds project vaults with
-folders, collaborative Markdown, task links, images, and sketches.
+folders, collaborative Markdown, task links, images, sketches, and concept art.
 People can write together and see each other's profile cursors.
-Images and sketches form stacks that open in an attachment viewer.
+Images, sketches, and concept art form stacks that open in an attachment viewer.
+Concept art is the drawing app's own file, such as a PSD, with its versions.
 The fullscreen sketch editor supports Pencil input, selection tools, and PNG export.
 
 Import an Obsidian ZIP when creating a vault, or export an existing vault as
-Markdown and images. The server stores notes and attachments in PostgreSQL.
+Markdown and images. The server stores notes and attachments in PostgreSQL,
+and concept art in the instance's file storage.
 Download a vault to read and edit offline. Changes save on the device and
 synchronize while Solo is open.
 Install `solo-design-docs-<version>.zip` from a compatible release and restart Solo.

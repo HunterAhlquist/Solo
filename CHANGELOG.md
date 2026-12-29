@@ -32,6 +32,7 @@ with its version in parentheses).
 - `GET api/notifications/upcoming` lists the deadline reminders a person is still to get, with the time and wording each will have, and a deadline notification carries the key of its reminder. An app can schedule those reminders on the device ahead of time, so they show while it is closed, and tell which ones it has already shown. Nothing changes in the web or desktop app.
 - Profile pictures show for Microsoft Entra ID accounts, and for any provider that has the `picture` claim in its userinfo endpoint but not in its ID token. After a sign-in, the web client and the app sign-in page hand the access token to the instance one time (`POST api/users/me/avatar/provider`). The instance reads the provider's userinfo endpoint, checks that its `sub` is the signed-in one, and fetches the picture. A picture on the provider's own host, as Microsoft Graph's is, is fetched with the token and kept on the instance; a picture anywhere else is fetched without it. The token is not kept. The call answers with what became of the picture and why — updated, unchanged or unavailable, with the provider's status and error code where it refused — and the server logs the same line, so a picture that doesn't show can be traced from the sign-in's network log. A Microsoft sign-in now also asks for `User.Read`, the Graph permission a new Entra ID app registration has by default.
 - The super admin can put up a picture behind the app for everyone on the instance, in **Branding** in Admin settings: one for dark mode and one for light mode, JPEG, PNG or WebP up to 10 MB. It takes the place of the theme's background in its mode, and a mode without one shows the theme's own. Choose a picture, or drop one on its preview — in the browser, the desktop app, and the app for Mac.
+- File storage: extensions can keep large files on a volume instead of in the database. It is off until you mount one and set `Files__Directory` (the Compose file does both); **File storage** in Admin settings shows whether it works and what it holds. Uploads go in pieces, so they pass a proxy that limits request bodies and carry on after a lost connection. Files can be up to 500 MB (`Files__MaxFileMB`). Back the volume up as well as the database, the database first. Design Docs keeps concept art there.
 
 ### Desktop
 - Notifications from your instance show as system notifications while the app is open.
@@ -44,6 +45,7 @@ with its version in parentheses).
 - In the app for iPhone, iPad and Mac, a session that has ended takes what the device kept of it along, as signing out does. A notification tapped while the app is starting opens on its instance without a second connection. Live updates carry on through a dropped connection, and resume after the app was started with the instance out of reach. After the instance restarts, the app waits for it for up to five minutes where it gave up almost at once.
 - In the app for iPhone, iPad and Mac, an extension's settings panel says that a change needing a super admin is made in Solo on the web: the page it runs in can't administer the instance.
 - The app for iPhone, iPad and Mac signs in to an extension's page on an instance whose address has capitals, a default port or an IPv6 host. In the roadmap's timeline, a bar resize or a milestone move that the system interrupts is saved where it got to, and live updates carry on.
+- An extension's page can have the desktop app for Windows and Linux open a file in another app and hear when it is saved. Only file types of drawing apps can be opened, and the app is chosen in a dialog of the desktop app's own. Design Docs uses it for concept art.
 - The installers are built with patched versions of `tar` (8.1.2), `minimatch` (11.0.10) and `cross-spawn` (7.1.2), which electron-builder uses while packaging. None of them is shipped inside the app.
 
 ### SDK
@@ -52,18 +54,26 @@ with its version in parentheses).
 - Contract 1.17.0 also adds `ThemeDto.Background`, the picture a theme puts behind the app.
 - Contract 1.17.0 also adds `UpcomingReminderDto` and `NotificationDto.Key`, for scheduling deadline reminders on a device.
 - Contract 1.17.0 also adds `InstanceSettingsDto.Background` and `BackgroundLight`, `InstanceBranding.MaxBackgroundBytes` and `BackgroundContentTypes`, and `BackgroundScheme`, for the picture an admin puts behind the app.
+- Contract 1.18.0: file storage, for files people replace as a whole. `ISoloFiles` reads an extension's own files on the server, `ISoloFileReferences` (with `AddFileReferences<T>()`) tells the instance which are still in use so that it can delete the rest, and `solo.files` in the web client uploads, resumes, reads and downloads them without the bytes passing through .NET.
 
 ### Extensions
 
 #### MCP Server (1.6.6)
-- Rebuilt on contract 1.17.0.
+- Rebuilt on contract 1.18.0.
 - Only someone signed in to Solo can generate, rotate or revoke an MCP token. A lesser credential that Solo issues for a session, such as the short-lived one an app gives a page it shows, is refused.
 
 #### Roadmaps (1.10.3)
-- Rebuilt on contract 1.17.0.
+- Rebuilt on contract 1.18.0.
 - A project's owners can create and delete its roadmaps, not only a super admin.
 
-#### Design Docs (1.5.10)
+#### Design Docs (1.7.0)
+- Concept art: keep a drawing's own file in a note, from Photoshop, Procreate, Clip Studio Paint, Krita, Affinity or any other app, up to the instance's file limit. **Add concept art** in the palette uploads it and shows its picture in the note, where it stacks, opens and moves as an image does. The viewer downloads the original, replaces it with a newer one and lists its versions; the ten before the current one are kept, and any of them can be made current again. Everyone with the note open sees a replacement at once. If two people replace the same version, both files are kept and either can be chosen. The art keeps its title through every replacement, and downloads are named after it. In the web client, the desktop app, and the app for iPhone, iPad and Mac. It needs file storage, which a super admin turns on.
+- Solo reads the picture out of PSD, Procreate, Affinity, Krita, OpenRaster, PNG, JPEG and WebP files, and TIFF in the app for iPhone, iPad and Mac. For a file it can't read, it asks for a PNG to show, or keeps the art without one.
+- **Edit in app** opens concept art in your drawing app and uploads each save, in the desktop app for Windows and Linux and the app for Mac. The app for Mac lists the installed apps that open the file; the desktop app asks once for each format. Saves within 10 minutes count as one version, changes made while Solo was closed are offered when it opens, and a file your app saves beside the original can become the new version.
+- The app for iPhone, iPad and Mac takes a drawing from another app: share it from Procreate or Files, or use Open With on a Mac, then choose the art to replace or the note to add it to. It uploads in the background, and a replacement made out of reach of the instance is sent later.
+- Downloaded design docs can keep the original files of concept art, which come after everything else. Concept art can be added and replaced offline; if someone else replaced it meanwhile, both files are kept. The recovery ZIP includes files that are still to be uploaded.
+- The ZIP export has concept art as pictures, with the original files beside them if you ask for them.
+- In the app for iPhone, iPad and Mac, a picture opened from a note is as large as the space between the bars allows, and passes behind them when zoomed, where it was drawn smaller, off centre and cut off at them.
 - In a note, a line of text followed by a bullet that has nothing in it yet (`-`) no longer shows that text as a heading while the bullet is being typed. To Markdown, a lone dash under a line of text underlines a heading; the editor now reads it as the start of a bullet, in the web editor and in the app for iPhone, iPad and Mac. Two dashes or more under a line still make it a heading.
 - In the sketch editor, once a pen has drawn or hovered over a sketch in that browser, or a Force Touch trackpad has pressed on one in Safari, the five brush buttons become one: a stroke drawn thin to thick and the range in pixels, opening on a range with an end for the lightest press and one for a full press. A browser that has seen neither keeps the five buttons. The app for iPhone, iPad and Mac shows the range once it has seen a Pencil, a drawing tablet or, on a Mac, a press of a Force Touch trackpad.
 - A sketch's stroke can say how wide a full press takes it, from 1 to 24 pixels, where every stroke used to stop at 8. The web editor draws such a stroke at its own widths; a stroke that doesn't say still stops at 8, so existing sketches look as they did. In the app for iPhone, iPad and Mac, the width button opens a range with an end for the lightest press and one for a full press, and on a Mac a Sidecar Apple Pencil, a drawing tablet and a Force Touch trackpad all draw with pressure — the trackpad from the click to a force click.
@@ -73,7 +83,7 @@ with its version in parentheses).
 - In the app for iPhone, iPad and Mac, what was written in a note or sketch and not yet acknowledged when you leave it, out of reach of the instance, is sent once the instance can be reached, or when you open it again. It is kept on the device until the instance has it, so it is still sent after the app quits, you sign out or you turn to another instance, even with the note open again: the next time you are signed in to that instance. A downloaded document the device couldn't save says so and tries again, where it said it was saved. A downloaded note opened offline can be written in. A large imported note is uploaded once.
 - In the app for iPhone, iPad and Mac, a sketch with a stroke at coordinates far off the page no longer closes the app each time it opens, nor does a malformed message about where someone else is drawing, or one that would have the app hold far more of it than was sent, a stroke finished while the page redraws no longer disappears, and the select and lasso tools show the pointer.
 - In the sketch editor, the pen and the eraser show their size: a circle as wide as the mark, where the pointer or a hovering Apple Pencil is, in place of the arrow. It grows as a pen presses.
-- Rebuilt on contract 1.17.0.
+- Rebuilt on contract 1.18.0.
 - A project's owners can create, rename, close, reopen and delete its design docs, not only a super admin.
 - In the sketch editor, a two-finger tap undoes and a three-finger tap redoes. A tap has to be quick and still, so pinching and panning work as before, and the finger that lands first never leaves a stray mark.
 - In a note, a task item (`- [ ] buy milk`, `- [x] done`, `1. [ ] numbered`) shows as a checkbox. Click or tap it to tick or untick it; put the caret in the box to edit it as text. Notes you can only read show the boxes but don't tick.

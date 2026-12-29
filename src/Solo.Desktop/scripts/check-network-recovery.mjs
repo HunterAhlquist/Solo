@@ -76,6 +76,7 @@ async function runChild({ connectionReset }) {
     const app = Object.assign(new EventEmitter(), {
         focus() {},
         getName: () => 'Solo',
+        getPath: () => '/nowhere',
         getVersion: () => '0.1.0',
         quit() {},
         requestSingleInstanceLock: () => true,
@@ -120,6 +121,9 @@ async function runChild({ connectionReset }) {
         }
         if (request === './main/menu') {
             return { buildMenu: () => null };
+        }
+        if (request === './main/edit-files') {
+            return { FileEdits: class { checkAll() {} } };
         }
         if (request === './main/context-menu') {
             return { attachContextMenu() {} };

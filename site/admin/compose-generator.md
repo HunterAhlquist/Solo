@@ -116,6 +116,12 @@ To check this, open the developer tools of your browser and look at the network 
     <span class="field__help" id="cg-extensions-help">Extension packages. Solo writes here when you install an update from Admin settings.</span>
     <span class="field__error" id="cg-extensions-error" hidden></span>
   </div>
+  <div class="field">
+    <label class="field__label" for="cg-files">Files</label>
+    <input class="input" id="cg-files" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="/mnt/tank/apps/solo/files" aria-describedby="cg-files-help cg-files-error">
+    <span class="field__help" id="cg-files-help">Large files that extensions store. Include this directory in your backup.</span>
+    <span class="field__error" id="cg-files-error" hidden></span>
+  </div>
 </div>
 <div class="tab-panel" role="tabpanel" id="cg-panel-tunnel" aria-labelledby="cg-tab-tunnel">
   <p class="tab-panel__intro">A Cloudflare Tunnel publishes Solo at a public address with no open port on your router. Cloudflare gives the address its TLS certificate.</p>
@@ -163,7 +169,7 @@ To check this, open the developer tools of your browser and look at the network 
 ## Next steps
 
 1. Save the file as `docker-compose.yml` in an empty directory on the host.
-2. If you entered directories for themes or extensions, make them and give them to the user of the container, UID `1654`.
+2. If you entered directories for themes, extensions or files, make them and give them to the user of the container, UID `1654`.
    <div id="cg-chown-block" hidden><p>Run this in the directory of the Compose file:</p><div class="highlighter-rouge"><div class="highlight"><pre class="highlight"><code id="cg-chown"></code></pre></div></div></div>
 3. Start Solo:
 
