@@ -9,8 +9,8 @@ namespace Solo.AI.Assistant;
 /// The pictures one conversation may still look at.
 /// </summary>
 /// <remarks>
-/// A conversation is sent whole with every question, its pictures too, and they can't be taken out again: a
-/// provider accepts what its model thought only after exactly what it had seen. So there is an end to them,
+/// A conversation is sent whole with every question, its pictures too, and once a model has answered to them
+/// they can't be taken out again: a provider accepts what its model thought only after exactly what it had seen. So there is an end to them,
 /// and it comes before a provider's own. Anthropic makes smaller ones of every picture past the twentieth.
 /// </remarks>
 public sealed class AssistantPictures
@@ -88,18 +88,22 @@ public sealed class AssistantPictures
 
     /// <summary>
     /// Puts words in the place of what these messages show. Only for ones no model has answered yet: what
-    /// one has seen can't be taken back.
+    /// one has seen can't be taken back. What it returns puts the pictures back.
     /// </summary>
-    public static void TakeOut(IEnumerable<ChatMessage> messages)
+    public static Action TakeOut(IEnumerable<ChatMessage> messages)
     {
+        var taken = new List<(FunctionResultContent Result, object? Shown)>();
         foreach (var result in messages.SelectMany(m => m.Contents).OfType<FunctionResultContent>())
         {
             if (result.Result is IEnumerable<AIContent> parts && parts.OfType<DataContent>().Any())
             {
+                taken.Add((result, result.Result));
                 result.Result = string.Join('\n', parts.OfType<TextContent>().Select(t => t.Text)
                     .Append("[The picture itself couldn't be shown: the model's provider refused it. Say so if it matters, and that it can be opened in Design Docs.]"));
             }
         }
+
+        return () => taken.ForEach(t => t.Result.Result = t.Shown);
     }
 
     private static IEnumerable<DataContent> In(IEnumerable<ChatMessage> messages) => messages.SelectMany(m => m.Contents)

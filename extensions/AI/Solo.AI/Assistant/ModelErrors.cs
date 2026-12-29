@@ -65,7 +65,38 @@ public static class ModelErrors
 
     /// <summary>The same from a server of one's own, where a picture it can't take is as often a fault of the server's.</summary>
     public static bool MayBeForPictures(Exception error, AssistantSettings settings) =>
-        MayBeForPictures(error) || (ModelClients.IsOwnServer(settings) && (error is ModelStreamException || (int?)Status(error) >= 500));
+        MayBeForPictures(error) || SaysPictures(error, settings.Model) ||
+        (ModelClients.IsOwnServer(settings) && (error is ModelStreamException || (int?)Status(error) >= 500));
+
+    /// <summary>
+    /// Whether it came of what was asked at all: not of the key, the account, the model's name, a limit, or of
+    /// nobody being there.
+    /// </summary>
+    public static bool MayBeForWhatWasSent(Exception error) =>
+        (error is ModelStreamException || Status(error) is { } status and not (HttpStatusCode.Unauthorized or HttpStatusCode.PaymentRequired
+            or HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.TooManyRequests)) &&
+        Said(error)?.Contains("credit balance", StringComparison.OrdinalIgnoreCase) != true;
+
+    /// <summary>
+    /// Whether an error is about pictures, whatever its status: llama.cpp has 500 for it, and OpenRouter 404.
+    /// The model's own name is taken out first: one called llama-vision has the word in every error there is,
+    /// also in one about memory.
+    /// </summary>
+    public static bool SaysPictures(Exception error, string model)
+    {
+        if (Said(error) is not { } why)
+        {
+            return false;
+        }
+
+        foreach (var name in new[] { model, model.Split('/')[^1] }.Where(n => n.Length > 0))
+        {
+            why = why.Replace(name, "", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return new[] { "image", "multimodal", "multi-modal", "vision", "mmproj", "only text", "text only", "text-only" }
+            .Any(word => why.Contains(word, StringComparison.OrdinalIgnoreCase));
+    }
 
     public static HttpStatusCode? Status(Exception error) => error switch
     {

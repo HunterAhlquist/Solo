@@ -109,23 +109,8 @@ public sealed class ModelSight(McpDbContext db, ModelClients models, ILogger<Mod
         catch (Exception e) when (e is not OperationCanceledException)
         {
             // Refusing it for being a picture is an answer. Anything else may be over in a minute.
-            return ModelErrors.Said(e) is { } why && RefusesPictures(why, settings.Model) ? false : null;
+            return ModelErrors.SaysPictures(e, settings.Model) ? false : null;
         }
-    }
-
-    /// <summary>
-    /// Whether an error is about pictures. The model's own name is taken out first: one called
-    /// llama-vision has the word in every error there is, also in one about memory.
-    /// </summary>
-    private static bool RefusesPictures(string why, string model)
-    {
-        foreach (var name in new[] { model, model.Split('/')[^1] }.Where(n => n.Length > 0))
-        {
-            why = why.Replace(name, "", StringComparison.OrdinalIgnoreCase);
-        }
-
-        return new[] { "image", "multimodal", "multi-modal", "vision", "mmproj", "only text", "text only", "text-only" }
-            .Any(word => why.Contains(word, StringComparison.OrdinalIgnoreCase));
     }
 
     private static string Address(AssistantSettings settings) => ModelClients.AddressOf(settings) ?? "";
