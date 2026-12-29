@@ -39,9 +39,8 @@ internal static class SketchPainter
 
         foreach (var run in page.Texts.SelectMany(t => t.Runs))
         {
-            Watch(until, ct);
             var color = Inks[Math.Clamp(run.Ink, 1, Inks.Length - 1)];
-            SketchFont.Draw(run.Text, run.X, run.Y, run.Size, run.Bold, (x, y, strength) => Dot(x, y, color, strength));
+            SketchFont.Draw(run.Text, run.X, run.Y, run.Size, run.Bold, width, height, () => Watch(until, ct), (x, y, strength) => Dot(x, y, color, strength));
             for (var line = 0; run.Underline && line < Math.Max(1, (int)Round(run.Size / 14)); line++)
             {
                 for (var x = Math.Max(0, (int)run.X); x < Math.Min(width, run.X + run.Width); x++)

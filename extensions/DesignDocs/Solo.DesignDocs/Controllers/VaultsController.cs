@@ -166,7 +166,7 @@ public sealed class VaultsController(DesignDocsDbContext db, ISoloQuery query, I
         if(!long.TryParse(r.Seq,out var seq)||seq<0||r.Headings is null||r.Headings.Count>10000||r.Headings.Any(h=>h.Text.Length>1000||h.Slug.Length>1000||h.Level is <1 or >6)) return BadRequest();
         var v=await Lock(projectId,vaultId,ct); if(v is null) return NotFound();if(v.IsClosed) return Closed();
         var n=await db.Notes.SingleOrDefaultAsync(n=>n.Id==id&&n.VaultId==vaultId,ct);if(n is null) return NotFound();
-        var maximum=await db.DocUpdates.Where(u=>u.DocumentId==id).MaxAsync(u=>(long?)u.Seq,ct)??0;
+        var maximum=await db.DocUpdates.Of(id,sketch:false).MaxAsync(u=>(long?)u.Seq,ct)??0;
         if(seq>maximum) return BadRequest();
         if(seq<n.MarkdownSeq) return NoContent();
         n.Markdown=r.Markdown;n.Headings=JsonSerializer.Serialize(r.Headings);n.MarkdownSeq=seq;

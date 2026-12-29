@@ -94,6 +94,7 @@ Update the server first, and then its extensions. The database is upgraded on th
 - A project's owners can create and delete its roadmaps, not only a super admin.
 
 #### Design Docs (1.9.0)
+- A security fix to how documents created offline are checked. It affects earlier versions too, so update when you can.
 - Endpoints for reading design docs from outside the editor: a project's notes by path, a search over names and text, and a note's text in pieces. The Solo AI extension uses them.
 - An endpoint for the picture behind an embed in a note: an image or concept art as it is stored, and a sketch drawn on the server exactly as its preview is, on white paper.
 - Concept art: keep a drawing's own file in a note, from Photoshop, Procreate, Clip Studio Paint, Krita, Affinity or any other app, up to the instance's file limit. **Add image or art** uploads it and shows its picture in the note, where it stacks, opens and moves as an image does. The viewer downloads the original, replaces it with a newer one and lists its versions; the ten before the current one are kept, and any of them can be made current again. Everyone with the note open sees a replacement at once. If two people replace the same version, both files are kept and either can be chosen. The art keeps its title through every replacement, and downloads are named after it. In the web client, the desktop app, and the app for iPhone, iPad and Mac. It needs file storage, which a super admin turns on.

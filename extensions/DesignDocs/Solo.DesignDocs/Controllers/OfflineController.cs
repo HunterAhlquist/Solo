@@ -40,7 +40,7 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
         var notes=await db.Notes.AsNoTracking().Where(n=>n.VaultId==vaultId).ToListAsync(ct);
         var sketches=await db.Sketches.AsNoTracking().Where(s=>s.VaultId==vaultId).ToListAsync(ct);
         var ids=notes.Select(n=>n.Id).Concat(sketches.Select(s=>s.Id)).ToArray();
-        var clocks=await db.DocUpdates.Where(u=>ids.Contains(u.DocumentId)).GroupBy(u=>u.DocumentId).Select(g=>new{Id=g.Key,Seq=g.Max(u=>u.Seq)}).ToDictionaryAsync(x=>x.Id,x=>x.Seq.ToString(),ct);
+        var clocks=await db.DocUpdates.Of(notes.Select(n=>n.Id).ToArray(),sketches.Select(s=>s.Id).ToArray()).GroupBy(u=>u.DocumentId).Select(g=>new{Id=g.Key,Seq=g.Max(u=>u.Seq)}).ToDictionaryAsync(x=>x.Id,x=>x.Seq.ToString(),ct);
         foreach(var id in ids)clocks.TryAdd(id,"0");
         var tree=new TreeDto(VaultsController.Dto(v),await db.Folders.Where(f=>f.VaultId==vaultId).Select(f=>new FolderDto(f.Id,f.ParentId,f.Name,f.Version)).ToListAsync(ct),notes.Select(VaultsController.Dto).ToArray());
         var images=(await db.Images.AsNoTracking().Where(i=>i.VaultId==vaultId).Select(i=>new DocImage{Id=i.Id,Path=i.Path,ContentType=i.ContentType,Width=i.Width,Height=i.Height,Bytes=i.Bytes,Version=i.Version}).ToListAsync(ct)).Select(Dto).ToArray();
@@ -53,7 +53,7 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
         var v=await ReadVault(projectId,vaultId,ct);if(v is null)return NotFound();
         var note=await db.Notes.AsNoTracking().SingleOrDefaultAsync(n=>n.Id==id&&n.VaultId==vaultId,ct);
         if(note is null&&!await db.Sketches.AnyAsync(s=>s.Id==id&&s.VaultId==vaultId,ct))return NotFound();
-        var rows=db.DocUpdates.AsNoTracking().Where(u=>u.DocumentId==id);var head=await rows.MaxAsync(u=>(long?)u.Seq,ct)??0;
+        var rows=db.DocUpdates.AsNoTracking().Of(id,sketch:note is null);var head=await rows.MaxAsync(u=>(long?)u.Seq,ct)??0;
         var checkpoint=long.TryParse(after,out var n)&&n>=0&&n<=head?n:0;
         return new OfflineDocument(id,head.ToString(),await rows.Where(u=>u.Seq>checkpoint).OrderByDescending(u=>u.IsSnapshot).ThenBy(u=>u.Seq).Select(u=>u.Data).ToListAsync(ct),note?.SeedMarkdown,await rows.CountAsync(u=>!u.IsSnapshot,ct));
     }
@@ -74,7 +74,7 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
             if(sketch is not null)await SketchPreviewChanges.PublishAsync(live,projectId,sketch,ct);
             return Content(receipt.Result,"application/json");
         }
-        var previousSeq=await db.DocUpdates.Where(u=>u.DocumentId==id).MaxAsync(u=>(long?)u.Seq,ct)??0;
+        var previousSeq=await db.DocUpdates.Of(id,sketch is not null).MaxAsync(u=>(long?)u.Seq,ct)??0;
         var previousVersion=sketch?.Version;
         if(note?.SeedMarkdown is {} seed){
             if(r.SeedMarkdown!=seed)return Conflict(new{title="Download the current note before editing"});
@@ -99,7 +99,7 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
         var note=await db.Notes.SingleOrDefaultAsync(n=>n.Id==id&&n.VaultId==vaultId,ct);
         var sketch=note is null?await db.Sketches.SingleOrDefaultAsync(s=>s.Id==id&&s.VaultId==vaultId,ct):null;
         if(note is null&&sketch is null)return NotFound();
-        var rows=await db.DocUpdates.Where(u=>u.DocumentId==id).ToListAsync(ct);
+        var rows=await db.DocUpdates.Of(id,sketch is not null).ToListAsync(ct);
         if(rows.Any(u=>u.IsSnapshot&&u.ThroughSeq>=through))return new JsonResult(true);
         if(!rows.Any(u=>u.Seq==through))return Conflict();
         db.RemoveRange(rows.Where(u=>u.Seq<=through||u.IsSnapshot&&u.ThroughSeq<=through));
@@ -148,7 +148,7 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
                 await db.SaveChangesAsync(ct);if(r.Action!="delete")result=new FolderDto(f.Id,f.ParentId,f.Name,f.Version);
             }else{
                 var n=await db.Notes.SingleOrDefaultAsync(n=>n.Id==r.TargetId&&n.VaultId==vaultId,ct);
-                if(r.Action=="create"){if(n is not null||await db.Notes.AnyAsync(x=>x.Id==r.TargetId,ct))return Conflict();n=new(){Id=r.TargetId,VaultId=vaultId,FolderId=r.ParentId,Name=await Name("note",r.Name!,r.ParentId,vaultId,ct)};db.Add(n);}
+                if(r.Action=="create"){if(n is not null||await DocumentExists(r.TargetId,ct))return Conflict();n=new(){Id=r.TargetId,VaultId=vaultId,FolderId=r.ParentId,Name=await Name("note",r.Name!,r.ParentId,vaultId,ct)};db.Add(n);}
                 else{
                     if(n is null)return NotFound();if(n.Version!=r.Version&&(r.Action=="delete"||n.Name!=r.BaseName||n.FolderId!=r.BaseParentId))return Conflict(new{title="Note changed elsewhere"});
                     if(r.Action=="delete"){deletedDocs=await db.Sketches.Where(s=>s.NoteId==n.Id).Select(s=>s.Id).ToListAsync(ct);deletedDocs.Add(n.Id);db.Remove(n);}
@@ -160,7 +160,7 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
             var s=await db.Sketches.SingleOrDefaultAsync(s=>s.Id==r.TargetId&&s.VaultId==vaultId,ct);
             previousName=s?.Name;
             if(r.Action=="create"){
-                if(s is not null||await db.Sketches.AnyAsync(x=>x.Id==r.TargetId,ct))return Conflict();
+                if(s is not null||await DocumentExists(r.TargetId,ct))return Conflict();
                 if(!await db.Notes.AnyAsync(n=>n.Id==r.NoteId&&n.VaultId==vaultId,ct))return Conflict(new{title="The owning note no longer exists"});
                 s=new(){Id=r.TargetId,VaultId=vaultId,NoteId=r.NoteId!.Value,Name=await Name("sketch",r.Name!,r.NoteId,vaultId,ct)};db.Add(s);
             }else{
@@ -202,6 +202,8 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
         foreach(var id in deletedDocs)await live.PublishAsync(projectId,DocTopics.Doc(id),"deleted",ct:ct);
         return Content(json,"application/json");
     }
+    // A note and a sketch are both documents, with one id between them for their history and their live topic.
+    private async Task<bool> DocumentExists(Guid id,CancellationToken ct)=>await db.Notes.AnyAsync(n=>n.Id==id,ct)||await db.Sketches.AnyAsync(s=>s.Id==id,ct);
     private async Task<bool> DeletionUnchanged(Guid vaultId,OfflineCommand command,CancellationToken ct)
     {
         var folders=await db.Folders.Where(f=>f.VaultId==vaultId).ToListAsync(ct);
@@ -219,8 +221,9 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
         foreach(var n in notes.Where(n=>command.Entity=="vault"||command.Entity=="folder"&&n.FolderId is {} p&&ids.Contains(p)||command.Entity=="note"&&n.Id==command.TargetId))versions[n.Id]=n.Version;
         foreach(var s in sketches.Where(s=>versions.ContainsKey(s.NoteId)||command.Entity=="sketch"&&s.Id==command.TargetId))versions[s.Id]=s.Version;
         if(versions.Count!=command.BaseVersions!.Count||versions.Any(v=>!command.BaseVersions.TryGetValue(v.Key,out var expected)||expected!=v.Value))return false;
-        var documentIds=notes.Where(n=>versions.ContainsKey(n.Id)).Select(n=>n.Id).Concat(sketches.Where(s=>versions.ContainsKey(s.Id)).Select(s=>s.Id)).ToArray();
-        var clocks=await db.DocUpdates.Where(u=>documentIds.Contains(u.DocumentId)).GroupBy(u=>u.DocumentId).Select(g=>new{Id=g.Key,Seq=g.Max(u=>u.Seq)}).ToDictionaryAsync(x=>x.Id,x=>x.Seq.ToString(),ct);
+        var noteIds=notes.Where(n=>versions.ContainsKey(n.Id)).Select(n=>n.Id).ToArray();var sketchIds=sketches.Where(s=>versions.ContainsKey(s.Id)).Select(s=>s.Id).ToArray();
+        var documentIds=noteIds.Concat(sketchIds).ToArray();
+        var clocks=await db.DocUpdates.Of(noteIds,sketchIds).GroupBy(u=>u.DocumentId).Select(g=>new{Id=g.Key,Seq=g.Max(u=>u.Seq)}).ToDictionaryAsync(x=>x.Id,x=>x.Seq.ToString(),ct);
         return command.BaseDocuments is not null&&documentIds.All(id=>command.BaseDocuments.TryGetValue(id,out var expected)&&expected==clocks.GetValueOrDefault(id,"0"));
     }
     private async Task<List<Guid>> DocumentIds(Guid vaultId,CancellationToken ct,Guid? folderId=null)

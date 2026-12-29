@@ -38,8 +38,17 @@ function written(){
     const doc=new Y.Doc();doc.clientID=9;const box=new Y.Map(),words=new Y.Text();words.insert(0,'Boss arena');words.format(0,4,{bold:true,ink:'red'});words.insert(10,'\n竜の巣');
     box.set('x',60);box.set('y',500);box.set('fontSize',24);box.set('ink','blue');box.set('text',words);doc.getMap('texts').set('t1',box);return text(Y.encodeStateAsUpdate(doc));
 }
+// What nobody draws, but anyone who can write to a sketch can send: a moved stroke that is its own moved
+// part, more boxes in boxes than a stack is deep, a stroke that is nothing, and a page called "constructor".
+function hostile(){
+    const make=(id,fill)=>{const doc=new Y.Doc();doc.clientID=id;doc.transact(()=>fill(doc));return text(Y.encodeStateAsUpdate(doc));};
+    let deep=[];for(let i=0;i<5000;i++)deep=[deep];
+    return {cycle:make(11,doc=>{const part={id:'p',relocates:'a'};doc.getMap('cuts').set('a',{placement:'p',moved:[part],stationary:[]});doc.getArray('ops').push([part]);}),
+        deep:make(12,doc=>doc.getMap('meta').set('x',deep)),nothing:make(13,doc=>doc.getArray('ops').push([null])),
+        page:make(14,doc=>{doc.getMap('meta').set('pageSize','constructor');doc.getMap('meta').set('orientation','landscape');})};
+}
 
-if(process.env.SOLO_WRITE_FIXTURE){const updates=drawn();await writeFile(file,JSON.stringify({updates,...ink(updates),words:written()},null,1)+'\n');}
+if(process.env.SOLO_WRITE_FIXTURE){const updates=drawn();await writeFile(file,JSON.stringify({updates,...ink(updates),words:written(),hostile:hostile()},null,1)+'\n');}
 const fixture=JSON.parse(await readFile(file,'utf8'));
 
 test('the drawing both rasterizers are tested with still looks as it did',()=>assert.deepEqual(ink(fixture.updates),{width:fixture.width,height:fixture.height,ink:fixture.ink}));
@@ -51,4 +60,13 @@ test('a sketch is read for the server with its page, its strokes and its text',(
     assert.ok(page.strokes.every(s=>s.points.length%3===0));
     assert.equal(page.texts[0].text,'Boss arena\n竜の巣');
     assert.deepEqual(page.texts[0].runs.map(r=>[r.text,r.x,r.bold,r.ink]),[['Boss',60,true,2],[' arena',108,false,3],['竜の巣',60,false,3]]);
+});
+test('a sketch that says more than fits a page is cut there, and one of nonsense is still a page',()=>{
+    const read=fill=>{const doc=new Y.Doc(),box=new Y.Map(),words=new Y.Text();doc.getMap('texts').set('t',box);box.set('x',0);box.set('y',0);box.set('text',words);fill(box,words);
+        return JSON.parse(readSketch([Y.encodeStateAsUpdate(doc)],'{}',(text,size)=>text.length*size/2)).texts[0];};
+    const long=read((box,words)=>{words.insert(0,'W'.repeat(100_000));words.format(0,50_000,{bold:true});});
+    assert.equal(long.text.length,20_000);assert.ok(long.text.endsWith('…'));assert.equal(long.runs.length,1);
+    const odd=read((box,words)=>{words.insert(0,'odd');box.set('fontSize','large');box.set('ink','__proto__');});
+    assert.deepEqual(odd.runs.map(r=>[r.size,r.ink]),[[16,1]]);
+    assert.deepEqual(pageSize({pageSize:'constructor',orientation:'landscape'}),[842,595]);
 });

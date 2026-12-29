@@ -34,7 +34,7 @@ public sealed class DocumentRelay(DesignDocsDbContext db,RelayState memory,ISolo
         var writer=!vault.IsClosed&&(m.Sender.IsProjectOwner||m.Sender.Role==ProjectRole.ReadWrite);
         async Task Refuse(string reason)=>await reply.ToSenderAsync("refused",DocProtocol.Serialize(new {r.Id,reason}),ct);
         if(m.Kind=="sync") {
-            var history=db.DocUpdates.AsNoTracking().Where(u=>u.DocumentId==id);
+            var history=db.DocUpdates.AsNoTracking().Of(id,sketch is not null);
             var head=await history.MaxAsync(u=>(long?)u.Seq,ct)??0;
             if(note?.SeedMarkdown is {} seed&&head==0) {
                 if(!writer){await reply.ToSenderAsync("unseeded",DocProtocol.Serialize(new {markdown=seed}),ct);return;}
@@ -72,20 +72,20 @@ public sealed class DocumentRelay(DesignDocsDbContext db,RelayState memory,ISolo
             var data=Convert.FromBase64String(encoded);if(data.Length==0)throw new FormatException();
             if(m.Kind is "compact" or "compact-part") {
                 if(!long.TryParse(r.UptoSeq,out var upto)||upto<=0)return;
-                var rows=await db.DocUpdates.Where(u=>u.DocumentId==id).ToListAsync(ct);
+                var rows=await db.DocUpdates.Of(id,sketch is not null).ToListAsync(ct);
                 var current=rows.Where(u=>u.IsSnapshot).Max(u=>(long?)u.ThroughSeq)??0;
                 if(upto<=current||!rows.Any(u=>u.Seq==upto))return;
                 db.RemoveRange(rows.Where(u=>u.Seq<=upto || u.IsSnapshot && u.ThroughSeq<=upto));
                 db.Add(new DocUpdate {DocumentId=id,NoteId=note?.Id,SketchId=sketch?.Id,IsSnapshot=true,ThroughSeq=upto,Data=data,UserId=m.Sender.UserId});
                 await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);return;
             }
-            var accepted=await db.DocUpdates.AsNoTracking().SingleOrDefaultAsync(u=>u.DocumentId==id&&u.ClientUpdateId==r.Id,ct);
+            var accepted=await db.DocUpdates.AsNoTracking().Of(id,sketch is not null).SingleOrDefaultAsync(u=>u.ClientUpdateId==r.Id,ct);
             if(accepted is not null){
                 if(!accepted.Data.AsSpan().SequenceEqual(data)){await Refuse("invalid-id");return;}
                 await tx.CommitAsync(ct);await reply.ToSenderAsync("ack",DocProtocol.Serialize(new {r.Id,seq=accepted.Seq.ToString()}),ct);return;
             }
             if(r.SeedToken is {} token&&note?.SeededByToken==token) {
-                var seq=await db.DocUpdates.Where(u=>u.DocumentId==id).MaxAsync(u=>(long?)u.Seq,ct)??0;
+                var seq=await db.DocUpdates.Of(id,sketch is not null).MaxAsync(u=>(long?)u.Seq,ct)??0;
                 await reply.ToSenderAsync("ack",DocProtocol.Serialize(new {r.Id,seq=seq.ToString()}),ct);return;
             }
             if(r.SeedToken is not null&&(note?.SeedMarkdown is null||!memory.HoldsSeed(id,m.Sender.ConnectionId,r.SeedToken.Value))) {await Refuse("seed-expired");return;}
