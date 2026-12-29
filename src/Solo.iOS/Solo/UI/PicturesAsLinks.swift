@@ -33,14 +33,9 @@ nonisolated enum PicturesAsLinks {
         }
 
         mutating func visitImage(_ image: Markdown.Image) {
-            // One that was only written about, with a backslash before it, comes first now and then.
-            while let mark = rest.range(of: "![") {
-                let escaped = rest[..<mark.lowerBound].reversed().prefix { $0 == "\\" }.count % 2 == 1
-                done += rest[..<mark.lowerBound]
-                rest = rest[mark.upperBound...]
-                if !escaped { break }
-                done += "!["
-            }
+            guard let mark = mark(of: image) else { return }
+            done += rest[..<mark.lowerBound]
+            rest = rest[mark.upperBound...]
             let label = image.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
             let source = image.source ?? ""
             if isInLink(image), let end = end(of: image) {
@@ -52,11 +47,48 @@ nonisolated enum PicturesAsLinks {
             }
         }
 
-        /// Where the picture that has just begun is over: after the address, and what may be said of it.
+        /// Where a picture begins. The same marks come before it now and then as no more than words, with
+        /// a backslash or with nothing after them that makes a picture of them.
+        private func mark(of image: Markdown.Image) -> Range<Substring.Index>? {
+            let marks = rest.ranges(of: "![").filter { mark in
+                rest[..<mark.lowerBound].reversed().prefix { $0 == "\\" }.count.isMultiple(of: 2)
+            }
+            let plainly = "\(image.plainText)](\(image.source ?? "")"
+            return marks.first { mark in
+                guard marks.count > 1, !rest[mark.upperBound...].hasPrefix(plainly) else { return true }
+                // The parser's to say again, of what is left from there on.
+                var first: (any Markup)? = Document(parsing: String(rest[mark.lowerBound...]))
+                while let one = first {
+                    if let found = one as? Markdown.Image { return found.source == image.source && found.plainText == image.plainText }
+                    first = one.child(at: 0)
+                }
+                return false
+            } ?? marks.first
+        }
+
+        /// Where the picture that has just begun is over: after its address and what may be said of it, or
+        /// after the name of an address that is given somewhere else.
         private func end(of image: Markdown.Image) -> Substring.Index? {
-            guard let source = image.source, let address = rest.range(of: source),
-                  let close = rest[address.upperBound...].prefixMatch(of: /[^)"']*(?:"[^"]*"|'[^']*')?\s*\)/) else { return nil }
-            return close.range.upperBound
+            var depth = 0, escaped = false
+            let label = rest.firstIndex { letter in
+                if escaped { escaped = false; return false }
+                switch letter {
+                case "\\": escaped = true
+                case "[": depth += 1
+                case "]" where depth == 0: return true
+                case "]": depth -= 1
+                default: break
+                }
+                return false
+            }
+            guard let label, let source = image.source else { return nil }
+            let after = rest[rest.index(after: label)...]
+            guard after.first == "(" else {
+                return after.prefixMatch(of: /\[[^\]]*\]/)?.range.upperBound ?? after.startIndex
+            }
+            guard let opened = after.prefixMatch(of: /\(\s*<?/), after[opened.range.upperBound...].hasPrefix(source) else { return nil }
+            let address = after.index(opened.range.upperBound, offsetBy: source.count)
+            return after[address...].prefixMatch(of: /\s*>?\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^)\\])*\))?\s*\)/)?.range.upperBound
         }
 
         private func isInLink(_ markup: any Markup) -> Bool {

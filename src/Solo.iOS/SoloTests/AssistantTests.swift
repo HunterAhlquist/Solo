@@ -321,6 +321,11 @@ import Testing
     /// With its tab or its button gone from the window, the face has nowhere to go home to.
     @Test func whatItCameOutOfCanGo() async {
         await chat.load(installed: true)
+        // At once, before the face has set off.
+        chat.open()
+        chat.putAway()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!chat.face.isOut && !chat.isOpen)
         chat.open()
         await until { chat.face.isOut }
         chat.putAway()
@@ -391,6 +396,21 @@ import Testing
         chat.send()
         await until { instance.steered.count == 2 }
         #expect(instance.steered == ["only mine", "and this"])
+        chat.end()
+    }
+
+    @Test func aChatDeletedWhileItIsBeingOpenedDoesNotOpen() async {
+        let one = AssistantConversation(id: UUID(), title: "Before", lastMessageAt: .now)
+        instance.past = [one]
+        instance.opensSlowly = true
+        chat.open()
+        chat.remember()
+        let opening = Task { await chat.recall(one) }
+        await until { instance.opening.count == 1 }
+        await chat.forget(one)
+        instance.opening[0].resume()
+        await opening.value
+        #expect(chat.conversation == nil && chat.turns.isEmpty && chat.remembering)
         chat.end()
     }
 
@@ -600,6 +620,14 @@ import Testing
         ("Write `![x](u.png)` for ![x](u.png)", "Write `![x](u.png)` for [x](u.png)"),
         ("Not \\![x] but ![x](u.png)", "Not \\![x] but [x](u.png)"),
         ("Wow![1] and ![", "Wow![1] and !["),
+        // The address is somewhere else, with something said of it, and more in between.
+        ("[![x][d]](https://b.example)\n\nMiddle.\n\n[d]: u.png (Big)", "[x](https://b.example)\n\nMiddle.\n\n[d]: u.png (Big)"),
+        ("[![d]](https://b.example) (so)\n\n[d]: u.png", "[d](https://b.example) (so)\n\n[d]: u.png"),
+        ("[![x](<u.png> (Big))](https://b.example)", "[x](https://b.example)"),
+        // The marks come first with nothing to make a picture of them.
+        ("Wow![1] and ![x](u.png)", "Wow![1] and [x](u.png)"),
+        ("Wow![1] and ![A *big* x](u.png), ![y](v.png)", "Wow![1] and [A *big* x](u.png), [y](v.png)"),
+        ("Wow![1] and ![x][d]\n\n[d]: u.png", "Wow![1] and [x][d]\n\n[d]: u.png"),
     ])
     func aPictureIsALinkAndCodeIsNot(text: String, shown: String) {
         #expect(PicturesAsLinks.rewrite(text) == shown)

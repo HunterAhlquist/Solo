@@ -182,6 +182,8 @@ extension APIClient: AssistantServing {}
     @ObservationIgnored private var greetingNumber = 0
     /// Which earlier chat is being opened. One that comes after something else was done is let go.
     @ObservationIgnored private var recalls = 0
+    /// The earlier one that was last chosen to be opened.
+    @ObservationIgnored private var recalling: UUID?
     @ObservationIgnored private var asking: Task<Void, Never>?
 
     // Of the answer being given.
@@ -239,6 +241,8 @@ extension APIClient: AssistantServing {}
         isOpen = true
         if !busy { face.mood.set(.smile) }
         Task {
+            // Put away again before this had its turn, it stays where it is.
+            guard isOpen else { return }
             await face.go(to: .chat)
             guard isOpen, !busy, !remembering else { return }
             if turns.isEmpty, greeting == nil { await greet() } else if face.mood.now == .smile { face.mood.set(.idle) }
@@ -293,7 +297,7 @@ extension APIClient: AssistantServing {}
         (past, pastProblem) = (nil, nil)
         face.mood.set(.remembering)
         remembering = true
-        Task { await face.go(to: .history) }
+        Task { if isOpen, remembering { await face.go(to: .history) } }
         Task {
             do {
                 past = try await server.assistantConversations()
@@ -308,12 +312,13 @@ extension APIClient: AssistantServing {}
         remembering = false
         recalls += 1
         face.mood.set(.idle)
-        Task { await face.go(to: .chat) }
+        Task { if isOpen, !remembering { await face.go(to: .chat) } }
         if turns.isEmpty, greeting == nil { Task { await greet() } }
     }
 
     func recall(_ one: AssistantConversation) async {
         recalls += 1
+        recalling = one.id
         let mine = recalls
         do {
             let found = try await server.assistantConversation(one.id)
@@ -346,6 +351,8 @@ extension APIClient: AssistantServing {}
             return
         }
         past?.removeAll { $0.id == one.id }
+        // It may still be on its way here from before it was gone.
+        if recalling == one.id { recalls += 1 }
         // Opened again while it was being deleted.
         if one.id == conversation, !busy {
             (conversation, turns) = (nil, [])
@@ -385,7 +392,8 @@ extension APIClient: AssistantServing {}
             hurry = true
         } else if taken {
             // Until then it waits with the rest, which are sent when the instance has the question.
-            Task { await steer(text) }
+            // For the answer that is being made now, whichever is by the time this is sent.
+            Task { [conversation, answering] in await steer(text, conversation, answering) }
         }
     }
 
@@ -396,7 +404,7 @@ extension APIClient: AssistantServing {}
         hearing?.cancel()
     }
 
-    private func steer(_ text: String) async {
+    private func steer(_ text: String, _ conversation: UUID?, _ answering: UUID?) async {
         guard let conversation else { return }
         // Refused, it is too late for this answer: it stays where it is, and is asked when this one ends.
         try? await server.assistantSteer(conversation, answer: answering, text)
@@ -472,7 +480,7 @@ extension APIClient: AssistantServing {}
                 if event.type == "started" {
                     (conversation, answering, taken) = (event.conversationId, event.messageId, true)
                     // What was added before there was anything to add it to.
-                    for early in waiting { await steer(early.text) }
+                    for early in waiting { await steer(early.text, conversation, answering) }
                 }
                 telling.yield(event)
             }

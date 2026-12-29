@@ -387,7 +387,7 @@ private struct AssistantPanel: View {
                     .fill(.clear)
                     .glassEffect(.regular, in: .circle)
                     .frame(width: CGFloat(dot.0), height: CGFloat(dot.0))
-                    .scaleEffect(chat.remembering && shown ? 1 : 0.01)
+                    .scaleEffect(chat.remembering && shown || reduceMotion ? 1 : 0.01)
                     .opacity(chat.remembering && shown ? 1 : 0)
                     .animation(reduceMotion ? nil : .bouncy(duration: 0.4).delay(chat.remembering ? 0.12 + Double(index) * 0.09 : 0), value: chat.remembering)
                     .padding(.trailing, CGFloat(dot.1))

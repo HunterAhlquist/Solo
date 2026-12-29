@@ -429,7 +429,6 @@ private struct TabShell: View {
         }
         // Come to from a window that had been wider, with the chat open over its page.
         .onAppear { if session.assistant.isOpen { navigator.tab = .assistant } }
-        .onDisappear { navigator.inboxIsPage = false }
     }
 
     private var tabs: some View {
@@ -501,6 +500,13 @@ private struct SplitShell: View {
             .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 360)
         } detail: {
             SectionStack(tab: session.shownTab == .assistant ? navigator.before : session.shownTab)
+        }
+        // Said by the shell that comes, and not by the one that goes: when the day changes a shell
+        // gives way to another of its own kind, and is gone only after that one has said its part.
+        .onAppear { navigator.inboxIsPage = false }
+        // Out of reach there is nobody to ask, and no button for the face to go home to.
+        .onChange(of: session.offlineMode) { _, offline in
+            if offline { session.assistant.putAway() }
         }
         // A section on a phone, and here a chat over the section that was showing.
         .onChange(of: navigator.tab, initial: true) { _, tab in
