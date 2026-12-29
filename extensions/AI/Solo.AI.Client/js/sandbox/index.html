@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>The assistant's face</title>
+<link rel="stylesheet" href="/content/assistant.css">
+<style>
+:root{--solo-appbar-bottom:70px;--mud-palette-primary:#fff600;--mud-palette-primary-text:#000;--mud-palette-surface:#101010;--mud-palette-background:#000;--bar:#000;--bar-text:#fff600;--mud-palette-text-primary:#fff;--mud-palette-text-secondary:#b0b0a0;--mud-palette-text-disabled:#6f6f64;--mud-palette-lines-default:#fff60040;--mud-palette-lines-inputs:#fff60059;--mud-palette-divider:#fff60040;--mud-palette-divider-light:#fff60026;--mud-palette-error:#ff5252}
+:root.light{--mud-palette-primary:#df6610;--mud-palette-primary-text:#fff;--mud-palette-surface:#fffdfa;--mud-palette-background:#fdf9f3;--bar:#17160f;--bar-text:#ffe000;--mud-palette-text-primary:#231d16;--mud-palette-text-secondary:#5b4f42;--mud-palette-text-disabled:#8f8375;--mud-palette-lines-default:#dccfbb;--mud-palette-lines-inputs:#c3b199;--mud-palette-divider:#e4d9c9;--mud-palette-divider-light:#eee6da;--mud-palette-error:#b3261e}
+body{margin:0;min-height:100vh;background:var(--mud-palette-background);color:var(--mud-palette-text-primary);font:16px "Courier New",monospace}
+header{position:fixed;inset:0 0 auto;height:70px;background:var(--bar);color:var(--bar-text);display:flex;align-items:center;gap:6px;padding:0 18px;z-index:10;box-shadow:0 1px 6px #0006}
+header b{flex:1;font-size:1.4rem}header>button{all:unset;cursor:pointer;width:48px;height:48px;display:grid;place-items:center;border-radius:50%}header>button:hover{background:#fff2}
+header>button:focus-visible{outline:2px solid currentColor}
+main{padding:100px 28px;max-width:560px}main p,main label{color:var(--mud-palette-text-secondary)}
+main button,main select{font:inherit;color:inherit;background:var(--mud-palette-surface);border:1px solid var(--mud-palette-lines-inputs);border-radius:8px;padding:8px 12px;margin:0 8px 8px 0;cursor:pointer}
+</style></head><body>
+<header><b>Solo</b>
+<button id="face" aria-label="Assistant"><span class="assistant-button__mark" data-face-mark></span></button>
+<button aria-label="Cloud"><svg width="24" height="24" fill="currentColor"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg></button>
+<button aria-label="Notifications"><svg width="24" height="24" fill="currentColor"><path d="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/></svg></button>
+<div class="assistant" id="panel" data-view="chat">
+ <div class="assistant__stage">
+  <section class="assistant__bubble" data-bubble><svg class="assistant__shape" aria-hidden="true"><path data-bubble-line /></svg>
+   <div class="assistant__page assistant__page--chat" data-transcript><div class="assistant__words" id="words"></div></div>
+   <div class="assistant__page assistant__page--history"><div class="assistant__title">History</div><div id="past"></div></div></section>
+  <div class="assistant__side"><button class="assistant__round" id="new" title="New chat" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg></button><button class="assistant__round" id="history" title="History"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6a7 7 0 1 1 2.06 4.94l-1.42 1.42A9 9 0 1 0 13 3zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8z"/></svg></button><button class="assistant__round" id="close" data-close title="Close"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></div>
+  <div class="assistant__dots" aria-hidden="true"><span style="--after:120ms"></span><span style="--after:210ms"></span><span style="--after:300ms"></span></div>
+  <button class="assistant__round assistant__back" id="back" data-back title="Back"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+  <div class="assistant__face" data-face-slot="chat"></div><div class="assistant__face" data-face-slot="history"></div>
+ </div>
+ <form class="assistant__entry" id="entry"><div><label class="assistant__box"><textarea rows="1" placeholder="Type a response" aria-label="Type a response"></textarea></label><div class="assistant__send"><button class="assistant__round" id="send" title="Send"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path /></svg></button></div></div></form>
+ <canvas class="assistant__solid" data-face-solid></canvas><div class="assistant__flat" data-face-flat></div>
+</div></header>
+<main><p>The real script and stylesheet with made-up answers. Click the face in the bar. Drag it once it is out. Send anything.</p>
+<p><button id="scheme">Light or dark</button><button id="think">Think until I press it again</button></p>
+<p><label>Flight time <select id="pace"><option value="1">1.7 s, as in the native app</option><option value=".8">1.36 s</option><option value=".6">1.02 s</option><option value="4">Slow, to look at it</option></select></label></p></main>
+<script type="module" src="sandbox.js"></script></body></html>

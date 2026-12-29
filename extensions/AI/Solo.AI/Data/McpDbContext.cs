@@ -29,9 +29,57 @@ public sealed class McpDbContext(DbContextOptions<McpDbContext> options) : DbCon
 
     public DbSet<McpAuditAttribution> AuditAttributions => Set<McpAuditAttribution>();
 
+    public DbSet<AssistantSettings> AssistantSettings => Set<AssistantSettings>();
+
+    public DbSet<AssistantConversation> AssistantConversations => Set<AssistantConversation>();
+
+    public DbSet<AssistantMessage> AssistantMessages => Set<AssistantMessage>();
+
+    public DbSet<AssistantUsage> AssistantUsage => Set<AssistantUsage>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema(Schema);
+
+        modelBuilder.Entity<AssistantSettings>(e =>
+        {
+            e.ToTable("AssistantSettings");
+            e.Property(s => s.Id).ValueGeneratedNever();
+            e.Property(s => s.Provider).HasConversion<string>().HasMaxLength(20);
+            e.Property(s => s.Address).HasMaxLength(500);
+            e.Property(s => s.Model).HasMaxLength(200);
+            e.Property(s => s.Version).IsRowVersion();
+        });
+
+        modelBuilder.Entity<AssistantConversation>(e =>
+        {
+            e.ToTable("AssistantConversations");
+            e.Property(c => c.Title).HasMaxLength(200);
+            e.Property(c => c.Fingerprint).HasMaxLength(64);
+            // History reads one person's, newest first; the cleaner reads the oldest of everyone's.
+            e.HasIndex(c => new { c.UserId, c.LastMessageAt });
+            e.HasIndex(c => c.LastMessageAt);
+            e.HasMany(c => c.Messages).WithOne()
+                .HasForeignKey(m => m.ConversationId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AssistantMessage>(e =>
+        {
+            e.ToTable("AssistantMessages");
+            e.Property(m => m.Parts).HasColumnType("json");
+            e.Property(m => m.Content).HasColumnType("json");
+            e.Property(m => m.Model).HasMaxLength(200);
+            e.Property(m => m.State).HasConversion<string>().HasMaxLength(20);
+            e.Property(m => m.Note).HasMaxLength(1000);
+            e.HasIndex(m => new { m.ConversationId, m.Order }).IsUnique();
+        });
+
+        modelBuilder.Entity<AssistantUsage>(e =>
+        {
+            e.ToTable("AssistantUsage");
+            e.HasKey(u => new { u.UserId, u.Day });
+            e.Ignore(u => u.CountedTokens);
+        });
 
         modelBuilder.Entity<McpAuditAttribution>(e =>
         {

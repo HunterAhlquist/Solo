@@ -1,0 +1,13 @@
+@* Words of an answer. Its own component, so that while one is being said the ones above it aren't drawn again. *@
+@inject ISoloMarkdownRenderer Markdown
+
+<div class="assistant__said">@Markdown.Render(Text, Plain)</div>
+
+@code {
+    // What a model wrote may have been put to it by a task or a note it read. An image would be fetched
+    // without anyone clicking, and its address can carry away what was read.
+    private static readonly SoloMarkdownOptions Plain = new() { Images = false };
+
+    [Parameter, EditorRequired]
+    public string Text { get; set; } = "";
+}

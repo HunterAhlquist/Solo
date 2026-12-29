@@ -90,10 +90,18 @@
     <MSBuild Projects="..\Solo.AI.Client\Solo.AI.Client.csproj" Targets="GetTargetPath">
       <Output TaskParameter="TargetOutputs" ItemName="McpClientAssembly" />
     </MSBuild>
+    <PropertyGroup>
+      <!-- A property first: the result of a transform isn't searched for files. -->
+      <McpOutput>@(McpAssembly->'%(RootDir)%(Directory)')</McpOutput>
+    </PropertyGroup>
     <ItemGroup>
       <McpContent Include="..\Solo.AI\content\**\*" />
+      <!-- The Assistant's providers beside it, less what the host brings: the same line the packaging
+           script draws. A framework library that comes along is passed over by the loader. -->
+      <McpLibrary Include="$(McpOutput)*.dll"
+                  Exclude="$(McpOutput)Solo.*.dll;$(McpOutput)Microsoft.EntityFrameworkCore*.dll;$(McpOutput)Npgsql*.dll" />
     </ItemGroup>
-    <Copy SourceFiles="@(McpAssembly)"
+    <Copy SourceFiles="@(McpAssembly);@(McpLibrary)"
           DestinationFolder="$(OutDir)extension-fixtures\mcp\server" />
     <Copy SourceFiles="@(McpClientAssembly)"
           DestinationFolder="$(OutDir)extension-fixtures\mcp\client" />

@@ -11,8 +11,9 @@ using Microsoft.Extensions.Configuration;
 namespace Solo.AI.Rest;
 
 /// <summary>
-/// Calls Solo's own REST API, over the loopback interface, carrying the MCP
-/// token the request arrived with.
+/// Calls Solo's own REST API, over the loopback interface, carrying the
+/// credential the request arrived with: an MCP token, or for the Assistant the
+/// session of whoever is asking.
 /// </summary>
 /// <remarks>
 /// <para><b>Why an HTTP hop rather than touching the database.</b> Every core
@@ -49,6 +50,9 @@ public sealed class SoloRestClient(
     /// </summary>
     public const string BaseUrlSetting = "Mcp:ApiBaseUrl";
 
+    // What core's SessionCookie looks for before it reads the cookie.
+    private const string WebClientHeader = "X-Solo-Client";
+
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         // Core serializes enums as strings (TaskState, LabelKind); read them back
@@ -78,9 +82,17 @@ public sealed class SoloRestClient(
         {
             request.Headers.TryAddWithoutValidation("Authorization", authorization);
         }
+        else if (http.Request.Headers.TryGetValue(WebClientHeader, out var client) &&
+                 http.Request.Headers.Cookie is { Count: > 0 } cookies)
+        {
+            // The web client has no such header: it signs in with a cookie, which core counts only
+            // beside this one. Only the Assistant is asked from there; MCP itself takes tokens alone.
+            request.Headers.TryAddWithoutValidation(WebClientHeader, client.ToString());
+            request.Headers.TryAddWithoutValidation("Cookie", cookies.ToString());
+        }
 
-        using var client = factory.CreateClient(HttpClientName);
-        using var response = await client.SendAsync(request, ct);
+        using var api = factory.CreateClient(HttpClientName);
+        using var response = await api.SendAsync(request, ct);
         if (!response.IsSuccessStatusCode)
         {
             throw new McpToolException(

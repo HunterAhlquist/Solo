@@ -14,6 +14,21 @@ checkbox through the shared `[TaskDetailExtension]` slot. It appears for tasks
 with an assignee who has active MCP access, and saves through the extension's
 versioned endpoint.
 
+[AssistantEntry.razor](AssistantEntry.razor) is the Assistant's place in the app bar, and
+[AssistantChat.razor](AssistantChat.razor) the chat that opens from it. Blazor decides what is said and when; the
+face and the bubble are JavaScript, in [js/](js): `face/` draws the same picture as the app for iPhone, iPad and Mac
+and moves it by the same numbers, and three.js is loaded only once somebody opens the chat. Without WebGL the face
+stays flat.
+
+```bash
+cd js && npm ci && npm test && npm run build   # writes into ../../Solo.AI/content
+node sandbox/serve.mjs                         # the real face and bubble with made-up answers, on :4174
+```
+
+The picture is `js/assets/SoloGuy.aseprite`, the same file as in `src/Solo.iOS`. A change to one goes in both.
+
+[AssistantSettings.razor](AssistantSettings.razor) is its part of Admin settings.
+
 ## What an extension page gets, and what it brings
 
 Everything ambient comes from the host's service provider: MudBlazor and its

@@ -954,7 +954,9 @@ private extension Route {
         #expect(sheet.width == 16 && sheet.height == 16)
         #expect(sheet.tags["Smile"]?.count == 1 && sheet.tags["Idle"]?.count == 2 && sheet.tags["Talk"]?.count == 2)
         #expect(sheet.tags["Tap"]?.count == 1)
-        #expect(sheet.frames.count == 6 && sheet.frames.allSatisfy { $0.filled.count == 256 && $0.filled.contains(true) })
+        // The last two are the Assistant's, in Solo AI, which has a copy of this drawing.
+        #expect(sheet.tags["Remembering"]?.count == 1 && sheet.tags["Thinking"]?.count == 6)
+        #expect(sheet.frames.count == 13 && sheet.frames.allSatisfy { $0.filled.count == 256 && $0.filled.contains(true) })
         // Each thing it does is a frame of its own, and the second of a pair is not the first.
         let poses: [GuyPose] = [.smile, .idle(blinking: false), .idle(blinking: true), .talk(open: false), .talk(open: true), .tap]
         let frames = poses.map { Guy.frame(for: $0, in: sheet) }

@@ -18,6 +18,8 @@ public sealed class McpApi(ISoloClientApi api)
 
     private const string TokensPath = $"{EndpointPath}/tokens";
 
+    private static readonly string PackageVersion = typeof(McpApi).Assembly.GetName().Version?.ToString(3) ?? "0";
+
     /// <summary>
     /// Absolute URL of the MCP endpoint, for the connection snippets.
     /// </summary>
@@ -29,7 +31,11 @@ public sealed class McpApi(ISoloClientApi api)
     public Uri Endpoint => api.ResolveExternal(EndpointPath);
 
     /// <summary>Absolute URL of a file in this package's <c>content/</c> folder.</summary>
-    public Uri Content(string fileName) => api.Resolve($"api/extensions/mcp/content/{fileName}");
+    /// <remarks>
+    /// With the package's version, so that a page never runs beside the script or the styles of the one
+    /// before: a proxy may keep them, and the desktop app's cache outlives a restart.
+    /// </remarks>
+    public Uri Content(string fileName) => api.Resolve($"api/extensions/mcp/content/{fileName}?v={PackageVersion}");
 
     public Task<McpInfoDto> InfoAsync(CancellationToken ct = default) =>
         api.GetAsync<McpInfoDto>($"{EndpointPath}/info", ct);

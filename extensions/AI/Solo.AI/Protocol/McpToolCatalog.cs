@@ -24,7 +24,7 @@ public sealed partial class McpToolCatalog(SoloRestClient rest, McpPromptCatalog
 {
     public string Instructions => designDocs.Available ? CoreInstructions + DesignDocsInstructions : CoreInstructions;
 
-    private const string DesignDocsInstructions =
+    internal const string DesignDocsInstructions =
         " Design docs say what is meant and why, where tasks say what to do: when a task's text isn't enough, " +
         "look there with search_design_docs. Links of the form /docs/note/… in descriptions and comments are " +
         "notes, which read_design_doc takes as they are.";

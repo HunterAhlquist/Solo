@@ -48,11 +48,13 @@ A variable name uses two underscores between its parts, for example `Auth__Clien
 | `RateLimiting__Api__TokensPerPeriod` | `100` | The number of API requests that a caller gets back in each period. |
 | `RateLimiting__Api__PeriodSeconds` | `10` | The length of that period, in seconds. |
 
-The Solo AI extension adds one setting:
+The Solo AI extension adds these settings:
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `Mcp__ApiBaseUrl` | The listen address | The address at which it reaches the Solo API. |
+| `Mcp__Assistant__ApiKey` | None | The API key for the [Assistant](../guide/assistant.md). When you set it, Solo uses it instead of the key in Admin settings. Set `Mcp__Assistant__ApiKeyAddress` with it. |
+| `Mcp__Assistant__ApiKeyAddress` | None | The address that the key is for, such as `https://api.anthropic.com`. Solo sends the key to this address only. Without it, Solo does not use the key. |
 
 Set `Extensions__ApiBaseUrl` or `Mcp__ApiBaseUrl` only when the container cannot connect to its own listen address.
 

@@ -23,7 +23,10 @@ extension.json      manifest: id "mcp", schema "ext_mcp", both assemblies, nav
 Auth/               the solomcp_ token, its authentication scheme, and the
                     startup filter that runs the scheme before core resolves
                     the user
-Controllers/        POST /api/ext/mcp (protocol), /api/ext/mcp/tokens (management)
+Assistant/          the chat in the app bar: providers, the loop that answers, its
+                    read-only tools, the key
+Controllers/        POST /api/ext/mcp (protocol), /api/ext/mcp/tokens (management),
+                    /api/ext/mcp/assistant (chats, and its settings)
 Data/               McpDbContext + its migrations, in schema ext_mcp
 Protocol/           JSON-RPC dispatch, the tool catalog and the prompt catalog
 Skills/             the workflow guides, embedded in the assembly and served
@@ -57,6 +60,22 @@ tools make would arrive anonymous. The alternative was reaching into core's OIDC
 options to chain their forward selector, which couples this package to core's
 scheme configuration for no gain.
 
+## The Assistant
+
+A model this instance has a key to, asked by a person signed in to the app. It has MCP's read-only tools and no
+others ([AssistantTools.cs](Assistant/AssistantTools.cs) lists them by name), and calls them with the session of
+whoever asked, so it reads what they can read. An MCP token can't use it.
+
+- **One request is one answer.** `POST assistant/ask` streams it as server-sent events, and closing the connection
+  stops it. What was said by then is saved. `POST assistant/steer` adds to a question while it is being answered.
+- **Each provider's own library**, behind `IChatClient`. What differs between them is in
+  [ModelClients.cs](Assistant/ModelClients.cs). They ship in the package, which is why it is larger than the others.
+- **A key belongs to an address.** Changing the address drops the stored key, and one in the environment
+  (`Mcp__Assistant__ApiKey`) has to say which address it is for.
+- **Excluded projects are refused before a call is made**, not by asking the model to leave them alone.
+- Conversations are kept as the provider's own messages, in `json` columns: `jsonb` would reorder the properties
+  that say what kind of content follows.
+
 ## Building the package
 
 ```bash
@@ -64,7 +83,8 @@ build/pack-ai-extension.sh
 ```
 
 Produces `artifacts/solo-mcp-<version>.zip`: `extension.json`,
-`server/Solo.AI.dll`, `client/Solo.AI.Client.dll` and `content/`. Nothing
+`server/Solo.AI.dll` with the Assistant's providers beside it,
+`client/Solo.AI.Client.dll` and `content/`, for which it needs Node. Nothing
 else — the host provides `Solo.Shared`, `Solo.Extensibility`, MudBlazor and the
 framework, on both sides. The script refuses to run if the manifest and either
 csproj disagree about the version; bump all three together.
