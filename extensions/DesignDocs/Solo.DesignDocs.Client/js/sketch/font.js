@@ -9,8 +9,9 @@
 // geometry this file had before runs existed, which is what keeps existing
 // sketches rendering unchanged.
 const MIN=8,MAX=64;
-export function textSize(box){return Math.max(MIN,Math.min(MAX,box.fontSize??(box.scale??2)*8));}
-export function runSize(run,base){return Math.max(MIN,Math.min(MAX,run.size??base));}
+const within=(size,otherwise)=>Number.isNaN(Number(size))?otherwise:Math.max(MIN,Math.min(MAX,size));
+export function textSize(box){return within(box.fontSize??(box.scale??2)*8,16);}
+export function runSize(run,base){return within(run.size??base,base);}
 export function runFont(run,family){return `${run.italic?'italic ':''}${run.bold?'700 ':''}${run.size}px ${family}`;}
 
 // A box's runs, from the Y.Text delta when it has one and from the plain string

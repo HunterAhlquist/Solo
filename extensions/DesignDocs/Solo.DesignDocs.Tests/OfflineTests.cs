@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Npgsql;
 using Solo.DesignDocs.Contracts;
+using Solo.Shared.Dtos;
 
 namespace Solo.DesignDocs.Tests;
 
@@ -93,4 +95,37 @@ public sealed partial class VaultTests
         Assert.Empty(await _writer.GetJson<List<SketchDto>>(root+"/sketches"));
     }
 
+
+    // Whoever has a link to a note has its id, and a device chooses the ids of what it makes offline.
+    [SkippableFact]
+    public async Task The_id_of_a_document_in_another_project_opens_nothing_of_it()
+    {
+        postgres.SkipUnlessDockerAvailable();var v=await Vault();var secret=await NewNote(v);
+        var secretUrl=$"{Root}/{v.Id}/offline/documents/{secret.Id}";
+        await _writer.PostJson<OfflineWriteResult>(secretUrl,new OfflineWrite(Guid.NewGuid(),"secret"u8.ToArray(),(await _writer.GetJson<OfflineDocument>(secretUrl)).SeedMarkdown));
+        var drawn=await Sketched(v,secret,"Map",Convert.ToBase64String("drawn"u8));
+        using var stranger=await Stranger();
+        var other=(await _admin.GetJson<List<ProjectDto>>("/api/projects")).Single(p=>p.Alias=="OTHER");
+        var root=$"/api/ext/design-docs/projects/{other.Id}";var mine=await _admin.PostJson<VaultDto>(root+"/vaults",new NameRequest("Mine"));
+        var url=$"{root}/vaults/{mine.Id}";var note=await stranger.PostJson<NoteDto>(url+"/notes",new ItemChange("Mine",null));
+        Task<HttpResponseMessage> Make(string entity,Guid id)=>stranger.PostAsJsonAsync(url+"/offline/commands",new OfflineCommand(Guid.NewGuid(),entity,"create",id,Name:"Taken",NoteId:entity=="sketch"?note.Id:null));
+        Assert.Equal(HttpStatusCode.Conflict,(await Make("sketch",secret.Id)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,(await Make("note",drawn.Id)).StatusCode);
+
+        // One made before that was refused reads and compacts its own history alone.
+        await using(var connection=new NpgsqlConnection(_connectionString)){
+            await connection.OpenAsync();
+            await using var insert=new NpgsqlCommand("""
+                INSERT INTO ext_design_docs."Sketches" ("Id","NoteId","VaultId","Name","PageSize","Orientation","Pattern","CreatedAt") VALUES (@id,@note,@vault,'Old','A4','portrait','empty',now())
+                """,connection);
+            insert.Parameters.AddWithValue("id",secret.Id);insert.Parameters.AddWithValue("note",note.Id);insert.Parameters.AddWithValue("vault",mine.Id);await insert.ExecuteNonQueryAsync();
+        }
+        var read=await stranger.GetJson<OfflineDocument>($"{url}/offline/documents/{secret.Id}");
+        Assert.Empty(read.Updates);Assert.Equal("0",read.Seq);
+        Assert.Equal("0",(await stranger.GetJson<OfflineManifest>($"{url}/offline")).Documents[secret.Id]);
+        Assert.DoesNotContain("c2VjcmV0",await stranger.GetStringAsync($"{root}/documents/{secret.Id}"));
+        var seq=(await _writer.GetJson<OfflineDocument>(secretUrl)).Seq;
+        Assert.Equal(HttpStatusCode.Conflict,(await stranger.PostAsJsonAsync($"{url}/offline/documents/{secret.Id}/compact",new OfflineCompaction(seq,"gone"u8.ToArray()))).StatusCode);
+        Assert.Equal("secret"u8.ToArray(),(await _writer.GetJson<OfflineDocument>(secretUrl)).Updates.Single());
+    }
 }

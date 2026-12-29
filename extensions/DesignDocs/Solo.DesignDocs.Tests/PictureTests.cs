@@ -11,7 +11,7 @@ namespace Solo.DesignDocs.Tests;
 
 public sealed partial class VaultTests
 {
-    private sealed record Drawing(string[] Updates, int Width, int Height, string Ink, string Words);
+    private sealed record Drawing(string[] Updates, int Width, int Height, string Ink, string Words, Dictionary<string, string> Hostile);
 
     private static readonly Drawing Drawn = JsonSerializer.Deserialize<Drawing>(
         File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sketch.json")), JsonSerializerOptions.Web)!;
@@ -131,5 +131,24 @@ public sealed partial class VaultTests
         var refused = await stranger.GetAsync(PictureUrl(id, "Arean.sketch"));
         Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
         Assert.DoesNotContain("Arena", await refused.Content.ReadAsStringAsync());
+    }
+
+    // A stack that runs out ends the process, and this test run with it.
+    [SkippableFact]
+    public async Task A_sketch_made_to_break_the_server_is_refused_and_the_next_is_drawn()
+    {
+        postgres.SkipUnlessDockerAvailable(); var vault = await Vault(); var note = await NewNote(vault);
+        foreach (var name in new[] { "cycle", "deep", "nothing" })
+        {
+            await Sketched(vault, note, name, Drawn.Hostile[name]);
+            var refused = await _reader.GetAsync(PictureUrl(note.Id, name + ".sketch"));
+            Assert.Equal((name, HttpStatusCode.UnprocessableEntity), (name, refused.StatusCode));
+        }
+
+        await Sketched(vault, note, "garbage", "AQ==");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await _reader.GetAsync(PictureUrl(note.Id, "garbage.sketch"))).StatusCode);
+        await Sketched(vault, note, "page", Drawn.Hostile["page"]);
+        var page = await Picture(note.Id, "page.sketch");
+        Assert.Equal((842, 595), (page.Width, page.Height));
     }
 }

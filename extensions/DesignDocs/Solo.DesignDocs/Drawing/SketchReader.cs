@@ -17,6 +17,9 @@ internal sealed record SketchRun(string Text, double X, double Y, double Width, 
 /// <summary>There is more in a sketch than is worth drawing here, by accident or by design.</summary>
 internal sealed class SketchTooLargeException(Exception? inner = null) : Exception("This sketch is too large to draw.", inner);
 
+/// <summary>What is in a sketch isn't what the editor puts there. The server stores what it is sent unread.</summary>
+internal sealed class SketchDamagedException(Exception inner) : Exception("This sketch can't be read.", inner);
+
 /// <summary>
 /// Reads a sketch's document with the client's own code: yjs, and the rules for what a cut and moved
 /// stroke becomes. The server otherwise only passes updates along and never looks inside one.
@@ -26,6 +29,9 @@ internal static class SketchReader
     private static readonly Lazy<Prepared<Acornima.Ast.Script>> Script = new(() =>
         Engine.PrepareScript(System.Text.Encoding.UTF8.GetString(Resource("sketch.js"))));
 
+    /// <summary>All it may allocate from start to end, most of it long let go of. A page of 400 long strokes takes a third.</summary>
+    private const long MostAllocated = 1_000_000_000;
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     /// <param name="updates">The document's updates, as they are stored.</param>
@@ -33,7 +39,13 @@ internal static class SketchReader
     public static SketchPage Read(IReadOnlyList<byte[]> updates, string pageSize, string orientation, string pattern, TimeSpan time, CancellationToken ct)
     {
         // Nothing of .NET is given to it but the font's measure.
-        var engine = new Engine(o => o.TimeoutInterval(time).LimitMemory(2_000_000_000).LimitRecursion(2_000).CancellationToken(ct));
+        using var engine = new Engine(o =>
+        {
+            o.TimeoutInterval(time).LimitMemory(MostAllocated).LimitRecursion(2_000).CancellationToken(ct);
+            // A sketch can be made to call itself without end, and a stack that runs out ends the whole
+            // server: nothing can catch that. How deep is too deep depends on the thread, so this looks.
+            o.Constraints.StackOverflowGuard = true;
+        });
         try
         {
             engine.Execute(Script.Value);
@@ -45,6 +57,10 @@ internal static class SketchReader
         catch (Exception e) when (e is TimeoutException or MemoryLimitExceededException or RecursionDepthOverflowException)
         {
             throw new SketchTooLargeException(e);
+        }
+        catch (Exception e) when (e is JintException or JsonException or InsufficientExecutionStackException && !ct.IsCancellationRequested)
+        {
+            throw new SketchDamagedException(e);
         }
     }
 

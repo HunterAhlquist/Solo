@@ -26,9 +26,16 @@ internal static unsafe class SketchFont
         return width;
     }
 
-    /// <summary>Hands over each pixel the text covers, and how much of it, from its top left corner.</summary>
-    public static void Draw(string text, double left, double top, double size, bool bold, Action<int, int, byte> put)
+    /// <summary>Hands over each pixel the text covers on a page, and how much of it, from its top left corner.</summary>
+    /// <param name="watch">Asked before each letter, and throws when there has been enough.</param>
+    public static void Draw(string text, double left, double top, double size, bool bold, int pageWidth, int pageHeight, Action watch, Action<int, int, byte> put)
     {
+        // No letter reaches further than its own size out of its place.
+        if (!(top < pageHeight + size && top > -3 * size))
+        {
+            return;
+        }
+
         var font = (bold ? Bold : Regular).Value;
         var scale = StbTrueType.stbtt_ScaleForMappingEmToPixels(font, (float)size);
         int ascent, descent, gap;
@@ -37,8 +44,14 @@ internal static unsafe class SketchFont
         var baseline = top + size * ascent / (ascent - descent);
         foreach (var rune in text.EnumerateRunes())
         {
+            watch();
+            if (!(left < pageWidth + size))
+            {
+                return;
+            }
+
             // A tab, say, or a letter this font has only an empty box for.
-            if (StbTrueType.stbtt_FindGlyphIndex(font, rune.Value) != 0)
+            if (left > -3 * size && StbTrueType.stbtt_FindGlyphIndex(font, rune.Value) != 0)
             {
                 int width, height, x, y;
                 var bitmap = StbTrueType.stbtt_GetCodepointBitmapSubpixel(font, scale, scale, (float)(left - Math.Floor(left)), 0, rune.Value, &width, &height, &x, &y);

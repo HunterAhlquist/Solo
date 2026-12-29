@@ -26,8 +26,10 @@ public sealed class PictureController(DesignDocsDbContext db, ISoloQuery query, 
     private const int MaximumNamed = 30;
     private static readonly TimeSpan DrawingTime = TimeSpan.FromSeconds(10);
 
-    // It is work for a processor from start to end. Two at once leave the others for everybody else.
+    // It is work for a processor from start to end. Two at once leave the others for everybody else, and
+    // who waits holds nothing but a place, for no longer than somebody would wait for a picture.
     private static readonly SemaphoreSlim Drawing = new(2);
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
     /// <param name="name">
     /// What stands in the embed, <c>![[name]]</c> or <c>![](name)</c>. It is looked for where the editor looks.
@@ -55,7 +57,27 @@ public sealed class PictureController(DesignDocsDbContext db, ISoloQuery query, 
             var sketch = sketches.FirstOrDefault(s => AttachmentPaths.ForNote(s.NoteId, s.Name + ".sketch") == target)
                 ?? sketches.FirstOrDefault(s => s.NoteId == note.Id && (s.Name == called || Pending(called, s.Id, note.Id)));
             if (sketch is null) return Missing(note.Text);
-            if (await DrawAsync(sketch, ct) is not var (page, png)) return TooLarge("sketch");
+            if (!await Drawing.WaitAsync(Patience, ct))
+                return Problem(statusCode: 503, title: "Too busy to draw", detail: "Other sketches are being drawn just now. Try again in a moment.");
+            SketchPage page;
+            byte[] png;
+            try
+            {
+                (page, png) = await DrawAsync(sketch, ct);
+            }
+            catch (SketchTooLargeException)
+            {
+                return TooLarge("sketch");
+            }
+            catch (SketchDamagedException)
+            {
+                return Problem(statusCode: 422, title: "Can't be drawn", detail: "Something in this sketch can't be read here. It may still open in Design Docs.");
+            }
+            finally
+            {
+                Drawing.Release();
+            }
+
             return Show(sketch.Name, "sketch", "image/png", page.Width, page.Height, png, page.Texts.Select(t => t.Text).Where(t => !string.IsNullOrWhiteSpace(t)).ToList());
         }
 
@@ -80,7 +102,7 @@ public sealed class PictureController(DesignDocsDbContext db, ISoloQuery query, 
         if (image is null && VaultPaths.ResolveImage(images.Select(i => i.Path).ToList(), target, path + ".md") is { } resolved)
             image = images.First(i => i.Path == resolved);
         // One can go between the two questions.
-        if (image is null || await db.Images.AsNoTracking().SingleOrDefaultAsync(i => i.Id == image.Id, ct) is not { } found) return Missing(note.Text);
+        if (image is null || await db.Images.AsNoTracking().SingleOrDefaultAsync(i => i.Id == image.Id && i.VaultId == note.VaultId, ct) is not { } found) return Missing(note.Text);
         return Show(AttachmentPaths.FileName(found.Path), "image", found.ContentType, found.Width, found.Height, found.Data);
     }
 
@@ -100,25 +122,13 @@ public sealed class PictureController(DesignDocsDbContext db, ISoloQuery query, 
     private ObjectResult TooLarge(string what) =>
         Problem(statusCode: 422, title: "Too large to show", detail: $"This {what} is too large to be shown here. It can be opened in Design Docs.");
 
-    private async Task<(SketchPage Page, byte[] Png)?> DrawAsync(Sketch sketch, CancellationToken ct)
+    private async Task<(SketchPage Page, byte[] Png)> DrawAsync(Sketch sketch, CancellationToken ct)
     {
-        var history = db.DocUpdates.AsNoTracking().Where(u => u.DocumentId == sketch.Id);
-        if (await history.SumAsync(u => (long)u.Data.Length, ct) > SketchLimit) return null;
+        var history = db.DocUpdates.AsNoTracking().Of(sketch.Id, sketch: true);
+        if (await history.SumAsync(u => (long)u.Data.Length, ct) > SketchLimit) throw new SketchTooLargeException();
         // In the order the relay sends them to someone who opens it.
         var updates = await history.OrderByDescending(u => u.IsSnapshot).ThenBy(u => u.Seq).Select(u => u.Data).ToListAsync(ct);
-        await Drawing.WaitAsync(ct);
-        try
-        {
-            var page = SketchReader.Read(updates, sketch.PageSize, sketch.Orientation, sketch.Pattern, DrawingTime, ct);
-            return (page, Png.Write(SketchPainter.Paint(page, DrawingTime, ct), page.Width, page.Height));
-        }
-        catch (SketchTooLargeException)
-        {
-            return null;
-        }
-        finally
-        {
-            Drawing.Release();
-        }
+        var page = SketchReader.Read(updates, sketch.PageSize, sketch.Orientation, sketch.Pattern, DrawingTime, ct);
+        return (page, Png.Write(SketchPainter.Paint(page, DrawingTime, ct), page.Width, page.Height));
     }
 }

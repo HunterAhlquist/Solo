@@ -96,7 +96,7 @@ public sealed class ReadController(DesignDocsDbContext db, ISoloQuery query) : C
 
         // A client saves the text a moment after it sends an edit, and not at all if it closes first. A
         // compacted row has a new number but covers only what came before it, so that one goes by its prefix.
-        var behind = row.SeedMarkdown is null && await db.DocUpdates.AnyAsync(u => u.DocumentId == id &&
+        var behind = row.SeedMarkdown is null && await db.DocUpdates.Of(id, sketch: false).AnyAsync(u =>
             (u.IsSnapshot ? u.ThroughSeq : u.Seq) > row.MarkdownSeq, ct);
         var text = row.SeedMarkdown ?? row.Markdown;
         var (start, end) = NoteText.Piece(text, offset, Math.Clamp(length, 1, NoteText.MaximumPiece));

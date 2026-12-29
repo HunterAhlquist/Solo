@@ -138,6 +138,21 @@ public sealed class Sketch
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public uint Version { get; set; }
 }
+/// <summary>The history of one document, by whose it is and not by its id alone.</summary>
+/// <remarks>
+/// A device names what it makes while it is offline, so a sketch could be given the id of a note in
+/// another project. Everything that reads or writes a history asks for a note's or for a sketch's.
+/// </remarks>
+internal static class DocHistory
+{
+    public static IQueryable<DocUpdate> Of(this IQueryable<DocUpdate> updates, Guid id, bool sketch) => sketch
+        ? updates.Where(u => u.DocumentId == id && u.SketchId == id)
+        : updates.Where(u => u.DocumentId == id && u.NoteId == id);
+
+    public static IQueryable<DocUpdate> Of(this IQueryable<DocUpdate> updates, IReadOnlyCollection<Guid> notes, IReadOnlyCollection<Guid> sketches) =>
+        updates.Where(u => (u.NoteId != null && notes.Contains(u.NoteId.Value)) || (u.SketchId != null && sketches.Contains(u.SketchId.Value)));
+}
+
 public sealed class DocUpdate
 {
     public long Seq { get; set; }

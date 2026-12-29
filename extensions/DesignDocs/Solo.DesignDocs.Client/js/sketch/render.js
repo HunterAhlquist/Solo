@@ -1,4 +1,5 @@
-export const sizes={A4:[595,842],A5:[420,595],A3:[842,1191],Letter:[612,792]};
+// A page and an ink are named by the document, which may say "constructor".
+export const sizes={__proto__:null,A4:[595,842],A5:[420,595],A3:[842,1191],Letter:[612,792]};
 export const widths=[1,2,3,5,8];
 export function pageSize(meta){const size=sizes[meta.pageSize]??sizes.A4;return meta.orientation==='landscape'?[size[1],size[0]]:[...size];}
 // The width a full press reaches, which a stroke may say (`peak`, whole pixels) and one drawn
@@ -26,7 +27,7 @@ function stamp(x,y,width,put){const first=-Math.floor(width/2),radius=width/2;
 export function rasterize(ops,width,height,frame=0){
     return applyStrokes({pixels:new Uint8Array(width*height),owners:new Int32Array(width*height)},ops,width,height,frame);
 }
-export const inks={theme:1,red:2,blue:3,green:4,purple:5};
+export const inks={__proto__:null,theme:1,red:2,blue:3,green:4,purple:5};
 // Paints a stroke's samples from point `state.next` on. The jitter index, last stamp and
 // budgets carry over in `state`, so painting a growing stroke in pieces gives the pixels
 // of painting it whole.
