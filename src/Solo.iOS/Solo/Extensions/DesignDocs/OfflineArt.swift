@@ -124,11 +124,15 @@ nonisolated enum ArtChanges {
 
     /// Without `change`, and without what was only ever done to what it made.
     static func discarding(_ change: ArtChange, from changes: [ArtChange]) -> [ArtChange] {
-        changes.compactMap { later in
+        // Its picture, where one after it kept that, is now the first of those's to send. The rest are told what that became.
+        let heir = change.previewName == nil ? nil
+            : changes.filter { $0.id != change.id && $0.previewId == change.previewId && $0.previewName == nil }.min(by: ArtChange.order)?.id
+        return changes.compactMap { later in
             guard later.id != change.id, !(change.basis == nil && later.artId == change.artId) else { return nil }
             var later = later
             // Once its file is stored the instance may have it as a version already, without this device having heard.
             if later.basis == change.id { later.basis = change.storedFile == nil ? change.basis : DocArt.elsewhere }
+            if later.id == heir { (later.previewName, later.storedPreview) = (change.previewName, change.storedPreview) }
             return later
         }
     }
@@ -417,6 +421,8 @@ final class OfflineArt {
         guard let change = changes.first(where: { $0.id == id }) else { return }
         if let upload = change.upload, change.storedFile == nil { Task { [api] in await api.abandonUpload(upload) } }
         changes = ArtChanges.discarding(change, from: changes)
+        // What they do next is made from what this was made from.
+        if let basis = change.basis { TakenArts.settled(change.id, as: change.storedFile == nil ? basis : DocArt.elsewhere, scope) }
         tidy()
         vaults?.artChanged(change.vaultId)
         wake()
@@ -480,7 +486,9 @@ final class OfflineArt {
     }
 
     private func look() async {
-        let courier = theCourier(), underway = await courier.underway()
+        let courier = theCourier(), kept = Set(changes.filter(isKept).compactMap(\.upload))
+        if !kept.isEmpty { await courier.drop { if case .piece(let upload, _) = $0 { kept.contains(upload) } else { false } } }
+        let underway = await courier.underway()
         guard !stopped, let vaults else { return }
         if underway.isEmpty { transfer = nil }
         if unread != nil { read() }
@@ -489,8 +497,7 @@ final class OfflineArt {
             let vault = vaults.vault(change.vaultId)
             // A download that never got through has nothing to say about what may be sent.
             guard vault.flatMap({ $0.ready ? !$0.unavailable && $0.canWrite : nil }) ?? (change.shared == true),
-                  // What is said of shared art while it waits (`SharedArtList`) is what is done with it.
-                  !(change.shared == true && vaults.refuses(change.vaultId)),
+                  !isKept(change),
                   // The note has to be there before its art can be, and so does the design doc.
                   !vaults.awaitsCreation(change.noteId), !vaults.awaitsCreation(change.vaultId),
                   (waits[change.id] ?? .distantPast) < .now else { continue }
@@ -534,6 +541,10 @@ final class OfflineArt {
         }
     }
 
+    /// Whether it stays on this device for now, for a design doc that is closed to this person.
+    /// `SharedArtList` says so of it, and lets them discard it, so none of it is sent meanwhile.
+    private func isKept(_ change: ArtChange) -> Bool { change.shared == true && vaults?.refuses(change.vaultId) == true }
+
     /// Takes a change as far as it goes now. True once it is done with.
     private func send(_ change: ArtChange, _ courier: ArtCourier, _ underway: Set<ArtErrand>) async throws -> Bool {
         var change = change
@@ -562,6 +573,8 @@ final class OfflineArt {
                 edit(change.id) { $0.upload = upload.id }
             }
             guard !stopped else { return false }
+            // Closed while that was asked. The next look leaves it be, and goes on to another.
+            guard !isKept(change) else { return true }
             if !upload.missing.isEmpty {
                 arrived = Dictionary(uniqueKeysWithValues: upload.held.map {
                     (.piece(upload: upload.id, number: $0.number), Int64(upload.range($0.number).count))
@@ -571,6 +584,7 @@ final class OfflineArt {
                 let waiting = upload.missing.sorted().filter { !underway.contains(.piece(upload: upload.id, number: $0)) }
                 let roomy = (Self.room ?? .max) > upload.size + 500_000_000
                 for number in roomy ? waiting[...] : waiting.prefix(3) {
+                    guard !isKept(change) else { return true }
                     var request = api.request("PUT", "api/files/uploads/\(upload.id.api)/pieces/\(number)")
                     request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
                     try courier.send(try await FilePieces.read(file, upload.range(number)), of: upload.id, number, request)
@@ -595,7 +609,7 @@ final class OfflineArt {
             change.storedPreview = stored.id
             edit(change.id) { $0.storedPreview = stored.id }
         }
-        guard let stored = change.storedFile, changes.contains(where: { $0.id == change.id }) else { return true }
+        guard let stored = change.storedFile, changes.contains(where: { $0.id == change.id }), !isKept(change) else { return true }
         let preview = change.storedPreview ?? change.previewId
         let art = if let basis = change.basis {
             try await api.replaceDocArt(change.projectId, change.vaultId, change.artId, file: stored, preview: preview, basis: basis,

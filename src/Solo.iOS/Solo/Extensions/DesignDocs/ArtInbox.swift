@@ -466,7 +466,7 @@ struct ReceivedArtSheet: View {
         noteId = nil
         let made = DocVaultStore(session: session, projectId: place.projectId, vaultId: place.id)
         await made.load()
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, placeId == place.id else { return }
         store = made
         noteId = made.rememberedNote.flatMap { made.note($0)?.id }
         let here = taken.filter { $0.vaultId == place.id }, named = art.filter { TakenArts.fits($0.title, received.name) }
@@ -492,8 +492,9 @@ struct ReceivedArtSheet: View {
             session.toasts.show("You can\u{2019}t change \u{201C}\(place.name)\u{201D} any more. Choose another design doc.", .warning)
             (store, artId, noteId) = (nil, nil, nil)
             await findPlaces()
-            // The same one, if it was opened to them again meanwhile, which `task(id:)` takes for no change.
-            return await openPlace()
+            // The same one, opened to them again meanwhile, is no change to `task(id:)`. Any other it opens itself.
+            if placeId == place.id { await openPlace() }
+            return
         }
         busy = true
         defer { busy = false }
