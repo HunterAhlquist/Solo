@@ -199,6 +199,14 @@ try {
         fs.writeFileSync(boss.file, 'ninth, never sent');
         assert.ok((await edits.unsent('one')).includes('Boss.psd'));
         assert.equal(reads, 1);
+        // Written over with as many bytes, and its time put back.
+        fs.writeFileSync(boss.file, 'eighth version');
+        assert.ok(!(await edits.unsent('one')).includes('Boss.psd'));
+        const { atime, mtime } = fs.statSync(boss.file);
+        await wait(20);
+        fs.writeFileSync(boss.file, 'eighth, redone');
+        fs.utimesSync(boss.file, atime, mtime);
+        assert.ok((await edits.unsent('one')).includes('Boss.psd'));
     } finally {
         fs.createReadStream = createReadStream;
     }

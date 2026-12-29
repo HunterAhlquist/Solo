@@ -512,7 +512,8 @@ class FileEdits {
 
 const told = edit => edit.taken ? { hash: edit.taken.hash, size: edit.taken.size } : null;
 const stat = file => fs.promises.stat(file).then(found => found.isFile() ? found : null, () => null);
-const same = (first, second) => first.size === second.size && first.mtimeMs === second.mtimeMs && first.ino === second.ino;
+// The change time as well: a program can put a file's own time back after writing it, and not that one.
+const same = (first, second) => first.size === second.size && first.mtimeMs === second.mtimeMs && first.ctimeMs === second.ctimeMs && first.ino === second.ino;
 const typeOf = name => path.extname(name).slice(1).toLowerCase();
 
 // What is in a folder, or null when there is no such folder. That it can't be read is neither.

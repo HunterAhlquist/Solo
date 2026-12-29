@@ -80,6 +80,9 @@ extension APIClient {
 
     func docArt(_ projectId: UUID, _ vaultId: UUID) async throws -> DocArtList { try await get(art(projectId, vaultId)) }
 
+    /// As the instance has it now, or an error: never what it said before.
+    func docArtNow(_ projectId: UUID, _ vaultId: UUID) async throws -> DocArtList { try await send("GET", art(projectId, vaultId)) }
+
     /// Newest first, the current one and any still to choose between included.
     func docArtVersions(_ projectId: UUID, _ vaultId: UUID, _ id: UUID) async throws -> [DocArtVersion] {
         try await get("\(art(projectId, vaultId))/\(id.api)/versions")
