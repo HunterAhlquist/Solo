@@ -119,10 +119,7 @@ public sealed class FileStore(IOptions<FileStorageOptions> options, ILogger<File
                 return;
             }
 
-            foreach (var folder in new[] { UploadsRoot, ObjectsRoot, TrashRoot })
-            {
-                System.IO.Directory.CreateDirectory(folder);
-            }
+            CreateFolders();
 
             // Readable is not writable, which is what a host path owned by
             // somebody else usually turns out to be.
@@ -137,6 +134,19 @@ public sealed class FileStore(IOptions<FileStorageOptions> options, ILogger<File
                 ? $"{Root} can't be written to: {e.Message} It has to be writable by the user Solo runs as."
                 : $"File storage could not start: {e.Message}";
             logger.LogError(e, "File storage is unavailable. {Problem}", _startupProblem);
+        }
+    }
+
+    /// <summary>
+    /// The folders everything goes in. Also asked for by the sweep: somebody who puts
+    /// the marker into an empty folder, as <see cref="Problem"/> says to, does it while
+    /// the instance runs.
+    /// </summary>
+    public void CreateFolders()
+    {
+        foreach (var folder in new[] { UploadsRoot, ObjectsRoot, TrashRoot })
+        {
+            System.IO.Directory.CreateDirectory(folder);
         }
     }
 
@@ -408,6 +418,13 @@ public sealed class FileStore(IOptions<FileStorageOptions> options, ILogger<File
             // A folder's own time moves as pieces are added to it.
             .Where(path => System.IO.Directory.GetLastWriteTimeUtc(path) < since.UtcDateTime)
             .Select(IdOf).OfType<Guid>().ToList();
+
+    /// <summary>
+    /// Whether that still holds for one of them. The sweep takes its time over
+    /// a list, and somebody may be carrying one on by the time it gets there.
+    /// </summary>
+    public bool IsIdle(Guid uploadId, DateTimeOffset since) =>
+        System.IO.Directory.GetLastWriteTimeUtc(UploadPath(uploadId)) < since.UtcDateTime;
 
     public bool HasUpload(Guid uploadId) => System.IO.Directory.Exists(UploadPath(uploadId));
 

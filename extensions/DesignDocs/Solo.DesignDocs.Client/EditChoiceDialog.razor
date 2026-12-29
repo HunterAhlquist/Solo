@@ -2,8 +2,9 @@
 
 <MudDialog>
     <DialogContent>
-        <MudText Typo="Typo.body1">Your copy of “@Title” on this computer has changes that were never uploaded.</MudText>
-        <MudText Typo="Typo.body2" Class="mt-2">Starting from the current version deletes those changes.</MudText>
+        @if(Changed){<MudText Typo="Typo.body1">Your copy of “@Title” on this computer has changes that were never uploaded.</MudText>}
+        @if(Beside.Count>0){<MudText Typo="Typo.body1" Class="@(Changed?"mt-2":null)">@(Beside.Count==1?"This file was":"These files were") saved beside your copy of “@Title” and never uploaded: @string.Join(", ",Beside)</MudText>}
+        <MudText Typo="Typo.body2" Class="mt-2">Starting from the current version deletes @(Beside.Count==0?"those changes":Changed?"all of it":Beside.Count==1?"that file":"those files").</MudText>
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="@(() => Dialog.Cancel())">Cancel</MudButton>
@@ -15,4 +16,6 @@
 @code {
     [CascadingParameter] private IMudDialogInstance Dialog {get;set;}=default!;
     [Parameter,EditorRequired] public required string Title {get;set;}
+    [Parameter] public bool Changed {get;set;}=true;
+    [Parameter] public IReadOnlyList<string> Beside {get;set;}=[];
 }

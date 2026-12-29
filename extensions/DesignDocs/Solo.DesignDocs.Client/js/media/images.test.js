@@ -49,7 +49,7 @@ for(const sketch of [false,true])test(`deleting a ${sketch?'sketch':'image'} per
     const {images,calls,removed}=deleting({ConfirmRemoveAttachment:'delete',DeleteAttachment:true},{removable:()=>{order.push('check');return true;},remove:item=>{order.push('remove');return true;}});
     images.identities.set(entry.path,'shown-id');const deleteCall=images.bridge.invokeMethodAsync;images.bridge.invokeMethodAsync=async(method,...args)=>{if(method==='DeleteAttachment')order.push('delete');return deleteCall(method,...args);};
     assert.equal(await images.remove(entry),true);
-    assert.deepEqual(calls,[['ConfirmRemoveAttachment',entry.path,sketch],['DeleteAttachment',entry.path,sketch,'shown-id']]);
+    assert.deepEqual(calls,[['ConfirmRemoveAttachment',entry.path,sketch],['DeleteAttachment',entry.path,sketch,'shown-id',null]]);
     assert.deepEqual(order,['check','delete','remove']);assert.deepEqual(removed,[]);
 });
 test('a delete targets the attachment shown when the dialog opened, not whatever the path resolves to later',async()=>{
@@ -59,11 +59,16 @@ test('a delete targets the attachment shown when the dialog opened, not whatever
         // A collaborator deletes image A while the dialog is open; the path now resolves to B.
         if(method==='ConfirmRemoveAttachment'){images.identities.set('photo.png','image-b');return 'delete';}return true;};
     assert.equal(await images.remove({path:'photo.png'}),true);
-    assert.deepEqual(calls.at(-1),['DeleteAttachment','photo.png',false,'image-a']);
+    assert.deepEqual(calls.at(-1),['DeleteAttachment','photo.png',false,'image-a',null]);
+});
+test('art is deleted as the version that was shown, not the one somebody put in its place meanwhile',async()=>{
+    const {images,calls}=deleting({}),path='attachments/n/Boss.art';images.identities.set(path,'art');images.art.set(path,{id:'art',version:4});
+    images.bridge.invokeMethodAsync=async(method,...args)=>{calls.push([method,...args]);if(method==='ConfirmRemoveAttachment'){images.art.set(path,{id:'art',version:9});return 'delete';}return false;};
+    assert.equal(await images.remove({path}),false);assert.deepEqual(calls.at(-1),['DeleteAttachment',path,false,'art',4]);
 });
 test('an attachment that never loaded is deleted by no id at all',async()=>{
     const {images,calls}=deleting({ConfirmRemoveAttachment:'delete',DeleteAttachment:false});
-    assert.equal(await images.remove({path:'photo.png'}),false);assert.deepEqual(calls.at(-1),['DeleteAttachment','photo.png',false,null]);
+    assert.equal(await images.remove({path:'photo.png'}),false);assert.deepEqual(calls.at(-1),['DeleteAttachment','photo.png',false,null,null]);
 });
 test('loading an attachment records its id, and a refresh forgets it',async t=>{
     t.mock.method(URL,'createObjectURL',()=>'blob:x');t.mock.method(URL,'revokeObjectURL',()=>{});

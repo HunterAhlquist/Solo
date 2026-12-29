@@ -9,6 +9,8 @@ nonisolated struct APIError: LocalizedError, Sendable {
     var retryAfter: TimeInterval?
 
     var isConflict: Bool { status == 409 }
+    /// A conflict over a version that is no longer the current one, which not every 409 is.
+    var isStale: Bool { isConflict && title == "Content changed" }
     var isUnauthorized: Bool { status == 401 }
     var isForbidden: Bool { status == 403 }
     var isNotFound: Bool { status == 404 }

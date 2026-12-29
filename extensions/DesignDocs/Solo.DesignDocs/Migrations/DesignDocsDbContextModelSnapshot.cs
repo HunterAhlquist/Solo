@@ -18,7 +18,7 @@ namespace Solo.DesignDocs.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("ext_design_docs")
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -90,6 +90,9 @@ namespace Solo.DesignDocs.Migrations
 
                     b.Property<bool>("IsConflict")
                         .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset?>("LeftAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Name")
                         .IsRequired()

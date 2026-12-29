@@ -54,12 +54,16 @@ nonisolated enum ArtPreview {
     }
 
     /// Krita and OpenRaster keep the whole picture; Procreate a smaller one.
-    private static func archived(_ url: URL) -> CGImage? {
+    static func archived(_ url: URL, limit: Int = 160 * 1024 * 1024) -> CGImage? {
         guard let archive = try? Archive(url: url, accessMode: .read) else { return nil }
         let names = ["mergedimage.png", "QuickLook/Thumbnail.png", "preview.png", "Thumbnails/thumbnail.png"]
-        guard let entry = names.lazy.compactMap({ archive[$0] }).first, entry.uncompressedSize < 160 * 1024 * 1024 else { return nil }
+        guard let entry = names.lazy.compactMap({ archive[$0] }).first, entry.uncompressedSize < limit else { return nil }
         var data = Data()
-        guard (try? archive.extract(entry, consumer: { data.append($0) })) != nil else { return nil }
+        // Counted as it comes: the size an archive gives for an entry is only what it says.
+        guard (try? archive.extract(entry, consumer: { part in
+            guard data.count + part.count <= limit else { throw CocoaError(.fileReadTooLarge) }
+            data.append(part)
+        })) != nil else { return nil }
         return CGImageSourceCreateWithData(data as CFData, nil).flatMap(shrunk)
     }
 

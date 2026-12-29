@@ -15,7 +15,7 @@
                 <ul class="design-docs-attachment-list" aria-label="@title">
                 @foreach(var item in group){
                     <li class="design-docs-attachment-row" data-attachment="@item.Id">
-                        <MudIcon Icon="@(item.Art?Icons.Material.Filled.Palette:item.Sketch?Icons.Material.Filled.Draw:Icons.Material.Filled.Image)" aria-hidden="true" />
+                        <MudIcon Icon="@(item.Art is not null?Icons.Material.Filled.Palette:item.Sketch?Icons.Material.Filled.Draw:Icons.Material.Filled.Image)" aria-hidden="true" />
                         <div class="design-docs-attachment-text">
                             <MudText Typo="Typo.body1" Class="design-docs-attachment-name">@item.Name</MudText>
                             <MudText Typo="Typo.caption">@Describe(item)</MudText>
@@ -26,7 +26,7 @@
                             <MudTooltip Text="View"><MudIconButton Icon="@Icons.Material.Filled.Visibility" Size="Size.Small" OnClick="@(()=>Choose("view",item))" aria-label="@($"View {item.Name}")" /></MudTooltip>
                             @if(CanWrite){
                                 @if(item.Sketch){<MudTooltip Text="Edit sketch"><MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" OnClick="@(()=>Choose("edit",item))" aria-label="@($"Edit {item.Name}")" /></MudTooltip>}
-                                else if(item.Art){
+                                else if(item.Art is not null){
                                     <MudTooltip Text="Rename"><MudIconButton Icon="@Icons.Material.Filled.DriveFileRenameOutline" Size="Size.Small" Disabled="_busy" OnClick="@(()=>ChangeName(item))" aria-label="@($"Rename {item.Name}")" /></MudTooltip>
                                     <MudTooltip Text="Replace concept art"><MudIconButton Icon="@Icons.Material.Filled.FindReplace" Size="Size.Small" OnClick="@(()=>Choose("replace",item))" aria-label="@($"Replace {item.Name}")" /></MudTooltip>
                                 }else{<MudTooltip Text="Replace image"><MudIconButton Icon="@Icons.Material.Filled.FindReplace" Size="Size.Small" OnClick="@(()=>Choose("replace",item))" aria-label="@($"Replace {item.Name}")" /></MudTooltip>}
@@ -48,10 +48,10 @@
     [Parameter,EditorRequired] public required List<AttachmentItem> Items {get;set;}
     [Parameter] public Guid NoteId {get;set;}
     [Parameter] public bool CanWrite {get;set;}
-    // Confirms and deletes; true once the attachment is gone.
-    [Parameter] public Func<AttachmentItem,Task<bool>>? Delete {get;set;}
-    // Asks for the new title; null when it stays as it is.
-    [Parameter] public Func<AttachmentItem,Task<string?>>? Rename {get;set;}
+    // Confirms and deletes. Answers with the row as it is to be shown now, or null once the attachment is gone.
+    [Parameter] public Func<AttachmentItem,Task<AttachmentItem?>>? Delete {get;set;}
+    // Asks for the new title, and answers with the row as it is to be shown now.
+    [Parameter] public Func<AttachmentItem,Task<AttachmentItem>>? Rename {get;set;}
     private string _filter="";private bool _busy;
     private IEnumerable<(string,List<AttachmentItem>)> Groups(){
         var shown=Items.Where(i=>_filter.Length==0||i.Name.Contains(_filter,StringComparison.CurrentCultureIgnoreCase)||(i.OwnerName?.Contains(_filter,StringComparison.CurrentCultureIgnoreCase)??false)).ToList();
@@ -59,7 +59,7 @@
         yield return ("Other notes",shown.Where(i=>!i.InThisNote(NoteId)).ToList());
     }
     private string Describe(AttachmentItem item){
-        var parts=new List<string>{item.Art?"Concept art":item.Sketch?"Sketch":"Image"};
+        var parts=new List<string>{item.Art is not null?"Concept art":item.Sketch?"Sketch":"Image"};
         if(item.Detail is {} detail)parts.Add(detail);
         if(item.OwnerId==NoteId)parts.Add("created here");else if(item.OwnerName is {} owner)parts.Add($"from “{owner}”");else if(item.OwnerId is null)parts.Add(item.Path);
         var elsewhere=item.EmbeddedIn.Count(n=>n!=NoteId);
@@ -70,10 +70,10 @@
     private void Choose(string action,AttachmentItem item)=>Dialog.Close(DialogResult.Ok(new Choice(action,item)));
     private async Task ChangeName(AttachmentItem item){
         if(Rename is null||_busy)return;_busy=true;
-        try{if(await Rename(item) is {} name)Items[Items.IndexOf(item)]=item with{Name=name};}finally{_busy=false;}
+        try{Items[Items.IndexOf(item)]=await Rename(item);}finally{_busy=false;}
     }
     private async Task Remove(AttachmentItem item){
         if(Delete is null||_busy)return;_busy=true;
-        try{if(await Delete(item))Items.Remove(item);}finally{_busy=false;}
+        try{if(await Delete(item) is {} now)Items[Items.IndexOf(item)]=now;else Items.Remove(item);}finally{_busy=false;}
     }
 }

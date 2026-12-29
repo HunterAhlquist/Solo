@@ -153,8 +153,9 @@ final class OfflineArt {
     private(set) var transfer: Transfer?
     /// Why originals or uploads are waiting, when it is something a person can do about.
     private(set) var problem: String?
-    private(set) var changes: [ArtChange] {
-        didSet { try? JSONEncoder().encode(changes).write(to: folder.appending(path: "changes.json"), options: .atomic) }
+    private(set) var changes: [ArtChange] = [] {
+        // What has to be on the device before anybody is told that it is goes through `keep(_:)`, which says when it isn't.
+        didSet { if !saving, unread == nil { try? write(changes) } }
     }
 
     @ObservationIgnored weak var vaults: OfflineVaults?
@@ -166,6 +167,13 @@ final class OfflineArt {
     @ObservationIgnored private let userId: UUID
     @ObservationIgnored let scope: String
     @ObservationIgnored private let folder: URL
+    /// Why what is still to send couldn't be read. Until it is, nothing here is known not to be
+    /// waiting for it, so no file is let go of and nothing is written over it.
+    @ObservationIgnored private var unread: (any Error)?
+    /// It was read once and made no sense. It is set aside, and the files that only this device
+    /// has stay for good, since one of them may be somebody's work.
+    @ObservationIgnored private var damaged = false
+    @ObservationIgnored private var saving = false
     /// The files that are here. What the folder says, read once and kept up with.
     private var here: Set<UUID>
     /// What an id this device gave has become, for what is on screen that still knows it by that.
@@ -187,8 +195,41 @@ final class OfflineArt {
         self.scope = scope
         folder = root.appending(path: "art", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        changes = (try? Data(contentsOf: folder.appending(path: "changes.json"))).flatMap { try? JSONDecoder().decode([ArtChange].self, from: $0) } ?? []
-        here = Set(((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).compactMap(UUID.init))
+        here = []
+        read()
+    }
+
+    private var record: URL { folder.appending(path: "changes.json") }
+    private var aside: URL { folder.appending(path: "changes-damaged.json") }
+
+    /// Reads which files are here and what is still to send, the one being no use without the other:
+    /// a file nobody saw is taken for one that is gone. The app can be started for an upload while the device is still
+    /// locked and nothing on it can be read, so that is asked again.
+    private func read() {
+        do {
+            here = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path).compactMap(UUID.init))
+            changes = try JSONDecoder().decode([ArtChange].self, from: Data(contentsOf: record))
+            unread = nil
+        } catch CocoaError.fileReadNoSuchFile {
+            unread = nil
+        } catch is DecodingError where (try? FileManager.default.moveItem(at: record, to: aside)) != nil {
+            unread = nil
+        } catch {
+            unread = error
+        }
+        damaged = FileManager.default.fileExists(atPath: aside.path)
+    }
+
+    private func write(_ changes: [ArtChange]) throws {
+        try JSONEncoder().encode(changes).write(to: record, options: .atomic)
+    }
+
+    /// Takes on `changes` once they are on the device, or throws and leaves everything as it was.
+    private func keep(_ changes: [ArtChange]) throws {
+        try write(changes)
+        saving = true
+        defer { saving = false }
+        self.changes = changes
     }
 
     private func place(_ id: UUID) -> URL { folder.appending(path: id.api) }
@@ -255,10 +296,11 @@ final class OfflineArt {
 
     /// Lets go of the files nothing here shows or sends any more.
     func tidy() {
-        guard let vaults else { return }
+        guard let vaults, unread == nil else { return }
         let kept = Set(vaults.vaults.flatMap { originals($0).map(\.id) + Self.previews($0.base?.art) }
             + changes.flatMap { [$0.fileId, $0.previewId, $0.storedFile, $0.storedPreview].compactMap(\.self) })
         for id in here.subtracting(kept) {
+            if damaged, (try? place(id).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) != true { continue }
             try? FileManager.default.removeItem(at: place(id))
             here.remove(id)
         }
@@ -273,16 +315,30 @@ final class OfflineArt {
 
     // MARK: Changing
 
-    /// Takes a file in under an id. `file` is the app's own copy, and is moved.
-    private func keep(_ file: URL) throws -> UUID {
-        let id = UUID()
-        try FileManager.default.moveItem(at: file, to: place(id))
-        here.insert(id)
-        return id
+    /// Takes files in under ids of this device's own, for `work` to note what they are. They are the
+    /// app's own copies, and are moved; where that note can't be kept they are put back, and it is as
+    /// if nothing had been asked.
+    private func keeping<T>(_ file: URL, _ preview: URL?, _ work: (UUID, UUID?) throws -> T) throws -> T {
+        if unread != nil { read() }
+        if let unread { throw unread }
+        var moved: [(id: UUID, from: URL)] = []
+        func take(_ file: URL) throws -> UUID {
+            let id = UUID()
+            try FileManager.default.moveItem(at: file, to: place(id))
+            here.insert(id)
+            moved.append((id, file))
+            return id
+        }
+        do {
+            return try work(try take(file), try preview.map(take))
+        } catch {
+            for (id, from) in moved where (try? FileManager.default.moveItem(at: place(id), to: from)) != nil { here.remove(id) }
+            throw error
+        }
     }
 
-    private func enqueue(_ change: ArtChange) -> DocArt? {
-        changes.append(change)
+    private func enqueue(_ change: ArtChange) throws -> DocArt? {
+        try keep(changes + [change])
         wake()
         vaults?.artChanged(change.vaultId)
         return vaults?.view(change.vaultId)?.art?.art.first { $0.path == change.path }
@@ -292,38 +348,40 @@ final class OfflineArt {
         let id = UUID(), title = ArtChanges.title(of: name)
         // The note embeds this before the instance has seen it, so it can't be a path that someone else takes meanwhile.
         let path = DocMarkdown.attachmentPath(noteId: noteId, name: "\(title.prefix(180))-\(id.compact.suffix(6)).art")
-        let fileId = try keep(file)
-        return enqueue(ArtChange(id: id, vaultId: vault.id, projectId: vault.projectId, basis: nil, artId: UUID(), noteId: noteId, title: title,
-                                 path: path, name: name, size: size, fileId: fileId, previewId: try preview.map(keep),
-                                 previewName: preview?.lastPathComponent))
+        return try keeping(file, preview) { fileId, previewId in
+            try enqueue(ArtChange(id: id, vaultId: vault.id, projectId: vault.projectId, basis: nil, artId: UUID(), noteId: noteId, title: title,
+                                  path: path, name: name, size: size, fileId: fileId, previewId: previewId, previewName: preview?.lastPathComponent))
+        }
     }
 
     /// `kept` is the preview of the version before, where that stays.
     func replace(_ art: DocArt, with file: URL, name: String, size: Int64, preview: URL?, kept: UUID?, again: Bool = false,
                  shared: Bool = false, in vaultId: UUID, of projectId: UUID) throws -> DocArt? {
         let artId = became[art.id] ?? art.id, basis = became[art.current.id] ?? art.current.id
-        let fileId = try keep(file), previewId = try preview.map(keep) ?? kept.map { became[$0] ?? $0 }
-        // Saved again before the last save was sent: that one never has to be.
-        if again, let last = changes(in: vaultId).last(where: { $0.artId == artId }), last.id == basis, last.basis != nil,
-           last.upload == nil, last.storedFile == nil {
-            edit(last.id) {
-                $0.fileId = fileId
-                $0.previewId = previewId
-                $0.previewName = preview?.lastPathComponent
-                $0.name = name
-                $0.size = size
-                $0.error = nil
+        return try keeping(file, preview) { fileId, previewId in
+            let previewId = previewId ?? kept.map { became[$0] ?? $0 }
+            // Saved again before the last save was sent: that one never has to be.
+            if again, var last = changes(in: vaultId).last(where: { $0.artId == artId }), last.id == basis, last.basis != nil,
+               last.upload == nil, last.storedFile == nil {
+                last.fileId = fileId
+                last.previewId = previewId
+                last.previewName = preview?.lastPathComponent
+                last.name = name
+                last.size = size
+                last.error = nil
+                try keep(changes.map { $0.id == last.id ? last : $0 })
+                tidy()
+                wake()
+                vaults?.artChanged(vaultId)
+                return vaults?.view(vaultId)?.art?.art.first { $0.path == last.path }
             }
-            tidy()
-            wake()
-            vaults?.artChanged(vaultId)
-            return vaults?.view(vaultId)?.art?.art.first { $0.path == last.path }
+            let change = ArtChange(vaultId: vaultId, projectId: projectId, basis: basis, again: again ? true : nil, shared: shared ? true : nil,
+                                   artId: artId, noteId: art.noteId, title: art.title, path: art.path, name: name, size: size, fileId: fileId,
+                                   previewId: previewId, previewName: preview?.lastPathComponent)
+            let made = try enqueue(change)
+            TakenArts.wentOn(artId, to: change.id, scope)
+            return made
         }
-        let change = ArtChange(vaultId: vaultId, projectId: projectId, basis: basis, again: again ? true : nil, shared: shared ? true : nil,
-                               artId: artId, noteId: art.noteId, title: art.title, path: art.path, name: name, size: size, fileId: fileId,
-                               previewId: previewId, previewName: preview?.lastPathComponent)
-        TakenArts.wentOn(artId, to: change.id, scope)
-        return enqueue(change)
     }
 
     /// What the instance calls something this device had an id of its own for.
@@ -404,7 +462,7 @@ final class OfflineArt {
 
     /// Looks for something to carry. Asked while it is looking, it looks once more.
     func wake() {
-        guard !stopped, !(changes.isEmpty && courier == nil && (vaults?.vaults.allSatisfy { left(in: $0).count == 0 } ?? true)) else { return }
+        guard !stopped, !(changes.isEmpty && unread == nil && courier == nil && (vaults?.vaults.allSatisfy { left(in: $0).count == 0 } ?? true)) else { return }
         again = true
         guard running == nil else { return }
         running = Task { [weak self] in
@@ -422,10 +480,12 @@ final class OfflineArt {
         let courier = theCourier(), underway = await courier.underway()
         guard !stopped, let vaults else { return }
         if underway.isEmpty { transfer = nil }
+        if unread != nil { read() }
 
         for change in ArtChanges.sendable(changes) {
             let vault = vaults.vault(change.vaultId)
-            guard vault.map({ $0.ready && !$0.unavailable && $0.canWrite }) ?? (change.shared == true),
+            // A download that never got through has nothing to say about what may be sent.
+            guard vault.flatMap({ $0.ready ? !$0.unavailable && $0.canWrite : nil }) ?? (change.shared == true),
                   // The note has to be there before its art can be, and so does the design doc.
                   !vaults.awaitsCreation(change.noteId), !vaults.awaitsCreation(change.vaultId),
                   (waits[change.id] ?? .distantPast) < .now else { continue }

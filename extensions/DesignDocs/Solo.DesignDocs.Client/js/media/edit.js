@@ -32,10 +32,13 @@ export class ArtEdits {
         const stop=new AbortController();let ui,made;
         try{
             let edit=(await this.mine()).find(e=>artId(tagOf(e).artId)===art.id);
-            if(edit?.changed){
-                const choice=await this.bridge.invokeMethodAsync('ChooseEdit',art.title);if(!choice)return;
+            const moved=edit&&artId(tagOf(edit).basis)!==art.current.id;
+            // What an app saved beside the file goes with it as well, and may be the only copy of somebody's work.
+            // One that is being written at this moment is about to be a change.
+            if(edit?.changed||moved&&(edit.busy||edit.beside?.length)){
+                const choice=await this.bridge.invokeMethodAsync('ChooseEdit',art.title,!!edit.changed||!!edit.busy,edit.beside??[]);if(!choice)return;
                 if(choice==='current'){await this.drop(edit.id);edit=null;}
-            }else if(edit&&artId(tagOf(edit).basis)!==art.current.id){await this.drop(edit.id);edit=null;}
+            }else if(moved){await this.drop(edit.id);edit=null;}
             if(!edit){
                 ui=artRow(art.fileName);ui.bar.value=0;ui.cancel.onclick=()=>stop.abort();ui.state.textContent='Getting the file…';
                 const size=art.current.size;

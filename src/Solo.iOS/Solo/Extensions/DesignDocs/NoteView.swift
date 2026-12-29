@@ -182,7 +182,7 @@ struct NoteView: View {
         .task(id: Arrival(id: session.arrivingArt?.noteId == note.id ? session.arrivingArt?.id : nil, ready: canWrite && store.takesArt)) {
             guard canWrite, store.takesArt, let art = session.arrivingArt, art.noteId == note.id else { return }
             session.arrivingArt = nil
-            store.addArt(art.file, to: note.id, preview: .some(art.preview)) { proxy.insert("![[\($0)]]", ownLine: true, atEnd: true) }
+            store.addArt(art.file, to: note.id, preview: .some(art.preview), owned: true) { proxy.insert("![[\($0)]]", ownLine: true, atEnd: true) }
         }
         .fullScreenCover(item: $newSketch, onDismiss: { store.sketchChanged() }) { SketchEditor(model: $0).withoutBackdropPicture() }
     }
@@ -913,7 +913,7 @@ struct DocAttachmentsSheet: View {
             } else if let sketch = item.sketch {
                 done = await store.deleteSketch(sketch.id)
             } else if let art = item.art {
-                done = await store.deleteArt(art.id)
+                done = await store.deleteArt(art)
             }
             if done { onDeleted(item.targets) }
             await load()

@@ -417,7 +417,7 @@ struct ReceivedArtSheet: View {
     private func findPlaces() async {
         taken = TakenArts.all(scope)
         let offline = session.docsOffline
-        var found: [Place] = []
+        var found: [Place] = [], heard: Set<UUID> = []
         if !session.offlineMode {
             if !session.projects.hasLoaded { await session.projects.refreshProjects() }
             let projects = session.projects.ordered.filter(\.canWrite), api = session.api
@@ -427,20 +427,21 @@ struct ReceivedArtSheet: View {
                 for await (id, list) in group { lists[id] = list }
                 return lists
             }
+            heard = Set(lists.compactMap { $0.value == nil ? nil : $0.key })
             for project in projects {
                 let list = offline.listed(lists[project.id] ?? DocVaultList(canManage: false, vaults: []), projectId: project.id)
                 found += list.vaults.filter { !$0.isClosed }.map { Place(projectId: project.id, projectName: project.name, id: $0.id, name: $0.name) }
             }
         }
-        let known = Set(found.map(\.id))
         if found.isEmpty {
             found = offline.vaults.filter { $0.ready && $0.canWrite && !$0.unavailable }.map {
                 Place(projectId: $0.projectId, projectName: session.projects.project($0.projectId)?.name ?? $0.projectAlias, id: $0.id, name: $0.name)
             }
-            // The rest of a design doc that isn't here can't be seen, but what was taken from it can go back.
-            for item in taken where !known.contains(item.vaultId) && !found.contains(where: { $0.id == item.vaultId }) && session.offlineMode {
-                found.append(Place(projectId: item.projectId, projectName: item.projectName, id: item.vaultId, name: item.vaultName))
-            }
+        }
+        // The rest of a design doc that isn't here can't be seen, but what was taken from it can go back.
+        // By whether anybody answered: that a request failed is known well before the instance is taken for gone.
+        for item in taken where session.isOffline && !heard.contains(item.projectId) && !found.contains(where: { $0.id == item.vaultId }) {
+            found.append(Place(projectId: item.projectId, projectName: item.projectName, id: item.vaultId, name: item.vaultName))
         }
         let there = Set(found.map(\.id))
         taken.removeAll { !there.contains($0.vaultId) }

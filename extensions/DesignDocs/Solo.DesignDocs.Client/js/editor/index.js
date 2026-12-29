@@ -210,7 +210,9 @@ export function mountEditor(root, bridge, options) {
         // For the attachments dialog: what this note embeds now, and acting on one attachment.
         embedTargets:()=>imageTargets(text.toString()),
         view:(path,sketch)=>images.open([{path,sketch}],()=>{},0,()=>null,{remove:false}),
-        async replaceImage(path){if(isArt(path))await images.resolve(path);images.replace(path);},
+        replaceImage:path=>images.replace(path),
+        // As the dialog listed it. Asked about now it might be a version the person hasn't seen.
+        replaceArt(shown){if(images.canWrite)art.choose(shown);},
         forget:path=>images.refresh(item=>item===path),
         removeEmbeds(targets){
             if(!provider.canWrite)return;

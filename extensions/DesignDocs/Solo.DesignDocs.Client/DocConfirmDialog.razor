@@ -5,7 +5,10 @@
         <MudText Typo="Typo.body1">@Message</MudText>
     </DialogContent>
     <DialogActions>
-        <MudButton OnClick="@(() => Dialog.Cancel())">Cancel</MudButton>
+        @if (!Tells)
+        {
+            <MudButton OnClick="@(() => Dialog.Cancel())">Cancel</MudButton>
+        }
         <MudButton Color="ConfirmColor" Variant="Variant.Filled"
                    OnClick="@(() => Dialog.Close(DialogResult.Ok(true)))">
             @ConfirmText
@@ -25,4 +28,8 @@
 
     [Parameter]
     public Color ConfirmColor { get; set; } = Color.Error;
+
+    // Only says something: there is nothing to call off.
+    [Parameter]
+    public bool Tells { get; set; }
 }

@@ -185,7 +185,8 @@ You can keep a file from any app. This table shows what Solo does with each form
 | Krita (`.kra`), OpenRaster (`.ora`) | The full picture |
 | Procreate, Affinity (`.af`, `.afphoto`, `.afdesign`) | The small picture that the app keeps in the file |
 | TIFF | The full picture, in the app for iPhone, iPad, and Mac |
-| Clip Studio Paint (`.clip`), PSB, and others | None. Solo asks you for a PNG. |
+| PSB | The full picture, in a browser and the desktop app |
+| Clip Studio Paint (`.clip`) and others | None. Solo asks you for a PNG. |
 
 Use PSD to move a drawing between apps, and for the sharpest picture. Procreate, Clip Studio Paint, Krita, and Affinity can all export it.
 Use the app's own format when you need a feature that PSD does not keep.
