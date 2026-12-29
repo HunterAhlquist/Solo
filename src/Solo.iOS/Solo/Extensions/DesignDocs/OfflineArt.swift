@@ -97,8 +97,9 @@ nonisolated enum ArtChanges {
     /// The instance has taken `change`, as `art`: whatever comes after it is told what it became.
     static func settled(_ change: ArtChange, as art: DocArt, in changes: [ArtChange]) -> [ArtChange] {
         let mine = art.version(of: change.storedFile)
-        // Kept beside another, or under it: what was then made from it was made, in the end, from what it was made from.
-        let basis = mine?.id == art.current.id ? art.current.id : change.basis ?? DocArt.elsewhere
+        // Kept beside another, or no longer there to see: theirs is still to be seen by whoever made the next one. Nor is
+        // what it was made from named then: somebody may have gone back to that, before this answer or after.
+        let basis = mine?.id == art.current.id ? art.current.id : DocArt.elsewhere
         return changes.filter { $0.id != change.id }.map { later in
             var later = later
             if later.artId == change.artId { later.artId = art.id }
@@ -126,7 +127,8 @@ nonisolated enum ArtChanges {
         changes.compactMap { later in
             guard later.id != change.id, !(change.basis == nil && later.artId == change.artId) else { return nil }
             var later = later
-            if later.basis == change.id { later.basis = change.basis }
+            // Once its file is stored the instance may have it as a version already, without this device having heard.
+            if later.basis == change.id { later.basis = change.storedFile == nil ? change.basis : DocArt.elsewhere }
             return later
         }
     }
@@ -551,7 +553,7 @@ final class OfflineArt {
             took(stored)
             became[local] = stored
         }
-        let mine = art.version(of: change.storedFile), version = mine?.id ?? change.basis ?? DocArt.elsewhere
+        let mine = art.version(of: change.storedFile), version = mine?.id ?? DocArt.elsewhere
         became[change.artId] = art.id
         became[change.id] = version
         if let basis = change.basis, mine?.id == art.current.id { replaced[basis] = version }

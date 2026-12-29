@@ -168,7 +168,7 @@ You can continue to write during the upload. Keep the note open until the upload
 The same button adds images and concept art.
 
 1. Drop files on the note, or select **Add image or art** and choose them. In the app for iPhone and iPad, select **From Files**. On other devices, you can also paste files.
-2. For each file, make sure that **Add as** is correct: **Image**, **Concept art**, or a new version of concept art that has the same name.
+2. For each file, make sure that **Add as** is correct: **Image**, **Concept art**, or a new version of concept art that has the same name. Solo suggests a new version only for concept art from this note. To replace concept art from a different note, select it in the list.
 3. Select **Upload**. Dropped files appear below the line where you dropped them. Other files appear at the cursor.
 
 In the app for iPhone and iPad, **From Photos** adds a photo as an image immediately.

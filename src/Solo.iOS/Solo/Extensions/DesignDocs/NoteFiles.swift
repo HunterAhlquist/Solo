@@ -54,16 +54,18 @@ nonisolated enum NoteFileUses {
     /// All the formats of art apps, which one of them may have saved beside another's.
     static let layered = artOnly.union(["tif", "tiff"])
 
-    /// What a file can be added as, the likeliest first. `pictured` is whether a picture could be read from it.
-    static func offered(name: String, size: Int64, pictured: Bool, readiness: ArtReadiness, limit: Int64, art: [DocArt]) -> [NoteFileUse] {
+    /// What a file can be added as, the likeliest first. Only art of the note itself, `here`, is ever the
+    /// likeliest: another note's of the same name may be of something else altogether, and is there to be
+    /// chosen. `pictured` is whether a picture could be read from it.
+    static func offered(name: String, size: Int64, pictured: Bool, readiness: ArtReadiness, limit: Int64, art: [DocArt], in here: UUID) -> [NoteFileUse] {
         guard size > 0 else { return [] }
         let type = (name as NSString).pathExtension.lowercased()
         let picture = pictured && !artOnly.contains(type) && UTType(filenameExtension: type)?.conforms(to: .image) == true
         guard readiness == .ready, limit <= 0 || size <= limit else { return picture ? [.image] : [] }
         let named = art.filter { TakenArts.fits($0.title, name) }
-        let same = named.filter { $0.current.type.lowercased() == type }
+        let own = named.filter { $0.noteId == here }, same = own.filter { $0.current.type.lowercased() == type }
         // A plain picture called what the art is may only be a picture of it, unless pictures are what the art is kept as.
-        let fitting = !same.isEmpty ? same : picture ? [] : named
+        let fitting = !same.isEmpty ? same : picture ? [] : own
         // Where more than one fits, which of them is for the person to say.
         let likely = fitting.count == 1 ? fitting : []
         let rest = named.filter { one in !likely.contains { $0.id == one.id } }
@@ -85,11 +87,12 @@ nonisolated enum NoteFileUses {
     }
 
     /// What to call an artwork a file could replace. Titles need not differ: where another has
-    /// the same one, what else is known of it is said too.
-    static func label(_ art: DocArt, among all: [DocArt], note: (UUID) -> String?) -> String {
+    /// the same one, what else is known of it is said too. So is the note of one that isn't `here`.
+    static func label(_ art: DocArt, among all: [DocArt], in here: UUID, note: (UUID) -> String?) -> String {
         let twins = all.filter { $0.id != art.id && $0.title.localizedCaseInsensitiveCompare(art.title) == .orderedSame }
-        guard !twins.isEmpty else { return "\u{201C}\(art.title)\u{201D}" }
-        func known(_ art: DocArt) -> String { "\u{201C}\(art.fileName)\u{201D}" + (note(art.noteId).map { " in \($0)" } ?? "") }
+        func place(_ art: DocArt) -> String { note(art.noteId).map { " in \($0)" } ?? "" }
+        guard !twins.isEmpty else { return "\u{201C}\(art.title)\u{201D}" + (art.noteId == here ? "" : place(art)) }
+        func known(_ art: DocArt) -> String { "\u{201C}\(art.fileName)\u{201D}" + place(art) }
         let label = known(art)
         guard twins.contains(where: { known($0) == label }) else { return label }
         return "\(label), changed \(art.current.createdAt.formatted(date: .abbreviated, time: .standard))"
@@ -217,6 +220,8 @@ struct NoteFilesSheet: View {
     @Environment(Session.self) private var session
     var store: DocVaultStore
     var adding: NoteFiles
+    /// The note the files are for.
+    var noteId: UUID
     /// Given the files that can be added, each with what it is to be.
     var onConfirm: ([(file: NoteFile, use: NoteFileUse)]) -> Void
 
@@ -287,7 +292,7 @@ struct NoteFilesSheet: View {
     private func offers(_ file: NoteFile) -> [NoteFileUse] {
         guard file.ready, let received = file.received else { return [] }
         return NoteFileUses.offered(name: received.name, size: received.size, pictured: file.picture != nil,
-                                    readiness: store.artReadiness, limit: store.artLimit, art: store.art)
+                                    readiness: store.artReadiness, limit: store.artLimit, art: store.art, in: noteId)
     }
 
     private func use(of file: NoteFile) -> NoteFileUse? {
@@ -349,7 +354,7 @@ struct NoteFilesSheet: View {
         case .image: "Image"
         case .art: "Concept art"
         case .replace(let id):
-            "New version of " + (store.art.first { $0.id == id }.map { NoteFileUses.label($0, among: store.art) { store.note($0)?.name } } ?? "concept art")
+            "New version of " + (store.art.first { $0.id == id }.map { NoteFileUses.label($0, among: store.art, in: noteId) { store.note($0)?.name } } ?? "concept art")
         }
     }
 

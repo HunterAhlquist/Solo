@@ -177,7 +177,7 @@ struct NoteView: View {
             asked.forEach { $0.discard() }
             asked = []
         }) { files in
-            NoteFilesSheet(store: store, adding: files) { send($0, from: files) }.asSheet(least: 0)
+            NoteFilesSheet(store: store, adding: files, noteId: note.id) { send($0, from: files) }.asSheet(least: 0)
         }
         .task(id: Arrival(id: session.arrivingArt?.noteId == note.id ? session.arrivingArt?.id : nil, ready: canWrite && store.takesArt)) {
             guard canWrite, store.takesArt, let art = session.arrivingArt, art.noteId == note.id else { return }

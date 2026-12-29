@@ -61,6 +61,14 @@ public sealed class ArtComponentTests : ComponentTestBase
     private void Pictures(string? url)=>_js.Setup<string?>("filePicture",_=>true).SetResult(url);
 
     [Fact]
+    public async Task Art_of_another_note_is_named_with_its_note_and_not_replaced_unasked()
+    {
+        _art=Boss() with{NoteId=Guid.NewGuid()};var cut=Mount();Pictures(null);var asking=Add(cut,File(1,"Boss.psd"));
+        _dialogs.WaitForAssertion(()=>Assert.False(Upload.HasAttribute("disabled")));
+        Assert.Equal(NoteFileUse.Art,Assert.Single(Choices).Instance.Value);
+        await Upload.ClickAsync(new());Assert.Equal([new(1,"art")],await asking);
+    }
+    [Fact]
     public async Task Each_file_is_what_the_dialog_said_and_a_new_version_is_made_from_the_one_shown()
     {
         var boss=Boss();var cut=Mount();Pictures("blob:p");var asking=Add(cut,File(1,"boss.psd"),File(2,"Tree.png",true));

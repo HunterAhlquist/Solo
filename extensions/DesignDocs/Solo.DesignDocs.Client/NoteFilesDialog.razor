@@ -62,6 +62,8 @@
     [CascadingParameter] private IMudDialogInstance Dialog {get;set;}=default!;
     [Parameter,EditorRequired] public required IReadOnlyList<NoteFileToAdd> Files {get;set;}
     [Parameter,EditorRequired] public required Source From {get;set;}
+    // The note the files are for.
+    [Parameter,EditorRequired] public required Guid NoteId {get;set;}
     // Whether this is someone who can turn file storage on.
     [Parameter] public bool CanSetUp {get;set;}
     private readonly List<Row> _rows=[];private readonly SeenArt _seen=new();private IReadOnlyDictionary<Guid,string> _notes=new Dictionary<Guid,string>();
@@ -84,13 +86,14 @@
     private Task Load()=>InvokeAsync(async()=>{
         try{
             var list=await From.Art();
-            // Only for telling two of one title apart.
-            if(list.Art.GroupBy(a=>a.Title,StringComparer.CurrentCultureIgnoreCase).Any(g=>g.Count()>1))_notes=await From.Notes();
+            // Only for saying which note art is of, where it is another's. The files can be added without.
+            if(list.Art.Any(a=>a.NoteId!=NoteId&&_rows.Any(r=>NoteFileUses.Fits(a.Title,r.File.Name))))
+                try{_notes=await From.Notes();}catch(Exception e)when(e is SoloApiException or HttpRequestException){}
             if(_disposed)return;
             _list=list;_seen.See(list.Art,From.Steps);if(_asked)Settle();StateHasChanged();
         }catch(Exception e)when(e is SoloApiException or HttpRequestException){}
     });
-    private IReadOnlyList<NoteFileUse> Offers(Row row)=>row.Ready?NoteFileUses.Offered(row.File,row.Picture is not null,_list):[];
+    private IReadOnlyList<NoteFileUse> Offers(Row row)=>row.Ready?NoteFileUses.Offered(row.File,row.Picture is not null,_list,NoteId):[];
     private IReadOnlyList<NoteFileUse?> Uses()=>NoteFileUses.Settled(_rows.Select(r=>(Offers(r),r.Chosen)).ToList());
     // Holds each file to what it is shown as, whatever comes and goes in the vault after.
     private void Settle()
@@ -112,7 +115,7 @@
         row.Ready&&(_asked||row.File.Folder||row.File.Size<=0)&&Offers(row).Count==0?NoteFileUses.Refusal(row.File,_list):null;
     private string Title(NoteFileUse use,IReadOnlyList<ArtDto> art)=>use.Kind switch{
         NoteFileKind.Image=>"Image",NoteFileKind.Art=>"Concept art",
-        _=>"New version of "+(art.FirstOrDefault(a=>a.Id==use.ArtId) is {} one?NoteFileUses.Label(one,art,id=>_notes.GetValueOrDefault(id)):"concept art")};
+        _=>"New version of "+(art.FirstOrDefault(a=>a.Id==use.ArtId) is {} one?NoteFileUses.Label(one,art,NoteId,id=>_notes.GetValueOrDefault(id)):"concept art")};
     private static string? Explanation(Row row,NoteFileUse? use)=>use?.Kind switch{
         NoteFileKind.Image=>"The picture is shown in the note, no larger than 2,560 pixels a side.",
         NoteFileKind.Art when row.Picture is null=>"The original file is kept, with its version history. Solo can’t read a picture from it, so it asks you for one next.",
