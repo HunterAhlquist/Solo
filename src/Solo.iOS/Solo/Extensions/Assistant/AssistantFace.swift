@@ -148,6 +148,9 @@ nonisolated struct FaceBody {
     @ObservationIgnored private var marks: [Spot: [WeakMark]] = [:]
     /// Where its picture on a tab is, where its place is a tab. A tab is the system's, and no view of ours is in it.
     @ObservationIgnored var tab: () -> CGRect? = { nil }
+    /// The layer it is drawn on. Shells give way to one another with both there for a while, and what
+    /// the one going has to say of it is no longer so.
+    @ObservationIgnored private var layer: UUID?
     /// Has the view that draws it start drawing.
     @ObservationIgnored var wake: () -> Void = {}
 
@@ -234,6 +237,15 @@ nonisolated struct FaceBody {
         body.settle(Self.tilt(at: .button))
         lastPlace = nil
         isOut = false
+    }
+
+    func come(on layer: UUID) { self.layer = layer }
+
+    /// Put away with its layer, unless it has another by now.
+    func leave(_ layer: UUID) {
+        guard self.layer == layer else { return }
+        self.layer = nil
+        vanish()
     }
 
     /// Put away at once, with whatever window it was in.

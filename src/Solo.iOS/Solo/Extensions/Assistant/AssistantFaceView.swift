@@ -239,6 +239,8 @@ final class AssistantFaceView: PlatformView {
     @objc private func tick() {
         let now = CACurrentMediaTime()
         guard let frame = face.frame(at: now), let sheet = Guy.sheet else {
+            // Out before the page it is out on has been laid out: it has a place in a moment.
+            if face.isOut, Guy.sheet != nil { return }
             // Its picture is left where it landed until the button has its own back, which is
             // when this view is next told of it: put away now, there would be a frame of neither.
             link?.invalidate()

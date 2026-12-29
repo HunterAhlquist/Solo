@@ -145,6 +145,7 @@ struct AssistantFaceLayer: View {
     @Environment(\.theme) private var theme
     /// Whether its place is a tab, which has the accent only while it is the one showing.
     var inTabs: Bool
+    @State private var id = UUID()
 
     var body: some View {
         let chat = session.assistant
@@ -154,7 +155,8 @@ struct AssistantFaceLayer: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .onChange(of: reduceMotion, initial: true) { _, still in chat.face.calm = still }
-            .onDisappear { chat.face.vanish() }
+            .onAppear { chat.face.come(on: id) }
+            .onDisappear { chat.face.leave(id) }
     }
 }
 
@@ -170,6 +172,7 @@ extension View {
 /// fading off into the page beside it.
 private struct AssistantGround: View {
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var chat: AssistantChat
 
     private static let fade: CGFloat = 200
@@ -179,7 +182,7 @@ private struct AssistantGround: View {
         LinearGradient(stops: ReadingGround.fade(colour, from: 0, to: Self.fade / width), startPoint: .leading, endPoint: .trailing)
             .frame(width: width)
             .frame(maxWidth: .infinity, alignment: .trailing)
-            .animation(AssistantLayout.motion, value: chat.reach)
+            .animation(reduceMotion ? nil : AssistantLayout.motion, value: chat.reach)
             .ignoresSafeArea()
             .opacity(chat.isOpen ? 1 : 0)
             .animation(.smooth(duration: chat.isOpen ? 0.38 : 0.26), value: chat.isOpen)
@@ -235,6 +238,8 @@ private enum AssistantLayout {
 private struct AssistantPanel: View {
     @Environment(Session.self) private var session
     @Environment(\.theme) private var theme
+    /// Then things fade where they are: nothing grows, slides or changes its shape on the way.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var chat: AssistantChat
     /// A page by itself, which is left by going to another and not by being closed.
     var isPage: Bool
@@ -254,10 +259,10 @@ private struct AssistantPanel: View {
                 AssistantEntry(chat: chat, writing: $writing)
                     .padding(.leading, AssistantBubble.bump.high)
                     .opacity(shown ? 1 : 0)
-                    .transition(.opacity.combined(with: .offset(y: 24)))
+                    .transition(reduceMotion ? .opacity : AnyTransition.opacity.combined(with: .offset(y: 24)))
             }
         }
-        .animation(AssistantLayout.motion, value: chat.remembering)
+        .animation(reduceMotion ? nil : AssistantLayout.motion, value: chat.remembering)
         .allowsHitTesting(chat.isOpen)
         .accessibilityHidden(!chat.isOpen)
         .confirmation($confirmation)
@@ -289,7 +294,7 @@ private struct AssistantPanel: View {
         .glassEffect(.regular, in: shape)
         .contentShape(shape)
         .plainPointer(over: shape)
-        .scaleEffect(shown ? 1 : 0.92, anchor: UnitPoint(x: 1, y: 0.92))
+        .scaleEffect(shown || reduceMotion ? 1 : 0.92, anchor: UnitPoint(x: 1, y: 0.92))
         .opacity(shown ? 1 : 0)
     }
 
@@ -345,7 +350,7 @@ private struct AssistantPanel: View {
             }
             .padding(.vertical, AssistantBubble.bump.high)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(.smooth(duration: 0.3), value: chat.turns.isEmpty)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: chat.turns.isEmpty)
         }
         .frame(width: AssistantLayout.side)
     }
@@ -363,8 +368,8 @@ private struct AssistantPanel: View {
         .accessibilityLabel(hint ?? title)
         .help(hint ?? title)
         .opacity(shown ? 1 : 0)
-        .scaleEffect(shown ? 1 : 0.6)
-        .transition(.opacity.combined(with: .scale(0.6)))
+        .scaleEffect(shown || reduceMotion ? 1 : 0.6)
+        .transition(reduceMotion ? .opacity : AnyTransition.opacity.combined(with: .scale(scale: 0.6)))
     }
 
     /// Room for the face, which isn't in this view but over it, and where it is taken hold of.
@@ -384,7 +389,7 @@ private struct AssistantPanel: View {
                     .frame(width: CGFloat(dot.0), height: CGFloat(dot.0))
                     .scaleEffect(chat.remembering && shown ? 1 : 0.01)
                     .opacity(chat.remembering && shown ? 1 : 0)
-                    .animation(.bouncy(duration: 0.4).delay(chat.remembering ? 0.12 + Double(index) * 0.09 : 0), value: chat.remembering)
+                    .animation(reduceMotion ? nil : .bouncy(duration: 0.4).delay(chat.remembering ? 0.12 + Double(index) * 0.09 : 0), value: chat.remembering)
                     .padding(.trailing, CGFloat(dot.1))
                     .padding(.top, CGFloat(dot.2))
             }
@@ -549,13 +554,14 @@ private struct AssistantSaid: View {
 /// One thing that was looked up, with a picture of what it was.
 private struct AssistantStep: View {
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var bit: AssistantBit
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: AssistantTools.symbol(for: bit.tool ?? ""))
                 .foregroundStyle(bit.now ? theme.primary : theme.textSecondary)
-                .symbolEffect(.pulse, isActive: bit.now)
+                .symbolEffect(.pulse, isActive: bit.now && !reduceMotion)
                 .frame(width: 20)
             Text(bit.speech.text)
                 .foregroundStyle(bit.now ? theme.textPrimary : theme.textSecondary)
@@ -582,6 +588,7 @@ private struct AssistantNote: View {
 
 private struct AssistantEntry: View {
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var chat: AssistantChat
     @FocusState.Binding var writing: Bool
 
@@ -613,7 +620,7 @@ private struct AssistantEntry: View {
             Button { chat.send() } label: {
                 Image(systemName: send.symbol)
                     .font(.system(size: 18, weight: .semibold))
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                     .foregroundStyle(blocked ? theme.textDisabled : theme.onPrimary)
                     .frame(width: AssistantLayout.button, height: AssistantLayout.button)
                     .contentShape(.circle)

@@ -122,7 +122,7 @@ protocol AssistantServing {
     func assistantConversations() async throws -> [AssistantConversation]
     func assistantConversation(_ id: UUID) async throws -> AssistantConversationDetail
     func assistantForget(_ id: UUID) async throws
-    func assistantSteer(_ conversation: UUID, _ text: String) async throws
+    func assistantSteer(_ conversation: UUID, answer: UUID?, _ text: String) async throws
     func assistantAsk(_ conversation: UUID?, _ text: String, page: String?) -> AsyncThrowingStream<AssistantEvent, any Error>
 }
 
@@ -141,7 +141,7 @@ extension APIClient: AssistantServing {}
         var text: String
     }
 
-    /// The most a question may be, as the instance has it.
+    /// The most a question may be, as the instance has it, and counted as it counts.
     static let longest = 20_000
 
     /// Whether the instance has an assistant to talk to. Nothing of any of this shows until it has.
@@ -180,6 +180,8 @@ extension APIClient: AssistantServing {}
     @ObservationIgnored private var lastGreeting: String?
     /// Which greeting is being said. One that finds another has begun stops.
     @ObservationIgnored private var greetingNumber = 0
+    /// Which earlier chat is being opened. One that comes after something else was done is let go.
+    @ObservationIgnored private var recalls = 0
     @ObservationIgnored private var asking: Task<Void, Never>?
 
     // Of the answer being given.
@@ -187,6 +189,8 @@ extension APIClient: AssistantServing {}
     @ObservationIgnored private var stopping = false
     /// The instance has the question, and what is added to it can be sent there.
     @ObservationIgnored private var taken = false
+    /// The answer's own name with the instance, which what is added to it is addressed to.
+    @ObservationIgnored private var answering: UUID?
     /// The rest is to be said at once.
     @ObservationIgnored private var hurry = false
     /// The instance has told all of it, and it is only still being said.
@@ -199,12 +203,19 @@ extension APIClient: AssistantServing {}
     }
 
     func load(installed: Bool) async {
-        guard installed else {
-            available = false
-            return
-        }
         // One that can't be asked just now is as it was.
-        if let status = try? await server.assistantStatus() { available = status.available }
+        available = installed ? (try? await server.assistantStatus())?.available ?? available : false
+        if !available { putAway() }
+    }
+
+    /// Puts it away at once, where what it would go home to has gone from under it: with no place
+    /// of its own left in the window, the face would stay out over whatever came instead.
+    func putAway() {
+        guard isOpen || face.isOut else { return }
+        (isOpen, remembering, greeting) = (false, false, nil)
+        greetingNumber += 1
+        recalls += 1
+        face.vanish()
     }
 
     /// Signed out, or the window has gone.
@@ -239,6 +250,7 @@ extension APIClient: AssistantServing {}
         guard isOpen else { return }
         isOpen = false
         greetingNumber += 1
+        recalls += 1
         if !busy { face.mood.set(.smile) }
         Task {
             await face.go(to: .button)
@@ -294,21 +306,25 @@ extension APIClient: AssistantServing {}
     func back() {
         guard remembering else { return }
         remembering = false
+        recalls += 1
         face.mood.set(.idle)
         Task { await face.go(to: .chat) }
         if turns.isEmpty, greeting == nil { Task { await greet() } }
     }
 
     func recall(_ one: AssistantConversation) async {
+        recalls += 1
+        let mine = recalls
         do {
             let found = try await server.assistantConversation(one.id)
-            guard remembering, !busy else { return }
+            guard mine == recalls, remembering, !busy else { return }
             conversation = found.id
             (greeting, refusal) = (nil, nil)
             turns = found.messages.map(AssistantTurn.init)
             toNewest += 1
             back()
         } catch {
+            guard mine == recalls else { return }
             past = nil
             pastProblem = "That one couldn't be opened. Go back and try again in a moment."
         }
@@ -341,14 +357,24 @@ extension APIClient: AssistantServing {}
 
     /// The one button, and the Return key: asks, adds to what was asked, or with nothing written stops the answer.
     func send() {
-        let text = String(draft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.longest))
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty {
             if busy { stop() }
             return
         }
+        guard text.utf16.count <= Self.longest else {
+            // All of it stays where it is, to be made shorter by whoever wrote it.
+            let problem = "That's too long to ask: \(text.utf16.count.formatted()) characters, and \(Self.longest.formatted()) is the most."
+            refusal = problem
+            toNewest += 1
+            AccessibilityNotification.Announcement(problem).post()
+            return
+        }
         draft = ""
+        refusal = nil
         guard busy else {
-            busy = true
+            // Here and not when it gets to asking: it can be stopped before it has.
+            (busy, stopping, hurry) = (true, false, false)
             asking = Task { await ask(text) }
             return
         }
@@ -373,7 +399,7 @@ extension APIClient: AssistantServing {}
     private func steer(_ text: String) async {
         guard let conversation else { return }
         // Refused, it is too late for this answer: it stays where it is, and is asked when this one ends.
-        try? await server.assistantSteer(conversation, text)
+        try? await server.assistantSteer(conversation, answer: answering, text)
     }
 
     private enum End { case told, stopped, refused, lost }
@@ -385,7 +411,7 @@ extension APIClient: AssistantServing {}
         while true {
             greetingNumber += 1
             (greeting, refusal, busy) = (nil, nil, true)
-            (stopping, hurry, taken, allHeard, unsaid) = (false, false, false, false, 0)
+            (taken, answering, allHeard, unsaid) = (false, nil, false, 0)
             let asked = AssistantTurn.asked(text)
             turns += [asked, AssistantTurn(mine: false)]
             toNewest += 1
@@ -420,6 +446,7 @@ extension APIClient: AssistantServing {}
             waiting = []
             if !more.isEmpty, end == .told, !answer.failed {
                 text = more
+                (stopping, hurry) = (false, false)
                 continue
             }
             draft = !more.isEmpty && !draftIsBlank ? "\(more)\n\n\(draft)" : more + draft
@@ -434,6 +461,7 @@ extension APIClient: AssistantServing {}
             allHeard = true
             telling.finish()
         }
+        guard !stopping else { return (.stopped, nil) }
         var begun = false, ended = false
         do {
             let page = looking?.page ?? page()
@@ -442,7 +470,7 @@ extension APIClient: AssistantServing {}
                 ended = ended || event.type == "done" || event.type == "error"
                 if event.type == "text" { unsaid += event.text?.count ?? 0 }
                 if event.type == "started" {
-                    (conversation, taken) = (event.conversationId, true)
+                    (conversation, answering, taken) = (event.conversationId, event.messageId, true)
                     // What was added before there was anything to add it to.
                     for early in waiting { await steer(early.text) }
                 }
@@ -475,6 +503,8 @@ extension APIClient: AssistantServing {}
             await say(words, in: answer.bits[answer.bits.count - 1])
         case "steered":
             if let index = waiting.firstIndex(where: { $0.text == event.text }) { waiting.remove(at: index) }
+            // Two things were added at once: one answer comes to both, and none between them.
+            if answer.bits.isEmpty { turns.removeLast() }
             turns += [.asked(event.text ?? ""), AssistantTurn(mine: false)]
             face.mood.set(.thinking)
         case "done":

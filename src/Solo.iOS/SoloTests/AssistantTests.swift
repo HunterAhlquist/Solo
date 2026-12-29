@@ -151,12 +151,16 @@ import Testing
     var past: [AssistantConversation] = []
     var asked: [(UUID?, String, String?)] = []
     var steered: [String] = []
+    var steeredTo: [UUID?] = []
+    /// What opening an earlier chat waits for, by its title.
+    var opensSlowly = false
+    private(set) var opening: [CheckedContinuation<Void, Never>] = []
     var forgotten: [UUID] = []
     var steerFails = false
     var forgetsSlowly = false
     private(set) var forgetting: CheckedContinuation<Void, any Error>?
     private var telling: [AsyncThrowingStream<AssistantEvent, any Error>.Continuation] = []
-    static let conversation = UUID()
+    static let conversation = UUID(), answer = UUID()
 
     func assistantStatus() async throws -> AssistantStatus {
         if unreachable { throw URLError(.notConnectedToInternet) }
@@ -167,7 +171,8 @@ import Testing
         return past
     }
     func assistantConversation(_ id: UUID) async throws -> AssistantConversationDetail {
-        AssistantConversationDetail(id: id, title: "Before", messages: [
+        if opensSlowly { await withCheckedContinuation { opening.append($0) } }
+        return AssistantConversationDetail(id: id, title: "Before", messages: [
             AssistantMessage(id: UUID(), fromUser: true, parts: [.init(text: "What next?")], state: "Complete"),
             AssistantMessage(id: UUID(), fromUser: false, parts: [.init(text: "Read your projects", tool: "list_projects"), .init(text: "Rest.")], state: "Stopped"),
         ])
@@ -177,8 +182,9 @@ import Testing
         guard forgetsSlowly else { return }
         try await withCheckedThrowingContinuation { forgetting = $0 }
     }
-    func assistantSteer(_ conversation: UUID, _ text: String) async throws {
+    func assistantSteer(_ conversation: UUID, answer: UUID?, _ text: String) async throws {
         steered.append(text)
+        steeredTo.append(answer)
         if steerFails { throw URLError(.badServerResponse) }
     }
     func assistantAsk(_ conversation: UUID?, _ text: String, page: String?) -> AsyncThrowingStream<AssistantEvent, any Error> {
@@ -188,7 +194,7 @@ import Testing
 
     func tell(_ type: String, _ text: String? = nil) {
         var event = AssistantEvent(type: type, text: text)
-        if type == "started" { event.conversationId = Self.conversation }
+        if type == "started" { (event.conversationId, event.messageId) = (Self.conversation, Self.answer) }
         telling.last?.yield(event)
     }
     func hangUp(_ error: (any Error)? = nil) { telling.last?.finish(throwing: error) }
@@ -265,6 +271,85 @@ import Testing
         #expect(chat.turns.last?.note == "Stopped." && chat.turns.last?.failed == false)
     }
 
+    /// Twice in a row, before it has got as far as asking.
+    @Test func itStopsBeforeItHasBegun() async {
+        chat.draft = "Go on"
+        chat.send()
+        chat.send()
+        await until { !chat.busy }
+        #expect(instance.asked.isEmpty && chat.turns.last?.note == "Stopped.")
+        await ask("Go on, then")
+        instance.tell("started")
+        instance.tell("text", "One thing.")
+        instance.tell("done")
+        instance.hangUp()
+        await until { !chat.busy }
+        #expect(chat.turns.last?.words == "One thing." && chat.turns.last?.note == nil)
+    }
+
+    /// Counted as the instance does, to which most pictures are two.
+    @Test(arguments: [String(repeating: "a", count: 20_001), String(repeating: "🐉", count: 10_001)])
+    func whatIsTooLongIsNotCutShort(text: String) async {
+        chat.draft = text
+        chat.send()
+        #expect(!chat.busy && chat.draft == text && chat.refusal?.contains("too long") == true)
+        await ask(String(repeating: "🐉", count: 10_000))
+        #expect(chat.refusal == nil)
+        chat.end()
+    }
+
+    @Test func twoThingsAddedAtOnceGetOneAnswer() async {
+        await ask("Go on")
+        instance.tell("started")
+        instance.tell("text", "The dragon.")
+        await until { chat.turns.last?.words == "The dragon." }
+        for text in ["only mine", "no swords"] {
+            chat.draft = text
+            chat.send()
+        }
+        await until { instance.steered.count == 2 }
+        #expect(instance.steeredTo == [ScriptedInstance.answer, ScriptedInstance.answer])
+        instance.tell("steered", "only mine")
+        instance.tell("steered", "no swords")
+        instance.tell("text", "The boss.")
+        instance.tell("done")
+        instance.hangUp()
+        await until { !chat.busy }
+        #expect(chat.turns.map(\.words) == ["Go on", "The dragon.", "only mine", "no swords", "The boss."])
+    }
+
+    /// With its tab or its button gone from the window, the face has nowhere to go home to.
+    @Test func whatItCameOutOfCanGo() async {
+        await chat.load(installed: true)
+        chat.open()
+        await until { chat.face.isOut }
+        chat.putAway()
+        #expect(!chat.face.isOut && !chat.isOpen)
+        chat.open()
+        await until { chat.face.isOut && chat.isOpen }
+        instance.available = false
+        await chat.load(installed: true)
+        #expect(!chat.face.isOut && !chat.isOpen)
+    }
+
+    @Test func theEarlierChatThatWasChosenLastIsTheOneThatOpens() async {
+        let one = AssistantConversation(id: UUID(), title: "One", lastMessageAt: .now), two = AssistantConversation(id: UUID(), title: "Two", lastMessageAt: .now)
+        instance.past = [one, two]
+        instance.opensSlowly = true
+        chat.open()
+        chat.remember()
+        let first = Task { await chat.recall(one) }
+        await until { instance.opening.count == 1 }
+        let second = Task { await chat.recall(two) }
+        await until { instance.opening.count == 2 }
+        instance.opening[0].resume()
+        await first.value
+        #expect(chat.remembering && chat.conversation == nil)
+        instance.opening[1].resume()
+        await second.value
+        #expect(!chat.remembering && chat.conversation == two.id)
+    }
+
     @Test func whatIsAddedGoesIntoTheAnswer() async {
         await ask("Go on")
         instance.tell("started")
@@ -273,6 +358,7 @@ import Testing
         chat.send()
         #expect(chat.waiting.map(\.text) == ["only mine"] && chat.draft.isEmpty)
         await until { instance.steered == ["only mine"] }
+        instance.tell("text", "Everyone's.")
         instance.tell("steered", "only mine")
         instance.tell("text", "Yours, then.")
         instance.tell("done")
@@ -445,5 +531,77 @@ import Testing
         let navigator = Navigator()
         navigator.open(.inbox)
         #expect(navigator.tab == .inbox && navigator[.inbox].isEmpty)
+    }
+}
+
+/// One shell gives way to another with both of them there for a while.
+@Suite struct AssistantFaceLayerTests {
+    @Test func aLayerPutsTheFaceAwayUnlessItHasAnother() async {
+        let face = AssistantFace(), before = UUID(), after = UUID()
+        face.come(on: before)
+        await face.go(to: .chat)
+        face.come(on: after)
+        face.leave(before)
+        #expect(face.isOut, "It is the other's by now")
+        face.leave(after)
+        #expect(!face.isOut)
+    }
+}
+
+/// What a stream's request makes of an answer that isn't one, from an instance that has only this to say.
+@Suite struct EventStreamTests {
+    private func events(answering type: String, _ body: String) async throws -> [ServerSentEvent] {
+        let ear = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(ear) }
+        var address = sockaddr_in(), size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let heard = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(ear, $0, size) == 0 && listen(ear, 4) == 0 && getsockname(ear, $0, &size) == 0 }
+        }
+        try #require(heard)
+        let answer = "HTTP/1.1 200 OK\r\nContent-Type: \(type)\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+        Thread.detachNewThread {
+            let caller = accept(ear, nil, nil)
+            guard caller >= 0 else { return }
+            var asked = [UInt8](repeating: 0, count: 8192)
+            _ = recv(caller, &asked, asked.count, 0)
+            _ = Array(answer.utf8).withUnsafeBytes { Darwin.send(caller, $0.baseAddress, $0.count, 0) }
+            close(caller)
+        }
+        let api = APIClient(baseURL: URL(string: "http://127.0.0.1:\(UInt16(bigEndian: address.sin_port))")!)
+        var events: [ServerSentEvent] = []
+        for try await event in api.events("POST", "asked") { events.append(event) }
+        return events
+    }
+
+    @Test func aStreamIsRead() async throws {
+        #expect(try await events(answering: "text/event-stream; charset=utf-8", "event: done\ndata: {}\n\n") == [ServerSentEvent(type: "done", data: "{}")])
+    }
+
+    /// Such as a sign-in page of the network's, which says it went well.
+    @Test func aPageInItsPlaceIsAnError() async {
+        await #expect(throws: APIError.self) { try await events(answering: "text/html", "<html>Welcome</html>") }
+    }
+}
+
+/// As the web has it: MarkdownSafetyTests there.
+@Suite struct PicturesAsLinksTests {
+    @Test(arguments: [
+        ("![A dragon](https://a.example/x.png)", "[A dragon](https://a.example/x.png)"),
+        ("See ![](https://a.example/x.png \"Big\").", "See [https://a.example/x.png](https://a.example/x.png \"Big\")."),
+        ("[![A *big* dragon](https://a.example/x.png)](https://b.example)", "[A big dragon](https://b.example)"),
+        ("[![](https://a.example/x.png 'Big')](https://b.example)", "[https://a.example/x.png](https://b.example)"),
+        ("![A dragon][d]\n\n[d]: https://a.example/x.png", "[A dragon][d]\n\n[d]: https://a.example/x.png"),
+        ("| a |\n|---|\n| ![🐉](u.png) |", "| a |\n|---|\n| [🐉](u.png) |"),
+        // Code is code, also where it has in it just what comes after.
+        ("Use `if ![a, b].isEmpty`.", "Use `if ![a, b].isEmpty`."),
+        ("- so:\n  ```swift\n    #![allow(x)]\n  ```\n- ![x](u.png)", "- so:\n  ```swift\n    #![allow(x)]\n  ```\n- [x](u.png)"),
+        ("Write `![x](u.png)` for ![x](u.png)", "Write `![x](u.png)` for [x](u.png)"),
+        ("Not \\![x] but ![x](u.png)", "Not \\![x] but [x](u.png)"),
+        ("Wow![1] and ![", "Wow![1] and !["),
+    ])
+    func aPictureIsALinkAndCodeIsNot(text: String, shown: String) {
+        #expect(PicturesAsLinks.rewrite(text) == shown)
     }
 }

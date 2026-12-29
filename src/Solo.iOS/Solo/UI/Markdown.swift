@@ -57,7 +57,7 @@ struct SoloMarkdown: View {
             let reference = TaskReference(projectAlias: String(match.1), boardAlias: String(match.2), number: Int(match.3) ?? 0)
             return "[\(reference.serial)](\(Self.taskScheme)://\(reference.serial))"
         }
-        let shown = pictures ? linked : linked.replacing("![", with: "[")
+        let shown = pictures ? linked : PicturesAsLinks.rewrite(linked)
         return transform?(shown) ?? shown
     }
 

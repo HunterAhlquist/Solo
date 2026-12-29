@@ -423,6 +423,10 @@ private struct TabShell: View {
             navigator.inboxIsPage = available
             if !available { navigator.leaveAssistant() }
         }
+        // Its tab goes with the rest, and it isn't told so. It opens again when they come back to it.
+        .onChange(of: session.shownTab == .offline) { _, offline in
+            if offline { session.assistant.putAway() }
+        }
         // Come to from a window that had been wider, with the chat open over its page.
         .onAppear { if session.assistant.isOpen { navigator.tab = .assistant } }
         .onDisappear { navigator.inboxIsPage = false }

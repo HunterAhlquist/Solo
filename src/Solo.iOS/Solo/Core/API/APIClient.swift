@@ -281,7 +281,13 @@ final class APIClient {
                     if (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) != true {
                         for try await byte in bytes.prefix(65_536) { refusal.append(byte) }
                     }
-                    _ = try answered(response, refusal, to: asked)
+                    let head = try answered(response, refusal, to: asked)
+                    // A page from whatever is between here and the instance. Read as events it would be none
+                    // at all, which looks like an answer that was lost on the way.
+                    guard head.mimeType == "text/event-stream" else {
+                        throw APIError(status: head.statusCode, title: "Not a stream",
+                                       detail: "Something between this device and \(host) answered in its place. Check the connection and try again.")
+                    }
                     try await Self.read(bytes, into: continuation)
                     continuation.finish()
                 } catch {

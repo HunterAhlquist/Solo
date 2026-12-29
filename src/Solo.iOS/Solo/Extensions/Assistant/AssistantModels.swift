@@ -40,6 +40,7 @@ nonisolated struct AssistantMessage: Codable, Sendable, Identifiable {
 nonisolated struct AssistantEvent: Decodable, Sendable, Equatable {
     var type = ""
     var conversationId: UUID?
+    var messageId: UUID?
     var id: String?
     var tool: String?
     var text: String?
@@ -49,7 +50,7 @@ nonisolated struct AssistantEvent: Decodable, Sendable, Equatable {
     var note: String?
     var message: String?
 
-    private enum CodingKeys: String, CodingKey { case conversationId, id, tool, text, apart, done, failed, note, message }
+    private enum CodingKeys: String, CodingKey { case conversationId, messageId, id, tool, text, apart, done, failed, note, message }
 
     init(type: String, text: String? = nil) { (self.type, self.text) = (type, text) }
 
@@ -64,6 +65,9 @@ nonisolated private struct AssistantQuestion: Encodable, Sendable {
     var text: String
     /// The page it was asked from, as its address on the web: the server knows pages by that.
     var page: String?
+    /// The answer that something is added to, as `started` named it. Too late for that one, it is
+    /// refused, and not added to the next.
+    var messageId: UUID?
 }
 
 extension APIClient {
@@ -87,8 +91,8 @@ extension APIClient {
 
     func assistantForget(_ id: UUID) async throws { try await send("DELETE", "\(Self.assistant)/conversations/\(id.api)") }
 
-    func assistantSteer(_ conversation: UUID, _ text: String) async throws {
-        try await send("POST", "\(Self.assistant)/steer", body: AssistantQuestion(conversationId: conversation, text: text))
+    func assistantSteer(_ conversation: UUID, answer: UUID?, _ text: String) async throws {
+        try await send("POST", "\(Self.assistant)/steer", body: AssistantQuestion(conversationId: conversation, text: text, messageId: answer))
     }
 
     /// Asks, and gives what the server tells of the answer as it is made. Cancelling the task it is read in stops the answer.
