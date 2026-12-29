@@ -68,15 +68,18 @@ import Testing
         #expect("mistyped".withoutEnding("typed") == "mistyped")
     }
 
-    @MainActor @Test func itWaitsForItsOwnTaskAndIsTakenOnce() {
+    @MainActor @Test func itComesBackToItsOwnTaskAheadOfWhatWasTypedSince() {
         let session = Session(api: APIClient(baseURL: URL(string: "https://kept-\(UUID().api).invalid")!),
                               config: AuthConfig(authority: "", clientId: "", provider: "", setupCompleted: true),
                               user: User(id: UUID(), email: "someone@example.com", isSuperAdmin: false))
         let (one, other) = (UUID(), UUID())
-        session.keepUnsent("first", on: one)
-        session.keepUnsent("second", on: one)
-        #expect(session.takeUnsent(on: other) == nil)
-        #expect(session.takeUnsent(on: one) == "first\nsecond")
-        #expect(session.takeUnsent(on: one) == nil)
+        session.returnComment("first", on: one)
+        #expect(session.commentDraft(on: one) == "first")
+        session.setCommentDraft("typed", on: one)
+        session.returnComment("second", on: one)
+        #expect(session.commentDraft(on: one) == "second\ntyped")
+        #expect(session.commentDraft(on: other) == "")
+        session.setCommentDraft("", on: one)
+        #expect(session.commentDraft(on: one) == "")
     }
 }

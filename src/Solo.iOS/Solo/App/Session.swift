@@ -35,16 +35,23 @@ final class Session {
     /// Art another app handed over for a note that is being opened to take it (ArtInbox.swift).
     var arrivingArt: ArrivingArt?
 
-    /// Comments that couldn't be sent, by the task or epic they were written on, until its page takes
-    /// them back. Here and not with the page: that is gone as soon as another task is looked at, or
-    /// when the instance is out of reach, which is why most of them couldn't be.
-    private(set) var unsentComments: [UUID: String] = [:]
+    /// What is typed in a comment box and not sent, by the task or epic it is on. Here and not with the
+    /// page: that is gone as soon as another task is looked at, or when the instance is out of reach,
+    /// which is why most comments that come back couldn't be sent.
+    private var commentDrafts: [UUID: String] = [:]
 
-    func keepUnsent(_ comment: String, on target: UUID) {
-        unsentComments[target] = unsentComments[target].map { $0 + "\n" + comment } ?? comment
+    func commentDraft(on target: UUID?) -> String { target.flatMap { commentDrafts[$0] } ?? "" }
+
+    func setCommentDraft(_ text: String, on target: UUID?) {
+        guard let target else { return }
+        commentDrafts[target] = text.isEmpty ? nil : text
     }
 
-    func takeUnsent(on target: UUID) -> String? { unsentComments.removeValue(forKey: target) }
+    /// Puts back a comment that couldn't be sent, ahead of what was typed since.
+    func returnComment(_ sent: String, on target: UUID?) {
+        let since = commentDraft(on: target)
+        setCommentDraft(since.nilIfBlank == nil ? sent : sent + "\n" + since, on: target)
+    }
 
     /// True while requests are failing to reach the instance.
     private(set) var isOffline = false
