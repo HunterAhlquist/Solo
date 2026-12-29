@@ -19,6 +19,9 @@ public sealed class AssistantApi(ISoloClientApi api)
 
     public Task<AssistantStatusDto> StatusAsync(CancellationToken ct = default) => api.GetAsync<AssistantStatusDto>(Root, ct);
 
+    /// <param name="notice">The one that was read, by its id. Refused when it is no longer the one to accept.</param>
+    public Task AcceptAsync(string notice) => api.SendAsync(HttpMethod.Post, $"{Root}/consent", new { notice });
+
     public Task<List<AssistantConversationDto>> ConversationsAsync() => api.GetAsync<List<AssistantConversationDto>>($"{Root}/conversations");
 
     public Task<AssistantConversationDetailDto> ConversationAsync(Guid id) =>
@@ -63,7 +66,10 @@ public sealed class AssistantApi(ISoloClientApi api)
 
 // The server half's shapes, restated for the browser, as in McpApi.
 
-public sealed record AssistantStatusDto(bool Available, long RemainingTokens, DateTimeOffset ResetsAt);
+public sealed record AssistantStatusDto(bool Available, long RemainingTokens, DateTimeOffset ResetsAt, AssistantNoticeDto? Notice = null);
+
+/// <summary>What someone has to be told, and accept, before they ask anything. The words are the server's.</summary>
+public sealed record AssistantNoticeDto(string Id, string Title, IReadOnlyList<string> Points, string Reminder, bool Accepted);
 
 public sealed record AssistantConversationDto(Guid Id, string Title, DateTimeOffset LastMessageAt);
 

@@ -6,6 +6,19 @@ import Foundation
 /// Whether there is an assistant to talk to: someone has to have given the instance a model.
 nonisolated struct AssistantStatus: Codable, Sendable {
     var available: Bool
+    /// None from an instance whose extension is from before there was one.
+    var notice: AssistantNotice?
+}
+
+/// What someone has to be told, and accept, before they ask anything. The words are the
+/// instance's, so that what was accepted is the same in every app.
+nonisolated struct AssistantNotice: Codable, Sendable, Equatable {
+    var id: String
+    var title: String
+    var points: [String]
+    /// What stays in view in the chat from then on.
+    var reminder: String
+    var accepted: Bool
 }
 
 nonisolated struct AssistantConversation: Codable, Hashable, Sendable, Identifiable {
@@ -81,6 +94,8 @@ extension APIClient {
             return AssistantStatus(available: false)
         }
     }
+
+    func assistantAccept(_ notice: String) async throws { try await send("POST", "\(Self.assistant)/consent", body: ["notice": notice]) }
 
     // None of these is kept on the device, as `get` would keep it: it is a private conversation.
     func assistantConversations() async throws -> [AssistantConversation] { try await send("GET", "\(Self.assistant)/conversations") }

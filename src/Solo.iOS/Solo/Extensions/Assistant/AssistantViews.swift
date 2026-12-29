@@ -255,7 +255,7 @@ private struct AssistantPanel: View {
                 side
             }
             .overlay(alignment: .topTrailing) { thoughts }
-            if !chat.remembering {
+            if !chat.remembering, !chat.isDue {
                 AssistantEntry(chat: chat, writing: $writing)
                     .padding(.leading, AssistantBubble.bump.high)
                     .opacity(shown ? 1 : 0)
@@ -263,6 +263,7 @@ private struct AssistantPanel: View {
             }
         }
         .animation(reduceMotion ? nil : AssistantLayout.motion, value: chat.remembering)
+        .animation(reduceMotion ? nil : AssistantLayout.motion, value: chat.isDue)
         .allowsHitTesting(chat.isOpen)
         .accessibilityHidden(!chat.isOpen)
         .confirmation($confirmation)
@@ -278,10 +279,21 @@ private struct AssistantPanel: View {
     private var bubble: some View {
         let shape = AssistantBubble(thought: chat.remembering ? 1 : 0, tailUp: AssistantLayout.faceUp)
         return ZStack {
-            AssistantTranscript(chat: chat)
-                .opacity(chat.remembering ? 0 : 1)
-                .allowsHitTesting(!chat.remembering)
-                .accessibilityHidden(chat.remembering)
+            Group {
+                if let notice = chat.notice, chat.isDue {
+                    AssistantNoticePage(chat: chat, notice: notice)
+                        .transition(.opacity)
+                } else {
+                    VStack(spacing: 0) {
+                        AssistantTranscript(chat: chat)
+                        if let notice = chat.notice { AssistantReminder(text: notice.reminder) }
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .opacity(chat.remembering ? 0 : 1)
+            .allowsHitTesting(!chat.remembering)
+            .accessibilityHidden(chat.remembering)
             if chat.remembering {
                 AssistantHistory(chat: chat, forget: ask)
                     .transition(.opacity)
@@ -424,6 +436,59 @@ private struct AssistantSlot: View {
                         face.release()
                     })
             .accessibilityHidden(true)
+    }
+}
+
+// MARK: What is accepted first
+
+private struct AssistantNoticePage: View {
+    @Environment(\.theme) private var theme
+    var chat: AssistantChat
+    var notice: AssistantNotice
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(notice.title)
+                    .font(.title3.weight(theme.headingWeight))
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(notice.points, id: \.self) { point in
+                    Text(verbatim: point)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let problem = chat.noticeProblem { AssistantNote(text: problem, bad: true) }
+                Button { Task { await chat.accept() } } label: {
+                    Text("Accept").onAccent()
+                }
+                .buttonStyle(.glassProminent)
+                .controlSize(.large)
+                .disabled(chat.accepting)
+            }
+            .foregroundStyle(theme.textPrimary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
+/// What stays in view at the foot of the chat.
+private struct AssistantReminder: View {
+    @Environment(\.theme) private var theme
+    var text: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider().overlay(theme.divider)
+            Text(verbatim: text)
+                .font(.caption2)
+                .foregroundStyle(theme.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 7)
+                .padding(.bottom, 9)
+        }
+        .padding(.horizontal, 16)
     }
 }
 

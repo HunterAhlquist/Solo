@@ -33,6 +33,8 @@ public sealed class McpDbContext(DbContextOptions<McpDbContext> options) : DbCon
 
     public DbSet<AssistantModel> AssistantModels => Set<AssistantModel>();
 
+    public DbSet<AssistantConsent> AssistantConsents => Set<AssistantConsent>();
+
     public DbSet<AssistantConversation> AssistantConversations => Set<AssistantConversation>();
 
     public DbSet<AssistantMessage> AssistantMessages => Set<AssistantMessage>();
@@ -50,6 +52,7 @@ public sealed class McpDbContext(DbContextOptions<McpDbContext> options) : DbCon
             e.Property(s => s.Provider).HasConversion<string>().HasMaxLength(20);
             e.Property(s => s.Address).HasMaxLength(500);
             e.Property(s => s.Model).HasMaxLength(200);
+            e.Property(s => s.IdKey).HasDefaultValueSql("gen_random_uuid()");
             e.Property(s => s.Version).IsRowVersion();
         });
 
@@ -59,6 +62,14 @@ public sealed class McpDbContext(DbContextOptions<McpDbContext> options) : DbCon
             e.HasKey(m => new { m.Provider, m.Address, m.Model });
             e.Property(m => m.Address).HasMaxLength(500);
             e.Property(m => m.Model).HasMaxLength(200);
+        });
+
+        modelBuilder.Entity<AssistantConsent>(e =>
+        {
+            e.ToTable("AssistantConsents");
+            e.HasKey(c => new { c.UserId, c.Notice });
+            e.Property(c => c.Notice).HasMaxLength(64);
+            e.Property(c => c.Provider).HasConversion<string>().HasMaxLength(20);
         });
 
         modelBuilder.Entity<AssistantConversation>(e =>

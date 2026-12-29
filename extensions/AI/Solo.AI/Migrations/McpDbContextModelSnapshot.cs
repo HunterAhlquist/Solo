@@ -23,6 +23,28 @@ namespace Solo.AI.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Solo.AI.Data.AssistantConsent", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Notice")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset>("AcceptedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("UserId", "Notice");
+
+                    b.ToTable("AssistantConsents", "ext_mcp");
+                });
+
             modelBuilder.Entity("Solo.AI.Data.AssistantConversation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -155,6 +177,11 @@ namespace Solo.AI.Migrations
                     b.PrimitiveCollection<Guid[]>("ExcludedProjectIds")
                         .IsRequired()
                         .HasColumnType("uuid[]");
+
+                    b.Property<Guid>("IdKey")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasDefaultValueSql("gen_random_uuid()");
 
                     b.Property<string>("Model")
                         .IsRequired()

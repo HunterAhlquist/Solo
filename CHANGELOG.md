@@ -79,8 +79,11 @@ Update the server first, and then its extensions. The database is upgraded on th
 
 ### Extensions
 
-#### Solo AI (1.9.0)
+#### Solo AI (1.10.0)
 - **The Assistant**: ask in the app bar what to do next, what blocks a task or what a design doc says. It looks things up in Solo with your own access, says what it looked up, and changes nothing. You can add to a question while it is being answered, or stop the answer. Your chats are yours alone, and are deleted 90 days after their last message. It appears once a super admin gives it a model under **Extensions → Solo AI** in Admin settings: Anthropic or OpenAI with the instance's own API key, or a server of your own that speaks OpenAI's Chat Completions, such as LM Studio or Ollama. There is a daily limit for each person, and projects can be excluded. The key is encrypted at rest, or comes from `Mcp__Assistant__ApiKey`. Requires Solo with contract 1.19.
+- Before their first question, everyone reads what the Assistant sends and to whom, and accepts it. When the provider or its address changes, they are asked again. The chat then keeps a line in view with the model's name, that it can be wrong, and where questions go.
+- Anthropic and OpenAI get an ID with each question that stands for the person who asked, so that they can trace misuse to one person instead of to the whole instance. It is a hash without a name or email address in it, and your own model server gets none.
+- Update the app for iPhone, iPad and Mac together with this version: an earlier preview can't show the notice, so its Assistant can't be used until you accept on the web.
 - The MCP Server extension is now called **Solo AI**. It updates in place: the package file, the MCP address and everyone's tokens stay as they are.
 - An assistant can read design docs: list a project's notes, search them and read them, with the access of the person whose token it uses. It needs Design Docs 1.8.0.
 - The Assistant and your AI client can look at the images, sketches and concept art in design docs, with Design Docs 1.9.0. The Assistant does so when its model can see pictures. Solo finds that out by showing the model a test picture once, and **Test** in the settings says what came of it. One chat holds up to 20 pictures. A picture the model turns out not to take is left out, and the chat goes on without it.

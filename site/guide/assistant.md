@@ -9,8 +9,9 @@ lede: Ask what to do next, what blocks a task, or what a design doc says. The As
 ## Ask a question
 
 1. Select the face in the app bar. In the [app for iPhone](app.md), select the **Assistant** tab.
-2. Type your question.
-3. Press Enter. In the app for iPhone and iPad, select **Send**.
+2. The first time, read what is sent and who receives it. Then select **Accept**. You cannot ask a question before you accept.
+3. Type your question.
+4. Press Enter. In the app for iPhone and iPad, select **Send**.
 
 The Assistant looks up what it needs and then answers. A line with an icon shows each thing that it looked up. Task numbers in the answer are links.
 
@@ -35,7 +36,11 @@ An answer can be wrong. Open the tasks that it names before you act on it.
 
 Only you can open your chats. A super admin can see how many questions each person asked, but not the questions. Solo deletes a chat 90 days after its last message.
 
-Your question, and what the Assistant looks up to answer it, goes to the AI model that your administrator chose. This includes the pictures that it looks at.
+Your question, and what the Assistant looks up to answer it, goes to the AI model that your administrator chose. This includes your name and the pictures that it looks at. The line below the chat gives the name of the model.
+
+If the provider is Anthropic or OpenAI, each question also has an ID that stands for you. The provider can use it to trace misuse to one person instead of to everyone on your instance. The ID is a hash. It does not contain your name or email address. Your own model server does not receive an ID.
+
+If your administrator changes the provider or the address of the server, Solo asks you to accept again.
 
 ## Set up the Assistant
 
@@ -54,6 +59,12 @@ The Assistant then appears in the app bar. Other people see it when they next lo
 
 > Claude Opus 5.6 answers only when the Anthropic organization lets Anthropic keep requests for 30 days.
 {: .note}
+
+Before you turn on the Assistant for your team, read the terms of your provider:
+
+- Use an API key that belongs to your organization. The owner of the key is responsible for what people ask with it.
+- Do not use the Assistant to judge the work of a person, unless you tell that person and a person examines the result.
+- If people below 18 use your instance, make sure that the provider permits it.
 
 You can also change these settings:
 

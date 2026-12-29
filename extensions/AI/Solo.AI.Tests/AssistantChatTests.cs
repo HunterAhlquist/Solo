@@ -36,6 +36,51 @@ public sealed class AssistantChatTests : ComponentTestBase
     }
 
     [Fact]
+    public async Task Nothing_can_be_asked_until_the_notice_is_accepted()
+    {
+        _api.Notice = Due;
+        var chat = Render<AssistantEntry>();
+        await AskAsync(chat, "What next?");
+        Assert.Empty(_api.Asked);
+        Assert.Equal(["An AI.", "Sent to Anthropic."], chat.FindAll(".assistant__notice p").Select(p => p.TextContent));
+        Assert.True(chat.Find("[data-transcript]").HasAttribute("hidden"));
+        Assert.Empty(chat.FindAll(".assistant__reminder"));
+
+        await AcceptAsync(chat);
+        await chat.WaitForAssertionAsync(() => Assert.Equal("Can be wrong.", chat.Find(".assistant__reminder").TextContent), Time);
+        Assert.Equal(["one"], _api.Accepted);
+        Assert.Empty(chat.FindAll(".assistant__notice"));
+        Assert.False(chat.Find("[data-transcript]").HasAttribute("hidden"));
+        await SendAsync(chat);
+        await chat.WaitForAssertionAsync(() => Assert.Equal(["What next?"], _api.Asked), Time);
+    }
+
+    /// <summary>The provider was changed while the page was open.</summary>
+    [Fact]
+    public async Task A_notice_that_is_new_since_the_page_loaded_is_shown_and_the_question_kept()
+    {
+        _api.Notice = Due with { Accepted = true };
+        var chat = Render<AssistantEntry>();
+        _api.Notice = Due with { Id = "two" };
+        _api.Refusal = new SoloApiException(HttpStatusCode.PreconditionRequired, "Not accepted yet", "Accept it.");
+        await AskAsync(chat, "What next?");
+        await chat.WaitForAssertionAsync(() => Assert.Single(chat.FindAll(".assistant__notice")), Time);
+        await chat.WaitForAssertionAsync(() => Assert.Empty(chat.FindAll(".assistant__turn--mine")), Time);
+        Assert.Equal("What next?", chat.Find("textarea").GetAttribute("value"));
+
+        // And once more while this one is being read.
+        _api.Notice = Due with { Id = "three", Points = ["Sent to OpenAI."] };
+        await AcceptAsync(chat);
+        await chat.WaitForAssertionAsync(() => Assert.Contains("OpenAI", chat.Find(".assistant__notice").TextContent), Time);
+        Assert.Single(chat.FindAll(".assistant__notice [role=alert]"));
+        Assert.Empty(_api.Accepted);
+        await AcceptAsync(chat);
+        await chat.WaitForAssertionAsync(() => Assert.Empty(chat.FindAll(".assistant__notice")), Time);
+        Assert.Equal(["three"], _api.Accepted);
+        Assert.Empty(chat.FindAll("[role=alert]"));
+    }
+
+    [Fact]
     public async Task An_answer_shows_what_was_looked_up_and_then_the_words()
     {
         var chat = Render<AssistantEntry>();
@@ -312,6 +357,11 @@ public sealed class AssistantChatTests : ComponentTestBase
 
     private static IElement Button(IRenderedComponent<AssistantEntry> chat) => chat.Find(".assistant__send button");
 
+    private static readonly AssistantNoticeDto Due = new("one", "Before you ask", ["An AI.", "Sent to Anthropic."], "Can be wrong.", false);
+
+    private static Task AcceptAsync(IRenderedComponent<AssistantEntry> chat) =>
+        chat.InvokeAsync(() => { _ = chat.Find(".assistant__notice button").ClickAsync(new()); });
+
     private static Task WriteAsync(IRenderedComponent<AssistantEntry> chat, string text) => chat.InvokeAsync(() => chat.Find("textarea").Input(text));
 
     /// <summary>
@@ -362,6 +412,8 @@ public sealed class AssistantChatTests : ComponentTestBase
         private Channel<SoloServerEvent> _events = Channel.CreateUnbounded<SoloServerEvent>();
 
         public bool Available { get; set; } = true;
+        public AssistantNoticeDto? Notice { get; set; }
+        public List<string> Accepted { get; } = [];
         public bool TooLate { get; set; }
         public SoloApiException? Refusal { get; set; }
         public TaskCompletionSource? Deleting { get; set; }
@@ -420,7 +472,7 @@ public sealed class AssistantChatTests : ComponentTestBase
                 new(Guid.NewGuid(), true, [new("What next?")], AssistantMessageState.Complete, null, DateTimeOffset.UtcNow),
                 new(Guid.NewGuid(), false, [new("Rest.")], AssistantMessageState.Complete, null, DateTimeOffset.UtcNow),
             ])
-            : new AssistantStatusDto(Available, 1000, DateTimeOffset.UtcNow);
+            : new AssistantStatusDto(Available, 1000, DateTimeOffset.UtcNow, Notice);
 
         public Task SendAsync(HttpMethod method, string path, object? body = null, CancellationToken ct = default)
         {
@@ -428,6 +480,18 @@ public sealed class AssistantChatTests : ComponentTestBase
             {
                 DeleteAsked = true;
                 return Deleting?.Task ?? Task.CompletedTask;
+            }
+
+            if (path.EndsWith("/consent"))
+            {
+                var notice = JsonSerializer.SerializeToElement(body).GetProperty("notice").GetString()!;
+                if (notice != Notice?.Id)
+                {
+                    return Task.FromException(new SoloApiException(HttpStatusCode.Conflict, "The notice changed", "Read it again."));
+                }
+
+                Accepted.Add(notice);
+                return Task.CompletedTask;
             }
 
             Steered.Add(JsonSerializer.Serialize(body));
