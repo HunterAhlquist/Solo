@@ -112,6 +112,66 @@ public sealed class AssistantChatTests : ComponentTestBase
         Assert.Empty(chat.FindAll(".assistant__turn--mine"));
     }
 
+    /// <summary>
+    /// In a chat that has begun there is somewhere to add it to before the server says it has the question.
+    /// Added then and again when it does, it would be in the answer twice.
+    /// </summary>
+    [Fact]
+    public async Task Something_added_early_is_added_once()
+    {
+        var chat = Render<AssistantEntry>();
+        var conversation = Guid.NewGuid();
+        await AskAsync(chat, "What next?");
+        _api.Tell("started", new { conversationId = conversation });
+        _api.Tell("done", new { });
+        _api.End();
+        await chat.WaitForAssertionAsync(() => Assert.Equal("Send", Button(chat).GetAttribute("title")), Time);
+
+        await AskAsync(chat, "And then?");
+        await AskAsync(chat, "Only the boss");
+        Assert.Equal("Only the boss", chat.Find(".assistant__turn--waiting").TextContent);
+        _api.Tell("started", new { conversationId = conversation });
+        // Told in order: once this shows, whatever was to be added has been.
+        _api.Tell("text", new { text = "The dragon." });
+        await chat.WaitForAssertionAsync(() => Assert.Equal("The dragon.", chat.Find(".assistant__said").TextContent), Time);
+        Assert.Contains("Only the boss", Assert.Single(_api.Steered));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_question_asked_while_the_chat_before_it_is_deleted_begins_another(bool deleted)
+    {
+        var dialogs = Render<MudDialogProvider>();
+        var chat = Render<AssistantEntry>();
+        await OpenPastAsync(chat);
+        var deleting = await DeleteAsync(dialogs, chat);
+
+        await chat.InvokeAsync(() => { _ = chat.Find("[data-back]").ClickAsync(new()); });
+        await AskAsync(chat, "What next?");
+        await chat.InvokeAsync(() => deleted ? deleting.TrySetResult() : deleting.TrySetException(new HttpRequestException()));
+        _api.Tell("started", new { conversationId = Guid.NewGuid() });
+        _api.Tell("text", new { text = "The dragon." });
+        _api.Tell("done", new { });
+        _api.End();
+        await chat.WaitForAssertionAsync(() => Assert.Equal("Send", Button(chat).GetAttribute("title")), Time);
+        Assert.Null(Assert.Single(_api.AskedIn));
+        Assert.Equal("The dragon.", chat.Find(".assistant__said").TextContent);
+        Assert.Single(chat.FindAll(".assistant__turn--mine"));
+    }
+
+    [Fact]
+    public async Task A_chat_that_could_not_be_deleted_is_still_there()
+    {
+        var dialogs = Render<MudDialogProvider>();
+        var chat = Render<AssistantEntry>();
+        await OpenPastAsync(chat);
+        var deleting = await DeleteAsync(dialogs, chat);
+        await chat.InvokeAsync(() => deleting.TrySetException(new HttpRequestException()));
+        await chat.WaitForAssertionAsync(() => Assert.Equal("Rest.", chat.Find(".assistant__said").TextContent), Time);
+        Assert.Contains("couldn't be deleted", chat.Find(".assistant__empty").TextContent);
+    }
+
     [Theory]
     [InlineData("See ||RED-SP-1|| now", 7, "See ||RED-SP-1||")]
     [InlineData("See [the board](/b) now", 8, "See [the board](/b)")]
@@ -151,6 +211,28 @@ public sealed class AssistantChatTests : ComponentTestBase
         await SendAsync(chat);
     }
 
+    /// <summary>Opens the chat from before out of the history, and goes back to the history.</summary>
+    private async Task OpenPastAsync(IRenderedComponent<AssistantEntry> chat)
+    {
+        await chat.InvokeAsync(() => { _ = chat.Find("button[title=History]").ClickAsync(new()); });
+        await chat.WaitForAssertionAsync(() => Assert.Single(chat.FindAll(".assistant__past")), Time);
+        await chat.InvokeAsync(() => { _ = chat.Find(".assistant__past > button").ClickAsync(new()); });
+        await chat.WaitForAssertionAsync(() => Assert.Equal("Rest.", chat.Find(".assistant__said").TextContent), Time);
+        await chat.InvokeAsync(() => { _ = chat.Find("button[title=History]").ClickAsync(new()); });
+        await chat.WaitForAssertionAsync(() => Assert.Single(chat.FindAll(".assistant__past")), Time);
+    }
+
+    /// <summary>Has it deleted, as far as the server being asked to. What is given back is the server's answer.</summary>
+    private async Task<TaskCompletionSource> DeleteAsync(IRenderedComponent<MudDialogProvider> dialogs, IRenderedComponent<AssistantEntry> chat)
+    {
+        _api.Deleting = new TaskCompletionSource();
+        await chat.InvokeAsync(() => { _ = chat.Find("[aria-label='Delete Before']").ClickAsync(new()); });
+        await dialogs.WaitForAssertionAsync(() => Assert.Equal(2, dialogs.FindAll(".mud-dialog-actions button").Count), Time);
+        await dialogs.InvokeAsync(() => { _ = dialogs.FindAll(".mud-dialog-actions button")[1].ClickAsync(new()); });
+        await chat.WaitForAssertionAsync(() => Assert.True(_api.DeleteAsked), Time);
+        return _api.Deleting;
+    }
+
     private sealed class PlainRenderer : ISoloMarkdownRenderer
     {
         public RenderFragment Render(string? markdown, SoloMarkdownOptions? options = null)
@@ -167,7 +249,10 @@ public sealed class AssistantChatTests : ComponentTestBase
         public bool Available { get; set; } = true;
         public bool TooLate { get; set; }
         public SoloApiException? Refusal { get; set; }
+        public TaskCompletionSource? Deleting { get; set; }
+        public bool DeleteAsked { get; private set; }
         public List<string> Asked { get; } = [];
+        public List<string?> AskedIn { get; } = [];
         public List<string> Steered { get; } = [];
 
         public void Tell(string type, object data) =>
@@ -183,7 +268,9 @@ public sealed class AssistantChatTests : ComponentTestBase
         public async IAsyncEnumerable<SoloServerEvent> StreamAsync(
             HttpMethod method, string path, object? body = null, [EnumeratorCancellation] CancellationToken ct = default)
         {
-            Asked.Add(JsonSerializer.SerializeToElement(body).GetProperty("text").GetString()!);
+            var question = JsonSerializer.SerializeToElement(body);
+            Asked.Add(question.GetProperty("text").GetString()!);
+            AskedIn.Add(question.GetProperty("conversationId").GetString());
             if (Refusal is not null)
             {
                 throw Refusal;
@@ -198,11 +285,25 @@ public sealed class AssistantChatTests : ComponentTestBase
         public Uri Resolve(string relativePath) => new("https://solo.test/" + relativePath);
         public Uri ResolveExternal(string relativePath) => Resolve(relativePath);
 
-        public Task<T> GetAsync<T>(string path, CancellationToken ct = default) =>
-            Task.FromResult((T)(object)new AssistantStatusDto(Available, 1000, DateTimeOffset.UtcNow));
+        private static readonly AssistantConversationDto Before = new(Guid.NewGuid(), "Before", DateTimeOffset.UtcNow);
+
+        public Task<T> GetAsync<T>(string path, CancellationToken ct = default) => Task.FromResult((T)(object)(
+            path.EndsWith("/conversations") ? new List<AssistantConversationDto> { Before }
+            : path.EndsWith($"/{Before.Id}") ? new AssistantConversationDetailDto(Before.Id, Before.Title,
+            [
+                new(Guid.NewGuid(), true, [new("What next?")], AssistantMessageState.Complete, null, DateTimeOffset.UtcNow),
+                new(Guid.NewGuid(), false, [new("Rest.")], AssistantMessageState.Complete, null, DateTimeOffset.UtcNow),
+            ])
+            : new AssistantStatusDto(Available, 1000, DateTimeOffset.UtcNow)));
 
         public Task SendAsync(HttpMethod method, string path, object? body = null, CancellationToken ct = default)
         {
+            if (method == HttpMethod.Delete)
+            {
+                DeleteAsked = true;
+                return Deleting?.Task ?? Task.CompletedTask;
+            }
+
             Steered.Add(JsonSerializer.Serialize(body));
             return TooLate ? Task.FromException(new SoloApiException(HttpStatusCode.Conflict, "No answer is being made", null)) : Task.CompletedTask;
         }

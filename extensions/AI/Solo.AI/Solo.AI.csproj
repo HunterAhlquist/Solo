@@ -18,7 +18,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <Version>1.8.0</Version>
+    <Version>1.8.1</Version>
     <!-- Into bin/, so the tests can stage what the package carries. -->
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <!-- OpenAI's Responses API is marked experimental in its library, and is the one it says to use. -->
