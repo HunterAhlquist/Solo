@@ -1,6 +1,31 @@
 import Network
 import SwiftUI
 
+/// What is typed in comment boxes and not sent, for as long as the app runs. Not kept with the page, which
+/// is gone as soon as another task is looked at, nor with the session, which is when another instance is, or
+/// when it expires. A comment can fail to send after any of them.
+@Observable
+final class CommentDrafts {
+    struct Key: Hashable {
+        var instance: URL
+        var user: UUID
+        /// The task or epic it is on.
+        var target: UUID
+    }
+
+    static let shared = CommentDrafts()
+    private var texts: [Key: String] = [:]
+
+    subscript(key: Key) -> String? {
+        get { texts[key] }
+        set { texts[key] = newValue }
+    }
+
+    func forget(instance: URL, user: UUID) {
+        texts = texts.filter { $0.key.instance != instance || $0.key.user != user }
+    }
+}
+
 /// Everything that exists only while someone is signed in to an instance.
 @Observable
 final class Session {
@@ -35,17 +60,18 @@ final class Session {
     /// Art another app handed over for a note that is being opened to take it (ArtInbox.swift).
     var arrivingArt: ArrivingArt?
 
-    /// What is typed in a comment box and not sent, by the task or epic it is on. Here and not with the
-    /// page: that is gone as soon as another task is looked at, or when the instance is out of reach,
-    /// which is why most comments that come back couldn't be sent.
-    private var commentDrafts: [UUID: String] = [:]
-
-    func commentDraft(on target: UUID?) -> String { target.flatMap { commentDrafts[$0] } ?? "" }
+    /// What is typed in a comment box and not sent. Not the session's own: see `CommentDrafts`.
+    func commentDraft(on target: UUID?) -> String { target.flatMap { CommentDrafts.shared[key(target: $0)] } ?? "" }
 
     func setCommentDraft(_ text: String, on target: UUID?) {
         guard let target else { return }
-        commentDrafts[target] = text.isEmpty ? nil : text
+        CommentDrafts.shared[key(target: target)] = text.isEmpty ? nil : text
     }
+
+    /// Signed out on purpose, it leaves nothing for whoever signs in next.
+    func forgetCommentDrafts() { CommentDrafts.shared.forget(instance: api.baseURL, user: user.id) }
+
+    private func key(target: UUID) -> CommentDrafts.Key { .init(instance: api.baseURL, user: user.id, target: target) }
 
     /// Puts back a comment that couldn't be sent, ahead of what was typed since.
     func returnComment(_ sent: String, on target: UUID?) {
