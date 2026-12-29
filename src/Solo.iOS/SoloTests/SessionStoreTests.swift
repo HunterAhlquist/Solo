@@ -69,17 +69,25 @@ import Testing
     }
 
     @MainActor @Test func itComesBackToItsOwnTaskAheadOfWhatWasTypedSince() {
-        let session = Session(api: APIClient(baseURL: URL(string: "https://kept-\(UUID().api).invalid")!),
-                              config: AuthConfig(authority: "", clientId: "", provider: "", setupCompleted: true),
-                              user: User(id: UUID(), email: "someone@example.com", isSuperAdmin: false))
-        let (one, other) = (UUID(), UUID())
-        session.returnComment("first", on: one)
-        #expect(session.commentDraft(on: one) == "first")
-        session.setCommentDraft("typed", on: one)
-        session.returnComment("second", on: one)
-        #expect(session.commentDraft(on: one) == "second\ntyped")
-        #expect(session.commentDraft(on: other) == "")
-        session.setCommentDraft("", on: one)
-        #expect(session.commentDraft(on: one) == "")
+        let (server, person) = (URL(string: "https://kept-\(UUID().api).invalid")!, UUID())
+        func session(_ server: URL, _ person: UUID) -> Session {
+            Session(api: APIClient(baseURL: server), config: AuthConfig(authority: "", clientId: "", provider: "", setupCompleted: true),
+                    user: User(id: person, email: "someone@example.com", isSuperAdmin: false))
+        }
+        let (first, one, other) = (session(server, person), UUID(), UUID())
+        first.returnComment("first", on: one)
+        #expect(first.commentDraft(on: one) == "first")
+        first.setCommentDraft("typed", on: one)
+
+        // Another instance was looked at meanwhile, and the comment fails after that.
+        let again = session(server, person)
+        first.returnComment("second", on: one)
+        #expect(again.commentDraft(on: one) == "second\ntyped")
+        #expect(again.commentDraft(on: other) == "")
+        #expect(session(server, UUID()).commentDraft(on: one) == "")
+        #expect(session(URL(string: "https://other-\(UUID().api).invalid")!, person).commentDraft(on: one) == "")
+
+        again.forgetCommentDrafts()
+        #expect(again.commentDraft(on: one) == "")
     }
 }

@@ -438,6 +438,7 @@ final class AppModel {
     /// instance stays in the list, signed out.
     func signOut() async {
         guard let api, let instanceURL else { return }
+        session?.forgetCommentDrafts()
         await session?.stop()
         try? await api.send("DELETE", "api/auth/sessions/current")
         await endSession(instanceURL: instanceURL, api: api)
