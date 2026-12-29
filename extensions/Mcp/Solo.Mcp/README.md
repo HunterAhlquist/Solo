@@ -245,7 +245,7 @@ The tool returns `name` and `instructions` in its text result. It only retrieves
 the guide; the assistant then follows it using the data tools. Required prompt
 arguments still apply (`solo-implement-task` requires `arguments.task`).
 
-`McpToolCatalog.Instructions`, received on `initialize`, now leads with the
+The catalog's `Instructions`, received on `initialize`, now leads with the
 instruction to call `get_workflow` *before* acting on a matching request. For
 example, "What work has been done recently in Solo?" should lead to
 `get_workflow` with `name: "solo-recent-work"`, then data gathering and the recap.
@@ -325,3 +325,34 @@ exists from contract 1.3, so `soloApiVersion` rises to `>=1.3`. The client half
 touches nothing new and keeps `>=1.2`, so an older desktop shell still shows
 the MCP access page. Rebuild with `build/pack-mcp-extension.sh`, install,
 restart, and reconnect MCP clients to refresh their tool catalog.
+
+## Reading for an answer (1.7.0)
+
+"What should I do next?" used to take four calls for each board and still missed
+what people write in comments and design docs.
+
+| Tool | Purpose |
+|---|---|
+| `get_project_overview` | Everything unfinished in a project in one call. |
+| `list_task_comments` | A task's comments, oldest first. |
+| `list_design_docs` | A project's design docs and the paths of their notes. |
+| `search_design_docs` | Notes that have every word given, with snippets. |
+| `read_design_doc` | A note's Markdown, a piece at a time. |
+
+`get_project_overview` names assignees and labels instead of giving ids, leaves
+out what a task doesn't have, and cuts descriptions at 300 characters. Links to
+tasks and notes are collected from the whole description, so the cut hides none.
+
+The last three call endpoints of the Design Docs extension, 1.8.0 or later. The
+two packages don't reference each other: `DesignDocsRoutes` looks for the
+endpoint among the host's routes, and without it the tools are not listed.
+Access needs nothing here, because the token is the person and Design Docs
+checks their membership. A super admin who is not a member of the project can't
+read its notes, as in the app.
+
+Tools that only read carry `annotations.readOnlyHint`, which lets a client run
+them without asking. `McpReadOnlyTests` runs each one and fails if it sends
+anything but a GET.
+
+The contract range is unchanged. Rebuild with `build/pack-mcp-extension.sh`,
+install, restart, and reconnect MCP clients to refresh their tool catalog.

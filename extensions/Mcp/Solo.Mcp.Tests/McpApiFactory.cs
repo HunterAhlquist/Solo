@@ -8,10 +8,12 @@ namespace Solo.Mcp.Tests;
 /// as a deployment loads it, otherwise from the directory this project's build
 /// staged — plus the one piece of wiring a deployment gets from its socket.
 /// </summary>
-public sealed class McpApiFactory(string connectionString, string? extensionsDirectory = null)
+/// <param name="beside">Other packages to load with it, by id, as the build staged them.</param>
+public sealed class McpApiFactory(
+    string connectionString, string? extensionsDirectory = null, params string[] beside)
     : SoloApiFactory(
         connectionString,
-        extensionsDirectory is null ? [PackageDirectory("mcp")] : null,
+        extensionsDirectory is null ? [PackageDirectory("mcp"), .. beside.Select(PackageDirectory)] : null,
         extensionsDirectory)
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)

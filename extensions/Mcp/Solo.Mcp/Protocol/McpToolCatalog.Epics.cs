@@ -19,7 +19,8 @@ public sealed partial class McpToolCatalog
                 "Lists epics on a board, including groupId (null when ungrouped) and rank. " +
                 "Use list_epic_groups to resolve group names; ranks are local to each group or the board.",
                 Schema(("boardId", Uuid("Board id"), true)),
-                (args, ct) => rest.GetAsync($"api/boards/{RequireGuid(args, "boardId")}/epics", ct)),
+                (args, ct) => rest.GetAsync($"api/boards/{RequireGuid(args, "boardId")}/epics", ct),
+                ReadOnly: true),
 
             new McpTool("create_epic", "Create epic",
                 "Creates an empty epic at the end of a group, or at the end of the board's groups and " +

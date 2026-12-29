@@ -47,6 +47,35 @@
     <ProjectReference Include="..\Solo.Mcp.Client\Solo.Mcp.Client.csproj" />
   </ItemGroup>
 
+  <!-- The design doc tools read another extension's endpoints, so they are
+       tested against the real one: built and staged beside this package, never
+       referenced. Only when it is there. The two are separate packages, and
+       these tests skip in a checkout without it. -->
+  <PropertyGroup>
+    <DesignDocsProject>..\..\DesignDocs\Solo.DesignDocs\Solo.DesignDocs.csproj</DesignDocsProject>
+    <DesignDocsClientProject>..\..\DesignDocs\Solo.DesignDocs.Client\Solo.DesignDocs.Client.csproj</DesignDocsClientProject>
+  </PropertyGroup>
+
+  <ItemGroup Condition="Exists('$(DesignDocsProject)')">
+    <ProjectReference Include="$(DesignDocsProject)" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="$(DesignDocsClientProject)" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+
+  <Target Name="StageDesignDocsExtension" AfterTargets="Build" Condition="Exists('$(DesignDocsProject)')">
+    <MSBuild Projects="$(DesignDocsProject)" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" ItemName="DesignDocsAssembly" />
+    </MSBuild>
+    <MSBuild Projects="$(DesignDocsClientProject)" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" ItemName="DesignDocsClientAssembly" />
+    </MSBuild>
+    <Copy SourceFiles="@(DesignDocsAssembly)"
+          DestinationFolder="$(OutDir)extension-fixtures\design-docs\server" />
+    <Copy SourceFiles="@(DesignDocsClientAssembly)"
+          DestinationFolder="$(OutDir)extension-fixtures\design-docs\client" />
+    <Copy SourceFiles="..\..\DesignDocs\Solo.DesignDocs\extension.json"
+          DestinationFolder="$(OutDir)extension-fixtures\design-docs" />
+  </Target>
+
   <!-- Lay the package out under the test output as a release ships it — both
        halves plus content/ — so Extensions:DevelopmentDirectories can point at
        it, and McpPackageTests can zip it the way an operator installs it. -->

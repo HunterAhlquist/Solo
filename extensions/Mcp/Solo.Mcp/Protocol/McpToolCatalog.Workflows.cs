@@ -38,6 +38,7 @@ public sealed partial class McpToolCatalog
                     ["name"] = prompt.Name,
                     ["instructions"] = prompt.Render(args["arguments"] as JsonObject),
                 });
-            });
+            },
+            ReadOnly: true);
     }
 }
