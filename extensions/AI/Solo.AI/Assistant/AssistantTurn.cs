@@ -89,13 +89,14 @@ public sealed class AssistantTurn(
         db.AssistantMessages.Add(mine);
         await db.SaveChangesAsync(gone);
         Say(history, asked);
+        var start = conversation.SequenceStart;
         var pictures = sees ? new AssistantPictures(history, ModelClients.ContextOf(settings)) : null;
         await events.WriteAsync(new("started", new { conversationId = conversation.Id, title = conversation.Title, messageId = run.Answer.Id }), gone);
 
         try
         {
             using var client = models.Create(settings);
-            await LoopAsync(client, settings, ModelClients.Options(settings, instructions, declared), history, scope, pictures, run, Plainly,
+            await LoopAsync(client, settings, ModelClients.Options(settings, instructions, declared), history, scope, pictures, run, Unsettled, Plainly,
                 () => SteerAsync(running, run, scope, settings, conversation, time.Token), running, caller.UserId, time.Token);
             run.Answer.State = AssistantMessageState.Complete;
         }
@@ -123,6 +124,12 @@ public sealed class AssistantTurn(
             logger.LogWarning("The Assistant's provider failed: {Kind}, status {Status}.", error.GetType().Name, (int?)ModelErrors.Status(error));
         }
 
+        if (!run.Answered)
+        {
+            // Beginning again didn't help, so it wasn't for the pictures. They stay for the next question.
+            conversation.SequenceStart = start;
+        }
+
         Keep(run, scope, conversation);
         var answer = run.Answer;
         // However it ended, and most of all when nobody is listening any more.
@@ -140,6 +147,24 @@ public sealed class AssistantTurn(
         await events.WriteAsync(run.Problem is { } failed
             ? new("error", new { code = failed.Code, message = failed.Message, messageId = answer.Id })
             : new("done", new { messageId = answer.Id, note = answer.Note }), CancellationToken.None);
+
+        // Whether there are pictures since a model last answered to the end, so that nobody can say it takes them.
+        bool Unsettled()
+        {
+            foreach (var message in readable.Where(m => !m.FromUser && m.Order >= start && m.Content is not null).OrderByDescending(m => m.Order))
+            {
+                var kept = JsonSerializer.Deserialize<List<ChatMessage>>(message.Content!, AIJsonUtilities.DefaultOptions) ?? [];
+                kept.ForEach(m => Restored(m));
+                // One that something was said in the middle of ends on what was looked up, and counts as complete.
+                var ended = message.State == AssistantMessageState.Complete && kept is [.., var last] && last.Role == ChatRole.Assistant;
+                if (ended || AssistantPictures.Any(kept))
+                {
+                    return !ended;
+                }
+            }
+
+            return false;
+        }
 
         // Begins the conversation again from its text alone, as when the model is changed.
         void Plainly()
@@ -212,11 +237,12 @@ public sealed class AssistantTurn(
 
     private async Task LoopAsync(
         IChatClient client, AssistantSettings settings, ChatOptions options, List<ChatMessage> sent, AssistantScope scope, AssistantPictures? pictures, Run run,
-        Action plainly, Func<Task<IReadOnlyList<string>>> steer, AssistantRun running, Guid user, CancellationToken ct)
+        Func<bool> unsettled, Action plainly, Func<Task<IReadOnlyList<string>>> steer, AssistantRun running, Guid user, CancellationToken ct)
     {
         var steps = 0;
         // What a model has answered to. Pictures after it have never been accepted by anyone.
         var accepted = sent.Count;
+        Action? putBack = null;
         var room = ModelClients.ContextOf(settings);
         var limit = Math.Min(MaxResult, (int)(room / 4 * PerToken));
         while (true)
@@ -257,9 +283,17 @@ public sealed class AssistantTurn(
                 steps--;
                 continue;
             }
+            catch
+            {
+                // It failed without them as well, so it wasn't for them.
+                putBack?.Invoke();
+                throw;
+            }
 
+            putBack = null;
             sent.AddRange(reply.Messages);
             accepted = sent.Count;
+            run.Answered = true;
             run.Added.AddRange(reply.Messages);
 
             var calls = reply.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().ToList();
@@ -323,13 +357,17 @@ public sealed class AssistantTurn(
             var shown = sent.Skip(accepted).ToList();
             if (AssistantPictures.Any(shown) && ModelErrors.MayBeForPictures(error, settings))
             {
-                AssistantPictures.TakeOut(shown);
+                putBack = AssistantPictures.TakeOut(shown);
+                putBack += run.Rewrite;
                 run.Rewrite();
                 return true;
             }
 
-            // From an answer that was stopped, say, before anybody had seen the picture it had looked up.
-            if (accepted == sent.Count && run.Added.Count == 0 && AssistantPictures.Any(sent) && ModelErrors.MayBeForPictures(error) && !ModelErrors.TooLong(error))
+            // From an answer that was stopped, say, before anybody had seen the picture it had looked up. With
+            // such a one in it, nearly any error may be for that, and would be there again at every question.
+            if (!run.Answered && AssistantPictures.Any(sent) &&
+                ((ModelErrors.MayBeForPictures(error) && !ModelErrors.TooLong(error)) || ModelErrors.SaysPictures(error, settings.Model) ||
+                    (ModelErrors.MayBeForWhatWasSent(error) && unsettled())))
             {
                 plainly();
                 accepted = sent.Count;
@@ -626,6 +664,9 @@ public sealed class AssistantTurn(
 
         /// <summary>How much has been said, to tell whether a call that failed had said anything.</summary>
         public int Said { get; private set; }
+
+        /// <summary>Whether a model has replied to anything of this question.</summary>
+        public bool Answered { get; set; }
 
         // The answer before this one, kept when something was said in the middle.
         private (AssistantMessage Answer, List<ChatMessage> Added)? _before;

@@ -410,8 +410,10 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.Contains("refused it", _model.Asked[^1].ToJsonString());
     }
 
-    [SkippableFact]
-    public async Task A_chat_whose_picture_nobody_answered_to_begins_again_from_its_text_when_that_is_refused()
+    [SkippableTheory]
+    [InlineData(400)]
+    [InlineData(500)]
+    public async Task A_chat_whose_picture_nobody_answered_to_begins_again_from_its_text_when_that_is_refused(int status)
     {
         postgres.SkipUnlessDockerAvailable();
         var link = await DrawingAsync(_project);
@@ -422,7 +424,7 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         _model.NoPictures = 429;
         var events = await AskAsync(_member, "What is on the map?");
         Assert.Equal("error", events[^1].Type);
-        _model.NoPictures = 400;
+        _model.NoPictures = status;
         _model.Says("Hello.").Says("Hello again.");
         var id = Value(events[0].Data, "conversationId");
         Assert.Equal("Hello.", Words(await AskAsync(_member, "Hello", id)));
@@ -430,6 +432,54 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.DoesNotContain(PixelStart, _model.Asked[^1].ToJsonString());
         Assert.Equal("Hello again.", Words(await AskAsync(_member, "And?", id)));
         Assert.DoesNotContain(PixelStart, _model.Asked[^1].ToJsonString());
+    }
+
+    [SkippableFact]
+    public async Task A_server_that_was_down_costs_a_chat_none_of_its_pictures()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var link = await DrawingAsync(_project);
+        await SetUpAsync();
+        _model.Sight = "4729";
+        _model.Calls("view_design_doc_picture", new { note = link, name = "map.png" });
+        _model.NoPictures = 429;
+        var id = Value((await AskAsync(_member, "What is on the map?"))[0].Data, "conversationId");
+
+        // With nothing left to say, it answers everything with 500, with a picture and without.
+        _model.NoPictures = null;
+        Assert.Equal("error", (await AskAsync(_member, "Hello", id))[^1].Type);
+        Assert.DoesNotContain(PixelStart, _model.Asked[^1].ToJsonString());
+
+        _model.Says("A map.");
+        Assert.Equal("A map.", Words(await AskAsync(_member, "And now?", id)));
+        Assert.Contains(PixelStart, _model.Asked[^1].ToJsonString());
+    }
+
+    [SkippableFact]
+    public async Task What_is_refused_without_its_pictures_as_well_keeps_them()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var link = await DrawingAsync(_project);
+        await SetUpAsync();
+        _model.Sight = "4729";
+        // One just looked up, and then the same once a model has answered to it.
+        _model.Calls("view_design_doc_picture", new { note = link, name = "map.png" }).Refuses(400, "bad request").Refuses(400, "bad request");
+        var events = await AskAsync(_member, "What is on the map?");
+        var id = Value(events[0].Data, "conversationId");
+        Assert.Equal("error", events[^1].Type);
+        Assert.DoesNotContain(PixelStart, _model.Asked[^1].ToJsonString());
+
+        _model.Says("A map.");
+        Assert.Equal("A map.", Words(await AskAsync(_member, "And now?", id)));
+        Assert.Contains(PixelStart, _model.Asked[^1].ToJsonString());
+
+        _model.Refuses(400, "bad request").Refuses(400, "bad request");
+        Assert.Equal("error", (await AskAsync(_member, "Anything else?", id))[^1].Type);
+        Assert.DoesNotContain(PixelStart, _model.Asked[^1].ToJsonString());
+
+        _model.Says("No.");
+        Assert.Equal("No.", Words(await AskAsync(_member, "Sure?", id)));
+        Assert.Contains(PixelStart, _model.Asked[^1].ToJsonString());
     }
 
     [SkippableFact]

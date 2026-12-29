@@ -397,8 +397,10 @@ the first time someone asks a question and each time a super admin presses
 and model. A refusal that mentions images counts as no. Any other failure
 counts as nothing, and is tried again at the next question.
 
-Pictures stay in a conversation once they are in it, byte for byte: a provider
-takes back what its model thought only after exactly what it had seen. So one
+Pictures stay in a conversation once a model has answered to them, byte for
+byte: a provider takes back what its model thought only after exactly what it had
+seen. One the provider refuses is left out before that, or the conversation begins
+again from its text, as long as the question is answered without it. So one
 chat holds up to 20 of them and 20 MB (`AssistantPictures`). A picture that
 would take more than a quarter of the model's context is refused. Chat
 Completions has no room for pictures in a tool's result, so `PicturesApart`
