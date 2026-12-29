@@ -97,8 +97,7 @@ private struct WritingView: NSViewRepresentable {
         view.textColor = colour
         view.insertionPointColor = accent
         guard view.string != text else { return }
-        // Sent, or put back after it couldn't be. What could be undone was done to other text.
-        context.coordinator.undo.removeAllActions()
+        // Sent, or put back after it couldn't be.
         context.coordinator.replacing = true
         defer { context.coordinator.replacing = false }
         // A word half picked in an input method stays as it stands, which `text` has it as. Left open,
@@ -108,6 +107,8 @@ private struct WritingView: NSViewRepresentable {
             view.unmarkText()
         }
         view.string = text
+        // What could be undone was done to other text, the end of the method's word included.
+        context.coordinator.undo.removeAllActions()
         view.setSelectedRange(NSRange(location: view.string.utf16.count, length: 0))
         view.scrollRangeToVisible(view.selectedRange())
     }

@@ -253,7 +253,6 @@ struct CommentsSection: View {
     var epicId: UUID?
 
     @State private var comments: [Comment]?
-    @State private var newBody = ""
     /// Where the caret is in what is being typed: where Shift-Return's new line goes.
     @State private var selection: TextSelection?
     @State private var draft: MarkdownDraft?
@@ -267,6 +266,11 @@ struct CommentsSection: View {
     private var api: APIClient { session.api }
     private var canComment: Bool { store.isOpen }
     private var target: UUID? { taskId ?? epicId }
+    private var newBody: String {
+        get { session.commentDraft(on: target) }
+        nonmutating set { session.setCommentDraft(newValue, on: target) }
+    }
+    private var typing: Binding<String> { Binding { newBody } set: { newBody = $0 } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -303,7 +307,6 @@ struct CommentsSection: View {
             }
         }
         .task(id: target) { await load() }
-        .onChange(of: target.flatMap { session.unsentComments[$0] }, initial: true) { _, _ in takeBack() }
         .onChange(of: store.commentsRevision) { _, _ in
             Task { await load() }
         }
@@ -317,7 +320,7 @@ struct CommentsSection: View {
     #if os(macOS)
     private var composer: some View {
         // One line of it is as tall as the buttons beside it.
-        WritingBox(prompt: "Leave a comment…", text: $newBody, style: .subheadline, inset: CGSize(width: 14, height: 13)) { held, selected in
+        WritingBox(prompt: "Leave a comment…", text: typing, style: .subheadline, inset: CGSize(width: 14, height: 13)) { held, selected in
             if held.contains(.shift) {
                 selection = TextSelection(range: selected)
                 openEditor(newLine: true)
@@ -331,7 +334,7 @@ struct CommentsSection: View {
     }
     #else
     private var composer: some View {
-        TextField("Leave a comment…", text: $newBody, selection: $selection, axis: .vertical)
+        TextField("Leave a comment…", text: typing, selection: $selection, axis: .vertical)
             .lineLimit(1...6)
             .font(.subheadline)
             .submitLabel(.send)
@@ -422,8 +425,7 @@ struct CommentsSection: View {
     /// seen.
     ///
     /// The box empties at once: what is typed while the comment is on its way is the next one. One
-    /// that couldn't be sent comes back, ahead of whatever was typed since, to this page or to the
-    /// next one of the same task.
+    /// that couldn't be sent comes back, ahead of whatever was typed since.
     private func send() {
         guard posts == 0, newBody.nilIfBlank != nil else { return }
         let sent = newBody
@@ -433,13 +435,8 @@ struct CommentsSection: View {
         Task {
             let saved = await post(sent)
             posts -= 1
-            if !saved, let target { session.keepUnsent(sent, on: target) }
+            if !saved { session.returnComment(sent, on: target) }
         }
-    }
-
-    private func takeBack() {
-        guard let target, let unsent = session.takeUnsent(on: target) else { return }
-        newBody = newBody.nilIfBlank == nil ? unsent : unsent + "\n" + newBody
     }
 
     /// Opens the editor on what is typed. From Shift-Return, with the new line that was asked
