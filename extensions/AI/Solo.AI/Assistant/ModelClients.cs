@@ -63,6 +63,13 @@ public sealed class ModelClients(AssistantKey keys)
         return settings.Provider == AssistantProvider.Compatible && uri.AbsolutePath is "/" ? new Uri(uri, "/v1") : uri;
     }
 
+    /// <summary>
+    /// Where the questions go, however it was typed. Null when it isn't a web address. With its path, unlike
+    /// <see cref="Origin"/>: a gateway has one address for all it passes them on to, and tells them apart by that.
+    /// </summary>
+    public static string? Destination(AssistantSettings settings) =>
+        Origin(AddressOf(settings)) is null ? null : Base(settings).AbsoluteUri;
+
     public static bool IsOwnServer(AssistantSettings settings) => settings.Provider == AssistantProvider.Compatible;
 
     public static int ContextOf(AssistantSettings settings) => settings.ContextTokens is > 0 and var own && IsOwnServer(settings) ? own : HostedContext;

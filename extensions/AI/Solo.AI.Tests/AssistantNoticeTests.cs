@@ -48,20 +48,33 @@ public sealed class AssistantNoticeTests : IDisposable
     public void A_model_goes_by_its_makers_name_for_it(string model, string name) =>
         Assert.Equal(name, Notice("NameOf", Settings("Compatible", Guid.Empty, model)));
 
+    [Theory]
+    [InlineData("https://gateway.example/openai/v1", "https://gateway.example/groq/v1", true)]
+    [InlineData("https://gateway.example/v1", "https://gateway.example/V1", true)]
+    [InlineData("http://10.0.0.5:1234", "http://10.0.0.5:11434", true)]
+    [InlineData("http://10.0.0.5:1234", "https://10.0.0.5:1234", true)]
+    // The same place, typed another way.
+    [InlineData("http://studio.example:1234", " http://Studio.example:1234/v1/ ", false)]
+    public void Another_address_is_asked_about_again(string before, string after, bool again) =>
+        Assert.Equal(again, NoticeAt(before) != NoticeAt(after));
+
+    private string NoticeAt(string address) => ((dynamic)Notice("For", Settings("Compatible", Guid.Empty, address: address))!).Id;
+
     private string? Person(string provider, Guid key, Guid user) => (string?)Notice("PersonOf", Settings(provider, key), user);
 
     private object? Notice(string method, params object[] with) =>
         _package.GetType("Solo.AI.Assistant.AssistantNotice", true)!.GetMethod(method)!.Invoke(null, with);
 
-    private object Settings(string provider, Guid key, string model = "made-up")
+    private object Settings(string provider, Guid key, string model = "made-up", string? address = null)
     {
         var settings = Activator.CreateInstance(_package.GetType("Solo.AI.Data.AssistantSettings", true)!)!;
         Set("Provider", Enum.Parse(_package.GetType("Solo.AI.Data.AssistantProvider", true)!, provider));
         Set("IdKey", key);
         Set("Model", model);
+        Set("Address", address);
         return settings;
 
-        void Set(string name, object value) => settings.GetType().GetProperty(name)!.SetValue(settings, value);
+        void Set(string name, object? value) => settings.GetType().GetProperty(name)!.SetValue(settings, value);
     }
 
     private dynamic Request(string provider, string? person)
