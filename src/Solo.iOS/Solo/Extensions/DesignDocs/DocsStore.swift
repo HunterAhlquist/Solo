@@ -641,6 +641,14 @@ final class DocVaultStore {
             } catch let error as APIError where error.isNotFound {
                 // Somebody else did.
             } catch let error as APIError where error.isConflict && error.isStale {
+                // A download shows what it last heard, which may be what was just refused.
+                if let now = try? await session.api.docArt(projectId, vaultId).art {
+                    if let there = now.first(where: { $0.id == shown.id }) {
+                        session.docsOffline.learned(there, in: vaultId)
+                    } else {
+                        session.docsOffline.artDeleted(shown.id, in: vaultId)
+                    }
+                }
                 await load()
                 throw OfflineRefusal("This concept art changed after you opened it, so it was not deleted. Look at it again first.")
             }

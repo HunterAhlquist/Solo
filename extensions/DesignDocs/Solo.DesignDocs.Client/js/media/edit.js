@@ -27,7 +27,8 @@ export class ArtEdits {
 
     // Opens the art's file in the app chosen for its type. A copy that is open already is gone on with,
     // unless the note has moved on and nothing in the copy would be lost by starting over from that.
-    async edit(place,art,choose=false) {
+    // `beneath` runs what asks something, for a viewer that would cover the question.
+    async edit(place,art,choose=false,beneath=question=>question()) {
         if(this.starting.has(art.id))return;this.starting.add(art.id);
         const stop=new AbortController();let ui,made;
         try{
@@ -36,7 +37,7 @@ export class ArtEdits {
             // What an app saved beside the file goes with it as well, and may be the only copy of somebody's work.
             // One that is being written at this moment is about to be a change.
             if(edit?.changed||moved&&(edit.busy||edit.beside?.length)){
-                const choice=await this.bridge.invokeMethodAsync('ChooseEdit',art.title,!!edit.changed||!!edit.busy,edit.beside??[]);if(!choice)return;
+                const choice=await beneath(()=>this.bridge.invokeMethodAsync('ChooseEdit',art.title,!!edit.changed||!!edit.busy,edit.beside??[]));if(!choice)return;
                 if(choice==='current'){await this.drop(edit.id);edit=null;}
             }else if(moved){await this.drop(edit.id);edit=null;}
             if(!edit){
@@ -175,7 +176,7 @@ export class ArtEdits {
 
 let edits=null;
 export const canEditArt=()=>!!edits;
-export const editArt=(place,art,choose)=>edits?.edit(place,art,choose);
+export const editArt=(place,art,choose,beneath)=>edits?.edit(place,art,choose,beneath);
 export async function startEditing(bridge,options) {
     edits?.dispose();edits=null;if(!globalThis.soloDesktop?.editFile)return null;
     const mine=edits=new ArtEdits(bridge,options);artPanel();mine.start().catch(()=>{});

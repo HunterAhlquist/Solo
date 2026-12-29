@@ -67,7 +67,7 @@ class FileEdits {
 
     // One that hasn't got all of its bytes yet isn't worth finding again.
     save() {
-        this.write('edits.json', [...this.edits.values()].filter(edit => edit.sent).map(({ arriving, taken, looked, announced, busy, ...edit }) => edit));
+        this.write('edits.json', [...this.edits.values()].filter(edit => edit.sent).map(({ arriving, taken, looked, announced, busy, read, ...edit }) => edit));
     }
 
     folder(edit) {
@@ -264,11 +264,28 @@ class FileEdits {
         const names = [];
         for (const name of others(this.folder(edit), edit.name)) {
             const sent = edit.left && Object.hasOwn(edit.left, name) ? edit.left[name] : null;
-            if (name !== edit.name + '.part' && (!sent || await hash(path.join(this.folder(edit), name)).catch(() => null) !== sent)) {
+            if (name !== edit.name + '.part' && (!sent || await this.hashOf(edit, name).catch(() => null) !== sent)) {
                 names.push(name);
             }
         }
         return names;
+    }
+
+    // Read again only when it was saved again: this is asked at every upload, of every file that
+    // is open, and one of them can be hundreds of megabytes.
+    async hashOf(edit, name) {
+        const file = path.join(this.folder(edit), name);
+        const now = await fs.promises.stat(file);
+        const read = edit.read?.get(name);
+        if (read && same(read.now, now)) {
+            return read.hash;
+        }
+        const hashed = await hash(file);
+        // Saved while it was read, it may be neither what it was nor what it is.
+        if (same(now, await fs.promises.stat(file))) {
+            (edit.read ??= new Map()).set(name, { now, hash: hashed });
+        }
+        return hashed;
     }
 
     // The names of files with changes the instance hasn't got, which removing it would lose.

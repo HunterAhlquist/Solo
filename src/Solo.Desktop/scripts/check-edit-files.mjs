@@ -188,6 +188,21 @@ try {
     assert.deepEqual((await edits.unsent('one')).sort(), ['Boss.af', 'Boss.png', 'Boss.psd']);
     fs.writeFileSync(boss.file, 'eighth version');
     assert.deepEqual((await edits.unsent('one')).sort(), ['Boss.af', 'Boss.png']);
+    // Asked at every upload, so it is not read again until it is saved again.
+    const { createReadStream } = fs;
+    let reads = 0;
+    fs.createReadStream = (file, ...rest) => { if (file === boss.file) reads++; return createReadStream(file, ...rest); };
+    try {
+        await edits.list('one');
+        await edits.list('one');
+        assert.equal(reads, 0);
+        fs.writeFileSync(boss.file, 'ninth, never sent');
+        assert.ok((await edits.unsent('one')).includes('Boss.psd'));
+        assert.equal(reads, 1);
+    } finally {
+        fs.createReadStream = createReadStream;
+    }
+    fs.writeFileSync(boss.file, 'eighth version');
     // Emptied to be written again: not a file without changes.
     fs.writeFileSync(path.join(folder, 'Boss.af'), '');
     assert.equal((await edits.list('one')).find(edit => edit.id === boss.id).busy, true);

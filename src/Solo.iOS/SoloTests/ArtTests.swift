@@ -316,6 +316,23 @@ import ZIPFoundation
         #expect(try files(folder).count == 2)
         second.art.stop()
     }
+
+    @Test func aListDamagedTwiceIsSetAsideTwice() async throws {
+        let (first, folder) = try made(), record = folder.appending(path: "changes.json")
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        first.art.stop()
+        for round in 1...2 {
+            try Data("[{\(round)".utf8).write(to: record)
+            let next = OfflineVaults(api: api, userId: person)
+            try replace(next, with: try await ArtFiles.write(Data("work".utf8), as: "Boss.psd"))
+            #expect(next.art.changes.count == 1)
+            next.art.tidy()
+            #expect(try files(folder).count == round)
+            next.art.stop()
+        }
+        let aside = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("changes-damaged") }
+        #expect(aside.count == 2)
+    }
 }
 
 @Suite struct SharedArtTests {

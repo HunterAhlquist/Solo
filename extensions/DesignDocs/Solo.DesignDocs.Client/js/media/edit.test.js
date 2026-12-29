@@ -61,6 +61,11 @@ for(const [choice,left] of [['mine',['edit-1']],['current',['edit-2']],[null,['e
     await d.edits.edit(PLACE,d.art);assert.deepEqual(d.told,[]);assert.equal(d.opened.length,2);
     d.art.current={...d.art.current,id:'v7'};await d.edits.edit(PLACE,d.art);assert.deepEqual([...d.files.keys()],left);assert.deepEqual(d.told,[['ChooseEdit','Boss',false,['Boss.af']]]);
 });
+test('what has to be asked is asked where the viewer doesn’t cover it',async t=>{
+    const d=desk(t,{answers:{ChooseEdit:'mine'}}),seen=[];const beneath=async question=>{seen.push(d.told.length);const answer=await question();seen.push(d.told.length);return answer;};
+    await d.edits.edit(PLACE,d.art,false,beneath);assert.deepEqual(seen,[]);d.files.get('edit-1').changed={hash:'h',size:9};
+    await d.edits.edit(PLACE,d.art,false,beneath);assert.deepEqual(seen,[0,1]);assert.equal(d.opened.length,2);
+});
 test('a copy its app is writing at that moment is not taken for one without changes',async t=>{
     const d=desk(t,{answers:{ChooseEdit:null}});await d.edits.edit(PLACE,d.art);d.files.get('edit-1').busy=true;d.art.current={...d.art.current,id:'v7'};
     await d.edits.edit(PLACE,d.art);assert.deepEqual([...d.files.keys()],['edit-1']);assert.deepEqual(d.told,[['ChooseEdit','Boss',true,[]]]);

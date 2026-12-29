@@ -51,7 +51,7 @@ export function mountEditor(root, bridge, options) {
     const art=new ArtUploads(bridge,options.projectId,{files:()=>artFiles(options.vaultId),changed:path=>images.refresh(item=>item===path),modal:action=>images.beneath(action)});
     const images=new Images(bridge,options.canWrite,message=>bridge.invokeMethodAsync('Status',message),{
         icons:options.icons,viewer:dialog=>art.host(dialog),replaceArt:shown=>art.choose(shown),canEditArt,
-        editArt:(shown,choose)=>editArt({projectId:options.projectId,vaultId:options.vaultId},shown,choose),
+        editArt:(shown,choose,beneath)=>editArt({projectId:options.projectId,vaultId:options.vaultId},shown,choose,beneath),
         reference:entry=>mediaReference(text,entry),
         text:(from,to)=>view.state.doc.sliceString(from,to),
         removable:reference=>provider.canWrite&&!!mediaRange(provider.doc,text,reference),
