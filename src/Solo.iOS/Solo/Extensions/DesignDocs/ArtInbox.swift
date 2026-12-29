@@ -434,7 +434,7 @@ struct ReceivedArtSheet: View {
             }
         }
         if found.isEmpty {
-            found = offline.vaults.filter { $0.ready && $0.canWrite && !$0.unavailable }.map {
+            found = offline.vaults.filter { $0.ready && !offline.refuses($0.id) }.map {
                 Place(projectId: $0.projectId, projectName: session.projects.project($0.projectId)?.name ?? $0.projectAlias, id: $0.id, name: $0.name)
             }
         }
@@ -490,6 +490,7 @@ struct ReceivedArtSheet: View {
         // It may have been closed to them since it was chosen.
         if session.docsOffline.refuses(place.id) {
             session.toasts.show("You can\u{2019}t change \u{201C}\(place.name)\u{201D} any more. Choose another design doc.", .warning)
+            (store, artId, noteId) = (nil, nil, nil)
             return await findPlaces()
         }
         busy = true
@@ -567,17 +568,20 @@ struct SharedArtList: View {
 
     private func row(_ change: ArtChange, _ art: OfflineArt) -> some View {
         let share = art.sent(of: change)
+        // Closed to this person after it was handed over. It goes on by itself if that changes, from where it was.
+        let closed = session.docsOffline.refuses(change.vaultId)
+        let problem = change.error ?? (closed ? "You can\u{2019}t change this design doc any more. The file is kept on this device." : nil)
         return VStack(alignment: .leading, spacing: 8) {
             Text(change.title).font(.subheadline.weight(.semibold)).foregroundStyle(theme.textPrimary).lineLimit(1).truncationMode(.middle)
-            Text(change.error ?? (session.isOffline ? "Kept on this device until \(session.siteName) can be reached."
+            Text(problem ?? (session.isOffline ? "Kept on this device until \(session.siteName) can be reached."
                 : share.map { "Uploading \u{00B7} \($0.formatted(.percent.precision(.fractionLength(0))))" } ?? "Waiting to upload\u{2026}"))
-                .font(.caption).foregroundStyle(change.error != nil ? theme.error : theme.textSecondary).monospacedDigit()
+                .font(.caption).foregroundStyle(problem != nil ? theme.error : theme.textSecondary).monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
-            if change.error != nil {
+            if problem != nil {
                 HStack {
                     Button("Discard") { art.discard(change.id) }
                     Spacer()
-                    Button("Try Again") { art.retry(change.id) }
+                    if !closed { Button("Try Again") { art.retry(change.id) } }
                 }
                 .buttonStyle(.borderless)
                 .font(.subheadline.weight(.medium))

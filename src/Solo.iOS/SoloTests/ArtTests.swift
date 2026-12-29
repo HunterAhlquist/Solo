@@ -317,23 +317,34 @@ import ZIPFoundation
         second.art.stop()
     }
 
-    @Test(arguments: [(true, true, false), (true, false, false), (true, true, true), (false, false, false)])
-    func whatADesignDocWillNotTakeSaysSo(_ ready: Bool, _ canWrite: Bool, _ unavailable: Bool) async throws {
-        let (first, folder) = try made(), refused = ready && (unavailable || !canWrite)
-        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+    private func vaults(_ vault: OfflineVault, _ commands: [OfflineCommand] = []) throws -> (OfflineVaults, URL) {
+        let (first, folder) = try made(), root = folder.deletingLastPathComponent()
         first.art.stop()
-        let vault = OfflineVault(id: UUID(), projectId: UUID(), projectAlias: "game", name: "Bible", ready: ready, canWrite: canWrite, unavailable: unavailable)
-        try JSONEncoder().encode([vault]).write(to: folder.deletingLastPathComponent().appending(path: "vaults.json"))
+        try JSONEncoder().encode([vault]).write(to: root.appending(path: "vaults.json"))
+        try JSONEncoder().encode(commands).write(to: root.appending(path: "commands.json"))
+        return (OfflineVaults(api: api, userId: person), root)
+    }
 
-        let vaults = OfflineVaults(api: api, userId: person)
-        defer { vaults.art.stop() }
-        #expect(vaults.refuses(vault.id) == refused)
+    @Test(arguments: [(true, true, false), (true, false, false), (true, true, true), (false, false, false)])
+    func aDesignDocKnownToTakeNothingRefuses(_ ready: Bool, _ canWrite: Bool, _ unavailable: Bool) throws {
+        let vault = OfflineVault(id: UUID(), projectId: UUID(), projectAlias: "game", name: "Bible", ready: ready, canWrite: canWrite, unavailable: unavailable)
+        let (vaults, root) = try vaults(vault)
+        defer { vaults.art.stop(); try? FileManager.default.removeItem(at: root) }
+        #expect(vaults.refuses(vault.id) == (ready && (unavailable || !canWrite)))
         #expect(!vaults.refuses(UUID()))
-        _ = try vaults.art.replace(art, with: try await ArtFiles.write(Data("work".utf8), as: "Boss.psd"), name: "Boss.psd", size: 4, preview: nil, kept: nil,
-                                   shared: true, in: vault.id, of: vault.projectId)
-        for _ in 0..<40 where vaults.art.changes.first?.error == nil { try await Task.sleep(for: .milliseconds(50)) }
-        #expect((vaults.art.changes.first?.error != nil) == refused)
-        #expect(try files(folder).count == 1)
+    }
+
+    @Test(arguments: [true, false]) func aDesignDocRefusesByHowItStandsHere(_ closed: Bool) throws {
+        let id = UUID(), project = UUID()
+        // As the instance last had it: the other way round.
+        let tree = DocTree(vault: DocVault(id: id, name: "Bible", isClosed: !closed, closedAt: nil, version: 1), folders: [], notes: [])
+        let base = OfflineBase(tree: tree, canWrite: closed, canManage: true, projectWrite: true)
+        let vault = OfflineVault(id: id, projectId: project, projectAlias: "game", name: "Bible", ready: true, canWrite: closed, base: base)
+        var command = OfflineCommand(vaultId: id, entity: .vault, action: .update, targetId: id, version: 1, name: "Bible")
+        command.isClosed = closed
+        let (vaults, root) = try vaults(vault, [command])
+        defer { vaults.art.stop(); try? FileManager.default.removeItem(at: root) }
+        #expect(vaults.refuses(id) == closed)
     }
 
     @Test func aListDamagedTwiceIsSetAsideTwice() async throws {
