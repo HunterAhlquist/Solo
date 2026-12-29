@@ -295,6 +295,12 @@ final class OfflineVaults {
         vaults.first { $0.id == id }
     }
 
+    /// Whether a design doc is here and known to take nothing from this person: read-only to
+    /// them, or no longer theirs to see. A download that never got through says nothing of it.
+    func refuses(_ vaultId: UUID) -> Bool {
+        vault(vaultId).map { $0.ready && ($0.unavailable || !$0.canWrite) } ?? false
+    }
+
     /// A downloaded design doc as it is shown: as the instance last had it, with everything
     /// still to send done to it, and each note that was written here as it now reads.
     func view(_ vaultId: UUID) -> OfflineBase? {
