@@ -1,4 +1,4 @@
-using Solo.DesignDocs.Client;
+using Solo.DesignDocs.Contracts;
 
 namespace Solo.DesignDocs.Tests;
 

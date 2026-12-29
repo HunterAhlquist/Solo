@@ -262,6 +262,16 @@ public sealed class McpServer(McpToolCatalog catalog, McpPromptCatalog prompts, 
         try
         {
             var result = await tool.Handler(arguments.DeepClone().AsObject(), ct);
+            if (McpPicture.Of(tool, result) is { } picture)
+            {
+                return new JsonObject
+                {
+                    ["content"] = new JsonArray(
+                        new JsonObject { ["type"] = "text", ["text"] = picture.About.ToJsonString(Indented) },
+                        new JsonObject { ["type"] = "image", ["data"] = picture.Data, ["mimeType"] = picture.MediaType }),
+                };
+            }
+
             return new JsonObject
             {
                 ["content"] = new JsonArray(new JsonObject

@@ -91,10 +91,10 @@ public sealed class ModelClients(AssistantKey keys)
         var openai = new OpenAIClient(new ApiKeyCredential(key ?? "none"), options);
         return settings.Provider == AssistantProvider.OpenAI
             ? openai.GetResponsesClient().AsIChatClient(settings.Model)
-            : openai.GetChatClient(settings.Model).AsIChatClient();
+            : new PicturesApart(openai.GetChatClient(settings.Model).AsIChatClient());
     }
 
-    public static ChatOptions Options(AssistantSettings settings, string? instructions, IList<AITool> tools)
+    public static ChatOptions Options(AssistantSettings settings, string? instructions, IList<AITool>? tools)
     {
         // A server of one's own shares its context between what it reads and what it writes.
         var output = IsOwnServer(settings) ? Math.Clamp(ContextOf(settings) / 4, 512, MaxOutput) : MaxOutput;

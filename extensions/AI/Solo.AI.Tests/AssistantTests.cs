@@ -270,6 +270,110 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.DoesNotContain(link, _model.Asked[^1].ToJsonString());
     }
 
+    private async Task<string> DrawingAsync(ProjectDto project, string text = "![[map.png]]")
+    {
+        Skip.IfNot(McpReadingTests.HasDesignDocs, "Design Docs is not in this checkout.");
+        var docs = $"/api/ext/design-docs/projects/{project.Id}";
+        var vault = await _admin.PostJson<JsonObject>($"{docs}/vaults", new { name = "Design" });
+        (await _admin.PostAsJsonAsync($"{docs}/vaults/{vault["id"]}/import/notes", new { notes = new[] { new { path = "Dragon.md", markdown = text } } })).EnsureSuccessStatusCode();
+        (await _admin.PostAsync($"{docs}/vaults/{vault["id"]}/images?path=map.png", new ByteArrayContent(Convert.FromBase64String(McpReadingTests.Pixel)))).EnsureSuccessStatusCode();
+        return Value((await _admin.GetJson<JsonObject>($"{docs}/outline"))["vaults"]![0]!["notes"]![0]!, "url");
+    }
+
+    private JsonNode Tool(string name) => _model.Asked[^1]["tools"]!.AsArray().Select(t => t!["function"]!).FirstOrDefault(t => Value(t, "name") == name)!;
+
+    [SkippableFact]
+    public async Task A_model_that_sees_is_shown_a_picture_and_shown_the_same_one_again()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var link = await DrawingAsync(_project);
+        await SetUpAsync();
+        _model.Sight = "It says 4729.";
+        _model.Calls("read_design_doc", new { note = link }).Calls("view_design_doc_picture", new { note = link, name = "map.png" }).Says("A map.");
+        var events = await AskAsync(_member, "What is on the map?");
+
+        Assert.Equal("A map.", Words(events));
+        var looks = events.Where(e => e.Type == "tool" && Value(e.Data, "tool") == "view_design_doc_picture").Select(e => Value(e.Data, "text"));
+        Assert.Equal(["Looking at map", "Looked at map.png"], looks);
+        // A tool's result has room for text alone there, so the picture comes after it, and in turn.
+        var sent = _model.Asked[^1]["messages"]!.AsArray();
+        Assert.Equal(["system", "user", "assistant", "tool", "assistant", "tool", "assistant", "user"], sent.Select(m => Value(m!, "role")));
+        Assert.DoesNotContain(McpReadingTests.Pixel, sent[5]!.ToJsonString());
+        Assert.Equal("data:image/png;base64," + McpReadingTests.Pixel, sent[7]!["content"]!.AsArray().Single(c => Value(c!, "type") == "image_url")!["image_url"]!["url"]!.GetValue<string>());
+
+        // The next question goes out over exactly what the last one did, or no provider could keep it.
+        _model.Says("Still a map.");
+        await AskAsync(_member, "Sure?", Value(events[0].Data, "conversationId"));
+        var again = _model.Asked[^1]["messages"]!.AsArray();
+        Assert.Equal(sent.Select(m => m!.ToJsonString()), again.Take(sent.Count).Select(m => m!.ToJsonString()));
+        // It was tried once, and that is remembered.
+        Assert.Equal(1, _model.Shown);
+        // What someone is shown of it has no picture in it.
+        Assert.DoesNotContain(McpReadingTests.Pixel, await _member.GetStringAsync($"{Assistant}/conversations/{Value(events[0].Data, "conversationId")}"));
+    }
+
+    [SkippableTheory]
+    [InlineData("refuse: this model does not support image input", 1)]
+    [InlineData("I can't see any picture.", 1)]
+    // Not an answer: it may be the server's trouble and not the model's.
+    [InlineData("refuse: try again later", 2)]
+    public async Task A_model_that_does_not_see_is_not_told_of_pictures(string sight, int shown)
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var link = await DrawingAsync(_project);
+        await SetUpAsync();
+        _model.Sight = sight;
+        _model.Calls("view_design_doc_picture", new { note = link, name = "map.png" }).Says("I can't look at it.").Says("No.");
+        var events = await AskAsync(_member, "What is on the map?");
+        Assert.Equal("done", events[^1].Type);
+        Assert.Null(Tool("view_design_doc_picture"));
+        Assert.Contains("can't be seen here", Value(Tool("read_design_doc"), "description"));
+        Assert.DoesNotContain("view_design_doc_picture", Value(Tool("read_design_doc"), "description"));
+        Assert.DoesNotContain(McpReadingTests.Pixel, _model.Asked[^1].ToJsonString());
+        await AskAsync(_member, "Really?");
+        Assert.Equal(shown, _model.Shown);
+    }
+
+    [SkippableFact]
+    public async Task A_picture_in_an_excluded_project_is_not_shown_nor_its_name_told()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var link = await DrawingAsync(_secret, "![[Hush.sketch]]");
+        await SetUpAsync(excluded: [_secret.Id]);
+        _model.Sight = "4729";
+        _model.Calls("view_design_doc_picture", new { note = link, name = "map.png" }).Calls("view_design_doc_picture", new { note = link, name = "other.png" }).Says("No.");
+        var events = await AskAsync(_admin, "What is on it?");
+        Assert.All(events.Where(e => e.Type == "tool" && e.Data["done"]!.GetValue<bool>()), e => Assert.True(e.Data["failed"]!.GetValue<bool>()));
+        Assert.DoesNotContain(McpReadingTests.Pixel, _model.Asked[^1].ToJsonString());
+        Assert.DoesNotContain("Hush", _model.Asked[^1].ToJsonString());
+    }
+
+    [SkippableFact]
+    public async Task A_chat_holds_only_so_many_pictures()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var link = await DrawingAsync(_project);
+        await SetUpAsync();
+        _model.Sight = "4729";
+        string? id = null;
+        // Ten to a question, over three of them: the third gets none, though it is another question.
+        for (var question = 0; question < 3; question++)
+        {
+            for (var look = 0; look < 10; look++)
+            {
+                _model.Calls("view_design_doc_picture", new { note = link, name = "map.png" });
+            }
+
+            _model.Says("A map.");
+            var events = await AskAsync(_member, "Again", id);
+            id ??= Value(events[0].Data, "conversationId");
+            Assert.Equal(question == 2 ? 10 : 0, events.Count(e => e.Type == "tool" && e.Data["failed"]?.GetValue<bool>() == true));
+        }
+
+        Assert.Equal(20, _model.Asked[^1].ToJsonString().Split(McpReadingTests.Pixel[..40]).Length - 1);
+        Assert.Contains("a new chat can look at others", _model.Asked[^1].ToJsonString());
+    }
+
     [SkippableFact]
     public async Task What_is_said_meanwhile_is_taken_in_at_the_next_step()
     {
@@ -496,6 +600,14 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         _model.Calls("look_at_door", new { });
         Assert.True((await _admin.PostJson<JsonObject>($"{Assistant}/settings/test", Form(saved)))["works"]!.GetValue<bool>());
         Assert.Equal("Bearer sk-hush", _model.Keys[^1]);
+        // It says what the model can see as well, and asks again each time.
+        Skip.IfNot(McpReadingTests.HasDesignDocs, "Design Docs is not in this checkout.");
+        _model.Sight = "4729";
+        _model.Calls("look_at_door", new { });
+        Assert.Contains("see pictures", Value(await _admin.PostJson<JsonObject>($"{Assistant}/settings/test", Form(saved)), "message"));
+        _model.Sight = "A cat?";
+        _model.Calls("look_at_door", new { });
+        Assert.Contains("can't see pictures", Value(await _admin.PostJson<JsonObject>($"{Assistant}/settings/test", Form(saved)), "message"));
         _model.Says("Green, I think.");
         Assert.False((await _admin.PostJson<JsonObject>($"{Assistant}/settings/test", Form(saved)))["works"]!.GetValue<bool>());
 

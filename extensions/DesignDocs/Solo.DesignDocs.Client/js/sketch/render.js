@@ -26,7 +26,7 @@ function stamp(x,y,width,put){const first=-Math.floor(width/2),radius=width/2;
 export function rasterize(ops,width,height,frame=0){
     return applyStrokes({pixels:new Uint8Array(width*height),owners:new Int32Array(width*height)},ops,width,height,frame);
 }
-const inks={theme:1,red:2,blue:3,green:4,purple:5};
+export const inks={theme:1,red:2,blue:3,green:4,purple:5};
 // Paints a stroke's samples from point `state.next` on. The jitter index, last stamp and
 // budgets carry over in `state`, so painting a growing stroke in pieces gives the pixels
 // of painting it whole.

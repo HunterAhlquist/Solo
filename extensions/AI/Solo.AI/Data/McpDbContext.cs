@@ -31,6 +31,8 @@ public sealed class McpDbContext(DbContextOptions<McpDbContext> options) : DbCon
 
     public DbSet<AssistantSettings> AssistantSettings => Set<AssistantSettings>();
 
+    public DbSet<AssistantModel> AssistantModels => Set<AssistantModel>();
+
     public DbSet<AssistantConversation> AssistantConversations => Set<AssistantConversation>();
 
     public DbSet<AssistantMessage> AssistantMessages => Set<AssistantMessage>();
@@ -49,6 +51,14 @@ public sealed class McpDbContext(DbContextOptions<McpDbContext> options) : DbCon
             e.Property(s => s.Address).HasMaxLength(500);
             e.Property(s => s.Model).HasMaxLength(200);
             e.Property(s => s.Version).IsRowVersion();
+        });
+
+        modelBuilder.Entity<AssistantModel>(e =>
+        {
+            e.ToTable("AssistantModels");
+            e.HasKey(m => new { m.Provider, m.Address, m.Model });
+            e.Property(m => m.Address).HasMaxLength(500);
+            e.Property(m => m.Model).HasMaxLength(200);
         });
 
         modelBuilder.Entity<AssistantConversation>(e =>

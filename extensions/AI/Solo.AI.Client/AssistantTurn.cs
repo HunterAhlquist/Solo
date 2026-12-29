@@ -95,6 +95,7 @@ public static class AssistantToolIcons
         "list_design_docs" => Icons.Material.Filled.MenuBook,
         "search_design_docs" => Icons.Material.Filled.ManageSearch,
         "read_design_doc" => Icons.Material.Filled.Article,
+        "view_design_doc_picture" => Icons.Material.Filled.Image,
         // One that a newer server half has and this page hasn't heard of.
         _ => Icons.Material.Filled.Search,
     };

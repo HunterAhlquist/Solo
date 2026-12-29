@@ -5,6 +5,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Solo.AI.Assistant;
 using Solo.AI.Data;
+using Solo.AI.Protocol;
 using Solo.Extensibility;
 
 namespace Solo.AI.Controllers;
@@ -18,7 +19,7 @@ namespace Solo.AI.Controllers;
 [Authorize(Policy = SoloPolicies.SuperAdmin)]
 [SignedInOnly]
 public sealed class AssistantSettingsController(
-    McpDbContext db, AssistantKey keys, ModelClients models, ISoloQuery query, ILogger<AssistantSettingsController> logger) : ControllerBase
+    McpDbContext db, AssistantKey keys, ModelClients models, ModelSight sight, DesignDocsRoutes designDocs, ISoloQuery query, ILogger<AssistantSettingsController> logger) : ControllerBase
 {
     [HttpGet]
     public async Task<AssistantSettingsDto> Get(CancellationToken ct) =>
@@ -109,9 +110,19 @@ public sealed class AssistantSettingsController(
             return new AssistantTestDto(false, ModelErrors.Explain(e, settings).Message, ModelErrors.Said(e, keys.Resolve(settings)));
         }
 
-        return called
-            ? new AssistantTestDto(true, $"{settings.Model} answered, and can look things up.")
-            : new AssistantTestDto(false, $"{settings.Model} answered, but didn't use the tool it was given. The Assistant can't look anything up with a model that doesn't. Try another.");
+        if (called)
+        {
+            // Asked again each time: a server of one's own can be given a model's eyes later, under the same name.
+            bool? sees = designDocs.Pictures ? await sight.AskAsync(settings, ct) : null;
+            return new AssistantTestDto(true, sees switch
+            {
+                true => $"{settings.Model} answered, and can look things up and see pictures.",
+                false => $"{settings.Model} answered, and can look things up. It can't see pictures, so the Assistant won't know what is in design docs' images, sketches and concept art.",
+                null => $"{settings.Model} answered, and can look things up.",
+            });
+        }
+
+        return new AssistantTestDto(false, $"{settings.Model} answered, but didn't use the tool it was given. The Assistant can't look anything up with a model that doesn't. Try another.");
     }
 
     /// <summary>The models the provider has, with the settings as they stand in the form. POST, because the key may be among them.</summary>

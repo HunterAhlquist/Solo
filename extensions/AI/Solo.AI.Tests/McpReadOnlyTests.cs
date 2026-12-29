@@ -37,10 +37,9 @@ public sealed class McpReadOnlyTests : IDisposable
         services.AddSingleton<IConfiguration>(new ConfigurationBuilder()
             .AddInMemoryCollection([new("Mcp:ApiBaseUrl", "http://solo.test/")]).Build());
         // An instance with Design Docs, so that its tools are held to this too.
-        services.AddSingleton<EndpointDataSource>(new DefaultEndpointDataSource(new RouteEndpoint(
-            _ => Task.CompletedTask,
-            RoutePatternFactory.Parse("/api/ext/design-docs/projects/{projectId:guid}/outline"),
-            0, EndpointMetadataCollection.Empty, null)));
+        services.AddSingleton<EndpointDataSource>(new DefaultEndpointDataSource(new[] { "projects/{projectId:guid}/outline", "notes/{key}/picture" }
+            .Select(route => new RouteEndpoint(_ => Task.CompletedTask, RoutePatternFactory.Parse("/api/ext/design-docs/" + route),
+                0, EndpointMetadataCollection.Empty, null))));
         foreach (var name in new[] { "Rest.SoloRestClient", "Protocol.McpPromptCatalog", "Protocol.DesignDocsRoutes", "Protocol.McpToolCatalog" })
         {
             services.AddSingleton(Type($"Solo.AI.{name}"));
@@ -73,6 +72,7 @@ public sealed class McpReadOnlyTests : IDisposable
             "get_me", "get_project_overview", "get_task", "get_task_llm_work", "get_workflow", "list_boards",
             "list_design_docs", "list_epic_groups", "list_epics", "list_labels", "list_llm_tasks", "list_members",
             "list_projects", "list_task_comments", "list_tasks", "read_design_doc", "search_design_docs",
+            "view_design_doc_picture",
         ], readers.Select(t => t!["name"]!.GetValue<string>()));
     }
 
@@ -103,6 +103,19 @@ public sealed class McpReadOnlyTests : IDisposable
         Assert.True(result["isError"]!.GetValue<bool>());
         Assert.Contains("search_design_docs", result["content"]![0]!["text"]!.GetValue<string>());
         Assert.Empty(_http.Paths);
+    }
+
+    [Theory]
+    [InlineData("Boss arena.sketch")]
+    [InlineData("![[Boss arena.sketch]]")]
+    public async Task A_picture_is_asked_for_by_the_name_in_its_embed(string name)
+    {
+        await Call("tools/call", new JsonObject
+        {
+            ["name"] = "view_design_doc_picture",
+            ["arguments"] = new JsonObject { ["note"] = "/docs/note/AZrhVmeQcFCq7RohPrIj5g", ["name"] = name },
+        });
+        Assert.Equal("/api/ext/design-docs/notes/AZrhVmeQcFCq7RohPrIj5g/picture?name=Boss%20arena.sketch", Assert.Single(_http.Paths));
     }
 
     private static JsonObject Arguments(JsonNode tool)

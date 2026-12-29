@@ -380,3 +380,26 @@ anything but a GET.
 
 The contract range is unchanged. Rebuild with `build/pack-ai-extension.sh`,
 install, restart, and reconnect MCP clients to refresh their tool catalog.
+
+## Looking at pictures (1.9.0)
+
+`view_design_doc_picture` shows one image, sketch or concept art that a note
+embeds, by the name in the embed. An MCP client gets it as image content, with
+what else is known about it as text beside it. It calls an endpoint of Design
+Docs 1.9.0 or later, which `DesignDocsRoutes.Pictures` looks for. With an
+earlier one the tool is not listed, and `read_design_doc` says that pictures
+can't be seen.
+
+The Assistant has the tool only while its model can see. `ModelSight` finds
+that out by showing the model `SightTest.png` and asking which number is on it,
+the first time someone asks a question and each time a super admin presses
+**Test**. The answer is kept in `AssistantModels` for each provider, address
+and model. A refusal that mentions images counts as no. Any other failure
+counts as nothing, and is tried again at the next question.
+
+Pictures stay in a conversation once they are in it, byte for byte: a provider
+takes back what its model thought only after exactly what it had seen. So one
+chat holds up to 20 of them and 20 MB (`AssistantPictures`). A picture that
+would take more than a quarter of the model's context is refused. Chat
+Completions has no room for pictures in a tool's result, so `PicturesApart`
+sends them in a message after it.

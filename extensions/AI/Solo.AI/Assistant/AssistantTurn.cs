@@ -27,6 +27,7 @@ public sealed class AssistantTurn(
     McpDbContext db,
     ModelClients models,
     AssistantTools tools,
+    ModelSight sight,
     DesignDocsRoutes designDocs,
     AssistantContext context,
     ILogger<AssistantTurn> logger)
@@ -55,7 +56,9 @@ public sealed class AssistantTurn(
         var scope = await context.ScopeAsync(settings, gone);
         var links = new SerialLinks(scope.Projects.Select(p => p.Alias));
         var instructions = designDocs.Available ? Prompt + McpToolCatalog.DesignDocsInstructions : Prompt;
-        var declared = tools.Declarations();
+        // Asked of a model once, and only where there is something to see.
+        var sees = designDocs.Pictures && await sight.SeesAsync(settings, gone);
+        var declared = tools.Declarations(sees);
 
         var readable = Readable(earlier, scope);
         var history = History(settings, conversation, readable, earlier, instructions, declared);
@@ -74,12 +77,13 @@ public sealed class AssistantTurn(
         db.AssistantMessages.Add(mine);
         await db.SaveChangesAsync(gone);
         Say(history, asked);
+        var pictures = sees ? new AssistantPictures(history, ModelClients.ContextOf(settings)) : null;
         await events.WriteAsync(new("started", new { conversationId = conversation.Id, title = conversation.Title, messageId = run.Answer.Id }), gone);
 
         try
         {
             using var client = models.Create(settings);
-            await LoopAsync(client, settings, ModelClients.Options(settings, instructions, declared), history, scope, run,
+            await LoopAsync(client, settings, ModelClients.Options(settings, instructions, declared), history, scope, pictures, run,
                 () => SteerAsync(running, run, scope, settings, conversation, time.Token), running, caller.UserId, time.Token);
             run.Answer.State = AssistantMessageState.Complete;
         }
@@ -186,7 +190,7 @@ public sealed class AssistantTurn(
         await context.ScopeAsync(now, ct) is var allowed && scope.Read.All(allowed.Allows);
 
     private async Task LoopAsync(
-        IChatClient client, AssistantSettings settings, ChatOptions options, List<ChatMessage> sent, AssistantScope scope, Run run,
+        IChatClient client, AssistantSettings settings, ChatOptions options, List<ChatMessage> sent, AssistantScope scope, AssistantPictures? pictures, Run run,
         Func<Task<IReadOnlyList<string>>> steer, AssistantRun running, Guid user, CancellationToken ct)
     {
         var steps = 0;
@@ -266,7 +270,7 @@ public sealed class AssistantTurn(
                 throw new AssistantProblem("steps", "This took more looking up than one question may. Ask for a smaller part of it.");
             }
 
-            sent.Add(await LookUpAsync(calls, scope, run, limit, steps == MaxCalls - 1, ct));
+            sent.Add(await LookUpAsync(calls, scope, pictures, run, limit, steps == MaxCalls - 1, ct));
             run.Added.Add(sent[^1]);
             foreach (var text in await steer())
             {
@@ -346,7 +350,8 @@ public sealed class AssistantTurn(
         }
     }
 
-    private async Task<ChatMessage> LookUpAsync(List<FunctionCallContent> calls, AssistantScope scope, Run run, int limit, bool last, CancellationToken ct)
+    private async Task<ChatMessage> LookUpAsync(
+        List<FunctionCallContent> calls, AssistantScope scope, AssistantPictures? pictures, Run run, int limit, bool last, CancellationToken ct)
     {
         using var turns = new SemaphoreSlim(MaxToolsAtOnce);
         var answers = await Task.WhenAll(calls.Select(async call =>
@@ -360,10 +365,10 @@ public sealed class AssistantTurn(
             try
             {
                 await run.Events.WriteAsync(new("tool", new { id = call.CallId, tool = call.Name, text = AssistantTools.Doing(call.Name, call.Arguments, scope), done = false }), ct);
-                var result = await tools.RunAsync(call.Name, call.Arguments, scope, limit, ct);
+                var result = await tools.RunAsync(call.Name, call.Arguments, scope, limit, pictures, ct);
                 run.LookedUp(result.Text, new AssistantPart(result.Label, call.Name, result.Failed));
                 await run.Events.WriteAsync(new("tool", new { id = call.CallId, tool = call.Name, text = result.Label, done = true, failed = result.Failed }), ct);
-                return new FunctionResultContent(call.CallId, result.Text);
+                return new FunctionResultContent(call.CallId, result.Picture is { } picture ? new List<AIContent> { new TextContent(result.Text), picture } : result.Text);
             }
             finally
             {
@@ -372,7 +377,15 @@ public sealed class AssistantTurn(
         }));
         if (last)
         {
-            answers[^1].Result += "\n[This is the last thing you can look up for this question. Answer now.]";
+            const string end = "[This is the last thing you can look up for this question. Answer now.]";
+            if (answers[^1].Result is List<AIContent> parts)
+            {
+                parts.Add(new TextContent(end));
+            }
+            else
+            {
+                answers[^1].Result += "\n" + end;
+            }
         }
 
         return new ChatMessage(ChatRole.Tool, [.. answers]);
@@ -402,7 +415,7 @@ public sealed class AssistantTurn(
             if (message.Order >= conversation.SequenceStart && message.Content is { } content &&
                 JsonSerializer.Deserialize<List<ChatMessage>>(content, AIJsonUtilities.DefaultOptions) is { } exact)
             {
-                exact.ForEach(m => Say(history, m));
+                exact.ForEach(m => Say(history, Restored(m)));
             }
             else if (message.Text.Length > 0)
             {
@@ -417,6 +430,26 @@ public sealed class AssistantTurn(
         }
 
         return history;
+    }
+
+    /// <summary>
+    /// A tool's results as they were before they were saved. What one holds is anything at all to the library,
+    /// so it comes back as bare JSON, and would be sent as that: a text in quotation marks, a picture as its
+    /// letters.
+    /// </summary>
+    private static ChatMessage Restored(ChatMessage message)
+    {
+        foreach (var result in message.Contents.OfType<FunctionResultContent>())
+        {
+            result.Result = result.Result switch
+            {
+                JsonElement { ValueKind: JsonValueKind.String } text => text.GetString(),
+                JsonElement { ValueKind: JsonValueKind.Array } parts => parts.Deserialize<List<AIContent>>(AIJsonUtilities.DefaultOptions),
+                var other => other,
+            };
+        }
+
+        return message;
     }
 
     /// <summary>
@@ -495,6 +528,12 @@ public sealed class AssistantTurn(
         messages.SelectMany(m => m.Contents).Sum(c => c switch
         {
             TextContent text => text.Text.Length,
+            FunctionResultContent { Result: List<AIContent> parts } => parts.Sum(p => p switch
+            {
+                TextContent text => text.Text.Length,
+                DataContent picture => (int)(AssistantPictures.TokensOf(picture) * PerToken),
+                _ => 0,
+            }),
             FunctionResultContent result => result.Result?.ToString()?.Length ?? 0,
             FunctionCallContent call => call.Name.Length + (call.Arguments?.Sum(a => a.Key.Length + (a.Value?.ToString()?.Length ?? 0)) ?? 0),
             _ => 0,

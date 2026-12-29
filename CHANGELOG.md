@@ -78,10 +78,12 @@ Update the server first, and then its extensions. The database is upgraded on th
 
 ### Extensions
 
-#### Solo AI (1.8.3)
+#### Solo AI (1.9.0)
 - **The Assistant**: ask in the app bar what to do next, what blocks a task or what a design doc says. It looks things up in Solo with your own access, says what it looked up, and changes nothing. You can add to a question while it is being answered, or stop the answer. Your chats are yours alone, and are deleted 90 days after their last message. It appears once a super admin gives it a model under **Extensions → Solo AI** in Admin settings: Anthropic or OpenAI with the instance's own API key, or a server of your own that speaks OpenAI's Chat Completions, such as LM Studio or Ollama. There is a daily limit for each person, and projects can be excluded. The key is encrypted at rest, or comes from `Mcp__Assistant__ApiKey`. Requires Solo with contract 1.19.
 - The MCP Server extension is now called **Solo AI**. It updates in place: the package file, the MCP address and everyone's tokens stay as they are.
-- An assistant can read design docs: list a project's notes, search them and read them, with the access of the person whose token it uses. It needs Design Docs 1.8.0, and sees text only, not sketches or concept art.
+- An assistant can read design docs: list a project's notes, search them and read them, with the access of the person whose token it uses. It needs Design Docs 1.8.0.
+- The Assistant and your AI client can look at the images, sketches and concept art in design docs, with Design Docs 1.9.0. The Assistant does so when its model can see pictures. Solo finds that out by showing the model a test picture once, and **Test** in the settings says what came of it. One chat holds up to 20 pictures.
+- With OpenAI or a server of your own, what the Assistant had looked up is sent the same way in later questions, so the provider can reuse what it kept. It used to come back in quotation marks.
 - An assistant can read a task's comments, and gets everything unfinished in a project in one call, where "what should I do next?" used to take four calls for each board.
 - Tools that only read say so, so an AI client can run them without asking each time.
 - Rebuilt on contract 1.19.0 and with current versions of its libraries. The Assistant uses Microsoft.Extensions.AI 10.11.1.
@@ -91,8 +93,9 @@ Update the server first, and then its extensions. The database is upgraded on th
 - Rebuilt on contract 1.19.0 and with current versions of its libraries.
 - A project's owners can create and delete its roadmaps, not only a super admin.
 
-#### Design Docs (1.8.1)
+#### Design Docs (1.9.0)
 - Endpoints for reading design docs from outside the editor: a project's notes by path, a search over names and text, and a note's text in pieces. The Solo AI extension uses them.
+- An endpoint for the picture behind an embed in a note: an image or concept art as it is stored, and a sketch drawn on the server exactly as its preview is, on white paper.
 - Concept art: keep a drawing's own file in a note, from Photoshop, Procreate, Clip Studio Paint, Krita, Affinity or any other app, up to the instance's file limit. **Add image or art** uploads it and shows its picture in the note, where it stacks, opens and moves as an image does. The viewer downloads the original, replaces it with a newer one and lists its versions; the ten before the current one are kept, and any of them can be made current again. Everyone with the note open sees a replacement at once. If two people replace the same version, both files are kept and either can be chosen. The art keeps its title through every replacement, and downloads are named after it. In the web client, the desktop app, and the app for iPhone, iPad and Mac. It needs file storage, which a super admin turns on.
 - Solo reads the picture out of PSD, Procreate, Affinity, Krita, OpenRaster, PNG, JPEG and WebP files, and TIFF in the app for iPhone, iPad and Mac. For a file it can't read, it asks for a PNG to show, or keeps the art without one.
 - One **Add image or art** button takes any file, on the web, in the desktop app and in the app for iPhone, iPad and Mac. Files can also be dropped on a note, where they go under the line they are dropped on, or pasted into it except on an iPhone or iPad. Before anything is sent, a dialog shows what each file will be added as (an image, concept art, or a new version of art with the same name) and lets you change it. A file is only suggested as a new version of art from the same note; art from another note is in the list, with its note's name. The web editor used to send dropped and pasted files at once, and the app for Mac used to write a dropped file's path into the text. A file that needs concept art on an instance without it says what is missing.

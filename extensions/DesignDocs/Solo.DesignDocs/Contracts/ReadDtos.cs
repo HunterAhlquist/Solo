@@ -18,3 +18,8 @@ public sealed record NoteTextDto(Guid Id, string Path, string Url, Guid VaultId,
     Guid ProjectId, string ProjectAlias, IReadOnlyList<TextHeadingDto> Headings, int Offset, int? NextOffset,
     int TotalLength, string Text, bool MayBeBehind, DateTimeOffset? LastEditedAt);
 public sealed record TextHeadingDto(int Level, string Text, int Offset);
+
+// What a note shows in place of an embed. Kind is "image", "sketch" or "concept art", and Text what a
+// sketch's text boxes say, in no order: the picture has them too, but not every alphabet.
+public sealed record NotePictureDto(Guid NoteId, string Path, string Url, Guid ProjectId, string Name, string Kind,
+    string ContentType, int Width, int Height, IReadOnlyList<string> Text, byte[] Data);

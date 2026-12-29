@@ -16,7 +16,8 @@ namespace Solo.AI.Assistant;
 /// <remarks>
 /// A list, and not "every read-only tool", so that a tool added later doesn't reach the Assistant without
 /// anyone deciding it should. None of them changes anything and none fetches an address: what a task or a
-/// note says is written by other people, and could try to talk the model into either.
+/// note says is written by other people, and could try to talk the model into either. The same goes for what
+/// is written on a picture.
 /// </remarks>
 public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
 {
@@ -27,23 +28,29 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
         "list_design_docs", "search_design_docs", "read_design_doc",
     ];
 
+    /// <summary>The one more there is for a model that can see.</summary>
+    public const string Look = "view_design_doc_picture";
+
     // As it is, without a \u for every accent and apostrophe: this is read by a model, and never by a page.
     private static readonly JsonSerializerOptions Plain = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    /// <summary>What there is to call. Design Docs' three are missing where the instance hasn't got it.</summary>
-    public IList<AITool> Declarations() => Names.Select(catalog.Find).OfType<McpTool>()
+    /// <summary>What there is to call. Design Docs' are missing where the instance hasn't got it.</summary>
+    /// <param name="sees">Whether the model can see. One that can't isn't told of pictures it could look at.</param>
+    public IList<AITool> Declarations(bool sees) => Names.Append(sees ? Look : "").Select(catalog.Find).OfType<McpTool>()
         .Select(AITool (tool) => AIFunctionFactory.CreateDeclaration(
-            tool.Name, tool.Description, JsonSerializer.SerializeToElement(tool.InputSchema)))
+            tool.Name, sees ? tool.Description : tool.Description.Replace(McpToolCatalog.PicturesSeen, McpToolCatalog.PicturesUnseen, StringComparison.Ordinal),
+            JsonSerializer.SerializeToElement(tool.InputSchema)))
         .ToList();
 
-    public sealed record Result(string Text, string Label, bool Failed = false);
+    public sealed record Result(string Text, string Label, bool Failed = false, DataContent? Picture = null);
 
     /// <summary>Runs one call. Never throws for something the model can act on; it is told instead.</summary>
+    /// <param name="pictures">What may still be looked at. Null for a model that can't see.</param>
     public async Task<Result> RunAsync(
-        string name, IDictionary<string, object?>? arguments, AssistantScope scope, int limit, CancellationToken ct)
+        string name, IDictionary<string, object?>? arguments, AssistantScope scope, int limit, AssistantPictures? pictures, CancellationToken ct)
     {
         var args = JsonSerializer.SerializeToNode(arguments ?? new Dictionary<string, object?>(), AIJsonUtilities.DefaultOptions) as JsonObject ?? [];
-        var tool = Names.Contains(name) ? catalog.Find(name) : null;
+        var tool = Names.Contains(name) || (name == Look && pictures is not null) ? catalog.Find(name) : null;
         if (tool is null)
         {
             return new Result($"There is no tool called \"{name}\".", "Looked for something that isn't there", Failed: true);
@@ -81,6 +88,14 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
                     break;
             }
 
+            if (McpPicture.Of(tool, result) is { } found)
+            {
+                var (picture, refusal) = pictures!.Take(found);
+                return refusal is null
+                    ? new Result(found.About.ToJsonString(Plain), Label(name, args, scope, found.About), Picture: picture)
+                    : new Result(refusal, Describe(name, args, scope, found.About, "Couldn't read", "Couldn't search"), Failed: true);
+            }
+
             scope.Learn(result);
             return new Result(Cut(result?.ToJsonString(Plain) ?? "null", limit), Label(name, args, scope, result));
         }
@@ -111,6 +126,9 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
                 return (false, Guid.Empty);
             case "get_project_overview" or "list_members" or "list_boards" or "list_design_docs" or "search_design_docs":
                 return (true, Guid.TryParse(Text(args, "projectId"), out var project) ? project : Guid.Empty);
+            case Look:
+                // Its note says, and is asked first: a name that isn't there is answered with the ones that are.
+                return (true, Id((await rest.GetAsync($"{DesignDocsRoutes.Prefix}notes/{McpToolCatalog.RequireNoteKey(args, "note")}/text?length=1", ct))?["projectId"]) ?? Guid.Empty);
             case "list_epics" or "list_epic_groups" or "list_labels" or "list_tasks":
                 return (true, Guid.TryParse(Text(args, "boardId"), out var board) ? await BoardAsync(board) : Guid.Empty);
             case "get_task" or "list_task_comments":
@@ -188,6 +206,8 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
             "list_design_docs" => $"{read} the list of design docs in {project}",
             "search_design_docs" => $"{searched} design docs for “{Text(args, "query")}”",
             "read_design_doc" => $"{read} {Path.GetFileNameWithoutExtension(Text(result as JsonObject, "path")) ?? "a design doc"}",
+            Look => $"{(read == "Read" ? "Looked at" : read == "Reading" ? "Looking at" : "Couldn't look at")} " +
+                (Text(result as JsonObject, "name") ?? Path.GetFileNameWithoutExtension(McpToolCatalog.EmbedName(Text(args, "name") ?? "").Split('|')[0]) switch { "" => "a picture", var named => named }),
             _ => $"{read} something",
         };
     }
