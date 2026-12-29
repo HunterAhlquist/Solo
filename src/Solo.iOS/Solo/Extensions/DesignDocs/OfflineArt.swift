@@ -526,7 +526,9 @@ final class OfflineArt {
         await dropKept()
         let underway = await courier.underway()
         guard !stopped, let vaults else { return }
-        if underway.isEmpty { transfer = nil }
+        // An upload with no piece left on its way isn't moving, whatever is being fetched meanwhile.
+        let moving = underway.contains { if case .piece(let upload, _) = $0 { upload == transfer?.upload } else { transfer?.sending != true } }
+        if !moving { transfer = nil }
         if unread != nil { read() }
 
         for change in ArtChanges.sendable(changes) {
