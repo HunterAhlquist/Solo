@@ -511,7 +511,12 @@ final class OfflineArt {
 
     private func dropKept() async {
         let kept = Set(changes.filter(isKept).compactMap(\.upload))
-        if !kept.isEmpty { await theCourier().drop { if case .piece(let upload, _) = $0 { kept.contains(upload) } else { false } } }
+        guard !kept.isEmpty else { return }
+        let courier = theCourier()
+        await courier.drop { if case .piece(let upload, _) = $0 { kept.contains(upload) } else { false } }
+        // Nothing more is heard of those. One still on its way has more to say of itself.
+        let sending = await courier.underway().contains { if case .piece = $0 { true } else { false } }
+        if transfer?.sending == true, !sending { transfer = nil }
     }
 
     private func look() async {
