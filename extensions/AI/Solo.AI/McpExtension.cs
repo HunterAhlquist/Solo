@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Solo.AI.Assistant;
 using Solo.Extensibility;
 using Solo.AI.Auth;
 using Solo.AI.Auditing;
@@ -59,7 +60,10 @@ public sealed class McpExtension : ISoloExtension
             // that a wedged call fails the tool instead of the conversation.
             client.Timeout = TimeSpan.FromSeconds(30);
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Solo-MCP/1.0");
-        });
+        })
+        // These handlers are pooled and shared. One that kept cookies could send the session of one person
+        // with the request of another; each request says for itself whose it is (see SoloRestClient).
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { UseCookies = false });
 
         services.AddScoped<SoloRestClient>();
         services.AddScoped<McpToolCatalog>();
@@ -70,5 +74,14 @@ public sealed class McpExtension : ISoloExtension
         // Singleton: it reads the host's routes once.
         services.AddSingleton<DesignDocsRoutes>();
         services.AddScoped<McpServer>();
+
+        // The Assistant: the same tools, asked for by a model this instance has a key to.
+        services.AddSingleton<AssistantKey>();
+        services.AddSingleton<ModelClients>();
+        services.AddSingleton<AssistantRuns>();
+        services.AddScoped<AssistantTools>();
+        services.AddScoped<AssistantContext>();
+        services.AddScoped<AssistantTurn>();
+        services.AddHostedService<AssistantCleaner>();
     }
 }

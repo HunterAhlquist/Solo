@@ -1,0 +1,601 @@
+@using System.Threading.Channels
+@implements IAsyncDisposable
+@inject ISoloClientApi Client
+@inject IJSRuntime JS
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
+
+@* The face in the bar, and the chat it opens. What is said and when is decided here; where the face is,
+   how it moves and what the bubble looks like is assistant.js, which finds its elements by data-* names. *@
+
+<button type="button" @ref="_button" @onclick="ToggleAsync" title="Assistant" aria-label="Assistant" aria-expanded="@(_open ? "true" : "false")"
+        class="mud-button-root mud-icon-button mud-inherit-text hover:mud-inherit-hover mud-ripple mud-ripple-icon assistant-button" style="@(_ready ? null : "display:none")">
+    <span class="mud-icon-button-label"><span class="assistant-button__mark" @ref="_mark" data-face-mark></span></span>
+</button>
+
+@if (_ready)
+{
+    <div class="assistant" @ref="_root" role="region" aria-label="Assistant">
+        <div class="assistant__stage">
+            <section class="assistant__bubble" data-bubble>
+                <svg class="assistant__shape" aria-hidden="true"><path data-bubble-line /></svg>
+                <div class="assistant__page assistant__page--chat" data-transcript tabindex="0" aria-label="Conversation">
+                    <div class="assistant__words">
+                        @if (_greeting is not null)
+                        {
+                            <div class="assistant__greeting">@_greeting</div>
+                        }
+                        @foreach (var turn in _turns)
+                        {
+                            <div @key="turn.Key" class="@($"assistant__turn{(turn.Mine ? " assistant__turn--mine" : "")}")">
+                                @foreach (var bit in turn.Bits)
+                                {
+                                    @if (turn.Mine)
+                                    {
+                                        @bit.Text
+                                    }
+                                    else if (bit.Tool is null)
+                                    {
+                                        <AssistantSaid Text="@bit.Said" />
+                                    }
+                                    else
+                                    {
+                                        <div class="@($"assistant__step{(bit.Now ? " assistant__step--now" : "")}")">
+                                            <MudIcon Icon="@AssistantToolIcons.For(bit.Tool)" />
+                                            <span>@bit.Text</span>
+                                        </div>
+                                    }
+                                }
+                                @if (turn.Note is not null)
+                                {
+                                    <div class="@($"assistant__note{(turn.Failed ? " assistant__note--bad" : "")}")">@turn.Note</div>
+                                }
+                            </div>
+                        }
+                        @foreach (var text in _waiting)
+                        {
+                            <div class="assistant__turn assistant__turn--mine assistant__turn--waiting">@text</div>
+                        }
+                        @if (_refusal is not null)
+                        {
+                            <div class="assistant__turn" role="alert"><div class="assistant__note assistant__note--bad">@_refusal</div></div>
+                        }
+                    </div>
+                </div>
+                <div class="assistant__page assistant__page--history">
+                    <h2 class="assistant__title">History</h2>
+                    @if (_past is null)
+                    {
+                        <div class="assistant__empty">@(_pastProblem ?? "Remembering…")</div>
+                    }
+                    else if (_past.Count == 0)
+                    {
+                        <div class="assistant__empty">Nothing yet. Chats are kept for 90 days after their last message.</div>
+                    }
+                    else
+                    {
+                        @foreach (var past in _past)
+                        {
+                            <div @key="past.Id" class="assistant__past" data-open-one="@(past.Id == _conversation)">
+                                <button type="button" @onclick="@(() => RecallAsync(past))">
+                                    <span>@past.Title</span>
+                                    <small>@past.LastMessageAt.ToLocalTime().ToString("MMM d, yyyy, h:mm tt")</small>
+                                </button>
+                                <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline" Size="Size.Small" aria-label="@($"Delete {past.Title}")"
+                                               OnClick="@(() => ForgetAsync(past))" />
+                            </div>
+                        }
+                    }
+                </div>
+            </section>
+            <div class="assistant__side">
+                @if (_turns.Count > 0)
+                {
+                    <button type="button" class="assistant__round" title="New chat" aria-label="New chat" disabled="@_busy" @onclick="BeginAsync">
+                        <MudIcon Icon="@Icons.Material.Filled.Add" />
+                    </button>
+                }
+                <button type="button" class="assistant__round" title="History" aria-label="History" disabled="@_busy" @onclick="RememberAsync">
+                    <MudIcon Icon="@Icons.Material.Filled.History" />
+                </button>
+                <button type="button" class="assistant__round" title="Close" aria-label="Close" data-close disabled="@_busy" @onclick="CloseAsync">
+                    <MudIcon Icon="@Icons.Material.Filled.Close" />
+                </button>
+            </div>
+            <div class="assistant__dots" aria-hidden="true">
+                <span style="--after:120ms"></span><span style="--after:210ms"></span><span style="--after:300ms"></span>
+            </div>
+            <button type="button" class="assistant__round assistant__back" title="Back" aria-label="Back to the chat" data-back @onclick="BackAsync">
+                <MudIcon Icon="@Icons.Material.Filled.ArrowBack" />
+            </button>
+            <div class="assistant__face" data-face-slot="chat"></div>
+            <div class="assistant__face" data-face-slot="history"></div>
+        </div>
+        <form class="assistant__entry" @onsubmit="SendAsync">
+            <div>
+                <label class="assistant__box">
+                    <textarea rows="1" maxlength="20000" placeholder="Type a response" aria-label="Type a response" enterkeyhint="send"
+                              @bind="_draft" @bind:event="oninput"></textarea>
+                </label>
+                <div class="assistant__send">
+                    <button type="submit" class="assistant__round" title="@Send.Name" aria-label="@Send.Name" disabled="@(!_busy && Blank)">
+                        <MudIcon Icon="@Send.Icon" />
+                    </button>
+                </div>
+            </div>
+        </form>
+        @* Said to a screen reader once and whole: word by word as it is written, it couldn't be listened to. *@
+        <div class="assistant__heard" aria-live="polite">@_heard</div>
+        <canvas class="assistant__solid" data-face-solid></canvas>
+        <div class="assistant__flat" data-face-flat></div>
+    </div>
+}
+
+@code {
+    // As the native app's face talks: a few letters at a time, and a breath where a sentence takes one.
+    private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(66);
+    private const int LettersPerTick = 3;
+
+    private readonly List<AssistantTurn> _turns = [];
+    private readonly List<string> _waiting = [];
+    private ElementReference _button, _mark, _root;
+    private IJSObjectReference? _module, _face;
+    private List<AssistantConversationDto>? _past;
+    private string? _pastProblem, _greeting, _lastGreeting, _refusal, _heard;
+    private string _draft = "";
+    private Guid? _conversation;
+    private bool _ready, _made, _open, _busy, _gone;
+    private int _greetings;
+
+    // Of the answer being given.
+    private CancellationTokenSource? _stop;
+    private TaskCompletionSource _hurry = new();
+    private bool _allHeard;
+    private int _unsaid;
+
+    private AssistantApi Api => new(Client);
+    private bool Blank => string.IsNullOrWhiteSpace(_draft);
+
+    private (string Icon, string Name) Send =>
+        !_busy ? (Icons.Material.Filled.ArrowUpward, "Send")
+        : Blank ? (Icons.Material.Filled.Stop, "Stop")
+        : (Icons.Material.Filled.TurnRight, "Add to what you asked");
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (firstRender)
+            {
+                var files = new McpApi(Client);
+                _module = await JS.InvokeAsync<IJSObjectReference>("import", files.Content("assistant.js").ToString());
+                await _module.InvokeVoidAsync("ensureStyles", files.Content("assistant.css").ToString());
+                _ready = true;
+                StateHasChanged();
+            }
+            else if (_ready && !_made && _module is not null)
+            {
+                _made = true;
+                await _module.InvokeVoidAsync("drawButton", _mark);
+                _face = await _module.InvokeAsync<IJSObjectReference>("create", _root, _button);
+            }
+        }
+        catch (JSException)
+        {
+            // Without its script there is nothing to open, so there is no button either.
+            _ready = false;
+        }
+    }
+
+    // --- opening, closing and looking back
+
+    private Task ToggleAsync() => !_open ? OpenAsync() : _busy ? Task.CompletedTask : CloseAsync();
+
+    private async Task OpenAsync()
+    {
+        _open = true;
+        await FaceAsync("open");
+        if (_open && _turns.Count == 0 && _greeting is null)
+        {
+            await GreetAsync();
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        _open = false;
+        _greetings++;
+        StateHasChanged();
+        await FaceAsync("close");
+        if (!_open)
+        {
+            // Another time it says something else.
+            _greeting = null;
+            await FaceAsync("view", "chat");
+        }
+    }
+
+    private async Task BeginAsync()
+    {
+        _conversation = null;
+        _turns.Clear();
+        _refusal = _heard = null;
+        await GreetAsync();
+    }
+
+    private async Task GreetAsync()
+    {
+        var mine = ++_greetings;
+        var greeting = _lastGreeting = AssistantGreetings.Any(_lastGreeting);
+        _greeting = "";
+        await FaceAsync("mood", "talking");
+        for (var i = 0; i < greeting.Length && mine == _greetings; i++)
+        {
+            _greeting = greeting[..(i + 1)];
+            await FaceAsync("mouth", i % 6 < 3 && char.IsLetter(greeting[i]));
+            StateHasChanged();
+            await Task.Delay(greeting[i] is ',' or '!' or '.' && i < greeting.Length - 1 ? 240 : 24);
+        }
+
+        if (mine == _greetings)
+        {
+            await FaceAsync("mood", "idle");
+        }
+    }
+
+    private async Task RememberAsync()
+    {
+        _greetings++;
+        _greeting = _greeting is null ? null : _lastGreeting;
+        (_past, _pastProblem) = (null, null);
+        await FaceAsync("mood", "remembering");
+        await FaceAsync("view", "history");
+        try
+        {
+            _past = await Api.ConversationsAsync();
+        }
+        catch (Exception e) when (e is SoloApiException or HttpRequestException)
+        {
+            _pastProblem = "It's all gone blank. Go back and try again in a moment.";
+        }
+    }
+
+    private async Task BackAsync()
+    {
+        await FaceAsync("mood", "idle");
+        await FaceAsync("view", "chat");
+        if (_turns.Count == 0 && _greeting is null)
+        {
+            await GreetAsync();
+        }
+    }
+
+    private async Task RecallAsync(AssistantConversationDto past)
+    {
+        try
+        {
+            var found = await Api.ConversationAsync(past.Id);
+            (_conversation, _greeting, _refusal, _heard) = (found.Id, null, null, null);
+            _turns.Clear();
+            _turns.AddRange(found.Messages.Select(AssistantTurn.From));
+            StateHasChanged();
+            await BackAsync();
+            await FaceAsync("bottom");
+        }
+        catch (Exception e) when (e is SoloApiException or HttpRequestException)
+        {
+            _past = null;
+            _pastProblem = "That one couldn't be opened. Go back and try again in a moment.";
+        }
+    }
+
+    private async Task ForgetAsync(AssistantConversationDto past)
+    {
+        var dialog = await Dialogs.ShowAsync<ConfirmDialog>("Delete chat", new DialogParameters<ConfirmDialog>
+        {
+            { d => d.Message, $"Delete “{past.Title}”? It can't be brought back." },
+            { d => d.ConfirmText, "Delete" },
+        });
+        if (await dialog.Result is not { Canceled: false })
+        {
+            return;
+        }
+
+        try
+        {
+            await Api.DeleteAsync(past.Id);
+        }
+        catch (SoloApiException e) when (e.StatusCode == HttpStatusCode.NotFound)
+        {
+        }
+        catch (Exception e) when (e is SoloApiException or HttpRequestException)
+        {
+            _past = null;
+            _pastProblem = "That one couldn't be deleted. Go back and try again in a moment.";
+            return;
+        }
+
+        _past?.Remove(past);
+        if (past.Id == _conversation)
+        {
+            _conversation = null;
+            _turns.Clear();
+        }
+    }
+
+    // --- asking
+
+    private async Task SendAsync()
+    {
+        var text = _draft.Trim();
+        if (_busy && text.Length == 0)
+        {
+            _stop?.Cancel();
+            _hurry.TrySetResult();
+            return;
+        }
+
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        _draft = "";
+        if (!_busy)
+        {
+            await AskAsync(text);
+            return;
+        }
+
+        _waiting.Add(text);
+        await FaceAsync("bottom");
+        if (_allHeard)
+        {
+            // The answer is over and only being said. It says the rest at once, and this is asked next.
+            _hurry.TrySetResult();
+        }
+        else if (_conversation is not null)
+        {
+            await SteerAsync(text);
+        }
+    }
+
+    private async Task SteerAsync(string text)
+    {
+        try
+        {
+            await Api.SteerAsync(_conversation!.Value, text);
+        }
+        catch (Exception e) when (e is SoloApiException or HttpRequestException)
+        {
+            // Too late for this answer. It stays where it is, and is asked when this one ends.
+        }
+    }
+
+    private async Task AskAsync(string text)
+    {
+        while (true)
+        {
+            _greetings++;
+            (_greeting, _refusal, _heard, _busy, _allHeard, _unsaid) = (null, null, null, true, false, 0);
+            (_stop, _hurry) = (new CancellationTokenSource(), new TaskCompletionSource());
+            var asked = AssistantTurn.Asked(text);
+            _turns.Add(asked);
+            _turns.Add(new AssistantTurn(false));
+            StateHasChanged();
+            await FaceAsync("bottom");
+            await FaceAsync("mood", "thinking");
+
+            var told = Channel.CreateUnbounded<AssistantEvent>();
+            var hearing = HearAsync(text, told.Writer, _stop.Token);
+            await SayAsync(told.Reader);
+            var (end, problem) = await hearing;
+            _stop.Dispose();
+            _stop = null;
+            if (_gone)
+            {
+                return;
+            }
+
+            var answer = _turns[^1];
+            answer.Bits.ForEach(b => b.Now = false);
+            switch (end)
+            {
+                case End.Refused:
+                    // It was never asked, so it goes back to be asked again.
+                    _turns.RemoveRange(_turns.IndexOf(asked), _turns.Count - _turns.IndexOf(asked));
+                    _waiting.Insert(0, text);
+                    _refusal = problem;
+                    break;
+                case End.Stopped:
+                    answer.Note = "Stopped.";
+                    break;
+                case End.Lost:
+                    (answer.Note, answer.Failed) = ("The connection was lost before the end of this.", true);
+                    break;
+            }
+
+            _heard = answer.Note is { } note && end != End.Refused ? $"{answer.Words} {note}" : answer.Words;
+            _busy = false;
+            await FaceAsync("mood", "idle");
+            var more = string.Join("\n\n", _waiting);
+            _waiting.Clear();
+            if (more.Length > 0 && end == End.Told && !answer.Failed)
+            {
+                text = more;
+                continue;
+            }
+
+            _draft = more.Length > 0 && !Blank ? $"{more}\n\n{_draft}" : more + _draft;
+            StateHasChanged();
+            return;
+        }
+    }
+
+    private enum End { Told, Stopped, Refused, Lost }
+
+    /// <summary>Takes in what the server says as fast as it comes. Saying it takes longer, and is done beside this.</summary>
+    private async Task<(End End, string? Problem)> HearAsync(string text, ChannelWriter<AssistantEvent> told, CancellationToken stop)
+    {
+        var begun = false;
+        var ended = false;
+        try
+        {
+            var page = "/" + Navigation.ToBaseRelativePath(Navigation.Uri);
+            await foreach (var next in Api.AskAsync(_conversation, text, page.Length <= 500 ? page : null, stop))
+            {
+                begun = true;
+                ended |= next.Type is "done" or "error";
+                _unsaid += next.Type == "text" ? next.Text?.Length ?? 0 : 0;
+                if (next.Type == "started")
+                {
+                    _conversation = next.ConversationId;
+                    // What was added before there was anything to add it to.
+                    foreach (var early in _waiting.ToList())
+                    {
+                        await SteerAsync(early);
+                    }
+                }
+
+                told.TryWrite(next);
+            }
+
+            return (ended ? End.Told : stop.IsCancellationRequested ? End.Stopped : End.Lost, null);
+        }
+        catch (Exception) when (stop.IsCancellationRequested)
+        {
+            return (ended ? End.Told : End.Stopped, null);
+        }
+        catch (SoloApiException e) when (!begun)
+        {
+            return (End.Refused, e.StatusCode == HttpStatusCode.NotFound ? "This chat isn't there any more. Start a new one." : e.Message);
+        }
+        catch (Exception e) when (e is SoloApiException or HttpRequestException or IOException or System.Text.Json.JsonException)
+        {
+            return begun ? (End.Lost, null) : (End.Refused, "Solo can't be reached just now. Try again in a moment.");
+        }
+        finally
+        {
+            _allHeard = true;
+            told.Complete();
+        }
+    }
+
+    private async Task SayAsync(ChannelReader<AssistantEvent> told)
+    {
+        await foreach (var next in told.ReadAllAsync())
+        {
+            var answer = _turns[^1];
+            switch (next.Type)
+            {
+                case "thinking":
+                    await FaceAsync("mood", "thinking");
+                    break;
+                case "tool" when answer.Bits.Find(b => b.Id == next.Id && next.Id is not null) is { } known:
+                    (known.Text, known.Now, known.Failed) = (next.Text ?? known.Text, !next.Done, next.Failed);
+                    break;
+                case "tool":
+                    answer.Bits.Add(new AssistantBit { Id = next.Id, Tool = next.Tool ?? "", Text = next.Text ?? "", Now = !next.Done, Failed = next.Failed });
+                    break;
+                case "text" when next.Text is { Length: > 0 } words:
+                    if (next.Apart || answer.Bits.LastOrDefault() is not { Tool: null })
+                    {
+                        answer.Bits.Add(new AssistantBit());
+                    }
+
+                    await SayAsync(answer.Bits[^1], words);
+                    break;
+                case "steered":
+                    _waiting.Remove(next.Text ?? "");
+                    _turns.Add(AssistantTurn.Asked(next.Text ?? ""));
+                    _turns.Add(new AssistantTurn(false));
+                    await FaceAsync("mood", "thinking");
+                    break;
+                case "done":
+                    answer.Note = next.Note;
+                    break;
+                case "error":
+                    (answer.Note, answer.Failed) = (next.Message, true);
+                    break;
+            }
+
+            StateHasChanged();
+        }
+    }
+
+    private async Task SayAsync(AssistantBit bit, string words)
+    {
+        bit.Text += words;
+        await FaceAsync("mood", "talking");
+        for (var open = true; bit.Shown < bit.Text.Length; open = !open)
+        {
+            if (_hurry.Task.IsCompleted || _gone)
+            {
+                _unsaid -= bit.Advance(int.MaxValue / 2);
+                break;
+            }
+
+            // The further behind it is, the faster it talks and the shorter it breathes.
+            var step = Math.Max(LettersPerTick, _unsaid / 40);
+            var breath = 0;
+            for (var i = bit.Shown; i < Math.Min(bit.Shown + step, bit.Text.Length - 1); i++)
+            {
+                if (char.IsWhiteSpace(bit.Text[i + 1]) && Breath(bit.Text[i]) is > 0 and var found)
+                {
+                    (step, breath) = (i + 1 - bit.Shown, found);
+                    break;
+                }
+            }
+
+            _unsaid -= bit.Advance(step);
+            StateHasChanged();
+            await FaceAsync("mouth", open && breath == 0);
+            await Task.WhenAny(Task.Delay(Tick + TimeSpan.FromMilliseconds(breath * Math.Max(0, 1 - _unsaid / 400.0))), _hurry.Task);
+        }
+
+        await FaceAsync("mouth", false);
+
+        static int Breath(char c) => c is '.' or '!' or '?' ? 320 : c is ',' or ';' or ':' ? 150 : 0;
+    }
+
+    // --- the face
+
+    private async Task FaceAsync(string what, params object?[] with)
+    {
+        try
+        {
+            if (_face is not null && !_gone)
+            {
+                await _face.InvokeVoidAsync(what, with);
+            }
+        }
+        catch (Exception e) when (e is JSException or ObjectDisposedException)
+        {
+            // It is only the face. The words don't wait for it.
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _gone = true;
+        _greetings++;
+        _stop?.Cancel();
+        _hurry.TrySetResult();
+        try
+        {
+            if (_face is not null)
+            {
+                await _face.InvokeVoidAsync("dispose");
+                await _face.DisposeAsync();
+            }
+
+            if (_module is not null)
+            {
+                await _module.DisposeAsync();
+            }
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException)
+        {
+        }
+    }
+}

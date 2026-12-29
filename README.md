@@ -291,6 +291,10 @@ launches local processes only and drops an entry carrying a URL, so the page
 hands it an `mcp-remote` bridge instead of the HTTP shape. The endpoint is `POST /api/ext/mcp` — streamable HTTP, stateless, no
 event stream — authenticated by `Authorization: Bearer solomcp_…`.
 
+The same package has the **Assistant**, a chat in the app bar that looks things up with the asker's own access and
+changes nothing. It stays hidden until a super admin gives it a model in Admin settings: Anthropic or OpenAI with an
+API key, or an OpenAI-compatible server of your own.
+
 ![The MCP access page: the signed-in person's token with its creation and last-used times and label, Regenerate and Revoke buttons, and a Connect a client card with a tab per client and the claude mcp add command for Claude Code](docs/images/screenshots/mcp.png)
 
 A token **acts as the person who generated it**: every tool call re-enters

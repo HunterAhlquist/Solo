@@ -1,0 +1,214 @@
+using System.Net;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Threading.Channels;
+using AngleSharp.Dom;
+using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using MudBlazor;
+using Solo.AI.Client;
+using Solo.Shared.Extensibility;
+
+namespace Solo.AI.Tests;
+
+/// <summary>
+/// What the chat shows as an answer comes in. The face isn't here: it is a script's, and has its own tests
+/// in Solo.AI.Client/js.
+/// </summary>
+public sealed class AssistantChatTests : ComponentTestBase
+{
+    private readonly FakeApi _api = new();
+
+    public AssistantChatTests()
+    {
+        Services.AddSingleton<ISoloClientApi>(_api);
+        Services.AddSingleton<ISoloMarkdownRenderer>(new PlainRenderer());
+    }
+
+    [Fact]
+    public void There_is_nothing_of_it_until_it_is_set_up()
+    {
+        _api.Available = false;
+        Assert.Empty(Render<AssistantEntry>().Markup.Trim());
+    }
+
+    [Fact]
+    public async Task An_answer_shows_what_was_looked_up_and_then_the_words()
+    {
+        var chat = Render<AssistantEntry>();
+        await AskAsync(chat, "What next?");
+        Assert.Equal("Stop", Button(chat).GetAttribute("title"));
+        Assert.All(chat.FindAll(".assistant__side button"), b => Assert.True(b.HasAttribute("disabled")));
+
+        _api.Tell("started", new { conversationId = Guid.NewGuid() });
+        _api.Tell("tool", new { id = "1", tool = "get_project_overview", text = "Reading Red Keep", done = false });
+        _api.Tell("tool", new { id = "1", tool = "get_project_overview", text = "Read Red Keep", done = true });
+        _api.Tell("tool", new { id = "2", tool = "list_task_comments", text = "Read the comments", done = true });
+        _api.Tell("text", new { text = "Finish the dragon." });
+        _api.Tell("done", new { });
+        _api.End();
+        await chat.WaitForAssertionAsync(() => Assert.Equal("Send", Button(chat).GetAttribute("title")), Time);
+
+        Assert.Equal(["Read Red Keep", "Read the comments"], chat.FindAll(".assistant__step").Select(s => s.TextContent.Trim()));
+        Assert.Equal(2, chat.FindAll(".assistant__step svg").Select(s => s.InnerHtml).Distinct().Count());
+        Assert.Equal("Finish the dragon.", chat.Find(".assistant__said").TextContent);
+        Assert.Empty(chat.FindAll(".assistant__greeting"));
+        Assert.Contains(chat.FindAll(".assistant__side button"), b => b.GetAttribute("title") == "New chat");
+    }
+
+    [Fact]
+    public async Task Something_added_waits_until_it_is_taken_in_or_is_asked_next()
+    {
+        var chat = Render<AssistantEntry>();
+        await AskAsync(chat, "What next?");
+        _api.Tell("started", new { conversationId = Guid.NewGuid() });
+        await WriteAsync(chat, "Only the boss");
+        Assert.Equal("Add to what you asked", Button(chat).GetAttribute("title"));
+        await SendAsync(chat);
+        await chat.WaitForAssertionAsync(() => Assert.Contains("Only the boss", Assert.Single(_api.Steered)), Time);
+        Assert.Equal("Only the boss", chat.Find(".assistant__turn--waiting").TextContent);
+        _api.Tell("steered", new { text = "Only the boss" });
+        await chat.WaitForAssertionAsync(() => Assert.Empty(chat.FindAll(".assistant__turn--waiting")), Time);
+        Assert.Equal(2, chat.FindAll(".assistant__turn--mine").Count);
+
+        // This one comes too late for the answer, and becomes the next question by itself.
+        _api.TooLate = true;
+        await AskAsync(chat, "And then?");
+        _api.Tell("text", new { text = "The dragon." });
+        _api.Tell("done", new { });
+        _api.End();
+        // Not by what is drawn: the question goes out just after the last of that.
+        for (var tries = 0; _api.Asked.Count < 2 && tries < 100; tries++)
+        {
+            await Task.Delay(50);
+        }
+
+        Assert.Equal(["What next?", "And then?"], _api.Asked);
+        Assert.Empty(chat.FindAll(".assistant__turn--waiting"));
+    }
+
+    [Fact]
+    public async Task Stopping_ends_it_and_gives_back_what_it_never_heard()
+    {
+        var chat = Render<AssistantEntry>();
+        await AskAsync(chat, "What next?");
+        await AskAsync(chat, "Only the boss");
+        await SendAsync(chat);
+        await chat.WaitForAssertionAsync(() => Assert.Equal("Send", Button(chat).GetAttribute("title")), Time);
+        Assert.Contains("Stopped.", chat.Find(".assistant__words").TextContent);
+        Assert.Equal("Only the boss", chat.Find("textarea").GetAttribute("value"));
+        Assert.Single(_api.Asked);
+    }
+
+    [Fact]
+    public async Task A_question_that_was_refused_goes_back_in_the_box()
+    {
+        _api.Refusal = new SoloApiException(HttpStatusCode.TooManyRequests, "That's all for today", "You have used today's share.");
+        var chat = Render<AssistantEntry>();
+        await AskAsync(chat, "What next?");
+        await chat.WaitForAssertionAsync(() => Assert.Equal("You have used today's share.", chat.Find("[role=alert]").TextContent), Time);
+        Assert.Equal("What next?", chat.Find("textarea").GetAttribute("value"));
+        Assert.Empty(chat.FindAll(".assistant__turn--mine"));
+    }
+
+    [Theory]
+    [InlineData("See ||RED-SP-1|| now", 7, "See ||RED-SP-1||")]
+    [InlineData("See [the board](/b) now", 8, "See [the board](/b)")]
+    [InlineData("It is **very important** now", 14, "It is **very i**")]
+    [InlineData("Set `a_b` now", 7, "Set `a`")]
+    [InlineData("Plain words", 5, "Plain")]
+    public void Words_said_halfway_never_show_their_markup(string text, int by, string said)
+    {
+        var bit = new AssistantBit { Text = text };
+        bit.Advance(by);
+        Assert.Equal(said, bit.Said);
+        bit.Advance(100);
+        Assert.Equal(text, bit.Said);
+    }
+
+    [Fact]
+    public void There_are_greetings_and_never_the_same_twice_running() =>
+        Assert.All(AssistantGreetings.All, g => Assert.NotEqual(g, AssistantGreetings.Any(g)));
+
+    // -----------------------------------------------------------------------
+
+    private static readonly TimeSpan Time = TimeSpan.FromSeconds(8);
+
+    private static IElement Button(IRenderedComponent<AssistantEntry> chat) => chat.Find(".assistant__send button");
+
+    private static Task WriteAsync(IRenderedComponent<AssistantEntry> chat, string text) => chat.InvokeAsync(() => chat.Find("textarea").Input(text));
+
+    /// <summary>
+    /// Found and pressed in one step on the renderer's own thread, as the chat may be drawn again between the
+    /// two. Not waited for: it goes on for as long as the answer does.
+    /// </summary>
+    private static Task SendAsync(IRenderedComponent<AssistantEntry> chat) => chat.InvokeAsync(() => { _ = chat.Find("form").SubmitAsync(); });
+
+    private static async Task AskAsync(IRenderedComponent<AssistantEntry> chat, string text)
+    {
+        await WriteAsync(chat, text);
+        await SendAsync(chat);
+    }
+
+    private sealed class PlainRenderer : ISoloMarkdownRenderer
+    {
+        public RenderFragment Render(string? markdown, SoloMarkdownOptions? options = null)
+        {
+            Assert.False(options?.Images);
+            return builder => builder.AddContent(0, markdown);
+        }
+    }
+
+    private sealed class FakeApi : ISoloClientApi
+    {
+        private Channel<SoloServerEvent> _events = Channel.CreateUnbounded<SoloServerEvent>();
+
+        public bool Available { get; set; } = true;
+        public bool TooLate { get; set; }
+        public SoloApiException? Refusal { get; set; }
+        public List<string> Asked { get; } = [];
+        public List<string> Steered { get; } = [];
+
+        public void Tell(string type, object data) =>
+            _events.Writer.TryWrite(new SoloServerEvent(type, JsonSerializer.Serialize(data, JsonSerializerOptions.Web)));
+
+        public void End()
+        {
+            var ended = _events;
+            _events = Channel.CreateUnbounded<SoloServerEvent>();
+            ended.Writer.Complete();
+        }
+
+        public async IAsyncEnumerable<SoloServerEvent> StreamAsync(
+            HttpMethod method, string path, object? body = null, [EnumeratorCancellation] CancellationToken ct = default)
+        {
+            Asked.Add(JsonSerializer.SerializeToElement(body).GetProperty("text").GetString()!);
+            if (Refusal is not null)
+            {
+                throw Refusal;
+            }
+
+            await foreach (var next in _events.Reader.ReadAllAsync(ct))
+            {
+                yield return next;
+            }
+        }
+
+        public Uri Resolve(string relativePath) => new("https://solo.test/" + relativePath);
+        public Uri ResolveExternal(string relativePath) => Resolve(relativePath);
+
+        public Task<T> GetAsync<T>(string path, CancellationToken ct = default) =>
+            Task.FromResult((T)(object)new AssistantStatusDto(Available, 1000, DateTimeOffset.UtcNow));
+
+        public Task SendAsync(HttpMethod method, string path, object? body = null, CancellationToken ct = default)
+        {
+            Steered.Add(JsonSerializer.Serialize(body));
+            return TooLate ? Task.FromException(new SoloApiException(HttpStatusCode.Conflict, "No answer is being made", null)) : Task.CompletedTask;
+        }
+
+        public Task<T> SendAsync<T>(HttpMethod method, string path, object? body = null, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<SoloBinary> GetBytesAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<T> SendBytesAsync<T>(HttpMethod method, string path, byte[] content, string contentType, CancellationToken ct = default) => throw new NotSupportedException();
+    }
+}

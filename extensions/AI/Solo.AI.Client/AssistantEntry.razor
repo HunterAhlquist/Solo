@@ -1,0 +1,57 @@
+@attribute [AppBarExtension(Order = 10)]
+@implements IDisposable
+@inject ISoloClientApi Client
+@inject NavigationManager Navigation
+
+@* The Assistant's place in the app bar, and everything of it hangs from there: it stays as it is while
+   the page beside it changes. Nothing at all until someone has set it up. *@
+
+@if (_available)
+{
+    <AssistantChat />
+}
+
+@code {
+    private bool _available;
+    private bool _asked;
+
+    protected override async Task OnInitializedAsync()
+    {
+        AssistantApi.SettingsSaved += AskAgain;
+        Navigation.LocationChanged += OnMoved;
+        await AskAsync();
+    }
+
+    private async Task AskAsync()
+    {
+        try
+        {
+            _available = (await new AssistantApi(Client).StatusAsync()).Available;
+            _asked = true;
+        }
+        catch (Exception e) when (e is SoloApiException or HttpRequestException or OperationCanceledException)
+        {
+            // Offline, or the server half isn't loaded. Asked again on the next page.
+        }
+    }
+
+    private void AskAgain() => _ = InvokeAsync(async () =>
+    {
+        await AskAsync();
+        StateHasChanged();
+    });
+
+    private void OnMoved(object? sender, LocationChangedEventArgs e)
+    {
+        if (!_asked)
+        {
+            AskAgain();
+        }
+    }
+
+    public void Dispose()
+    {
+        AssistantApi.SettingsSaved -= AskAgain;
+        Navigation.LocationChanged -= OnMoved;
+    }
+}

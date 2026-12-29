@@ -86,3 +86,8 @@ site/_hero/node_modules/
 # Generated Design Docs assets and JavaScript dependencies.
 extensions/DesignDocs/Solo.DesignDocs.Client/js/node_modules/
 extensions/DesignDocs/Solo.DesignDocs/content/
+
+# Generated Solo AI scripts and JavaScript dependencies. Its stylesheets are written by hand.
+extensions/AI/Solo.AI.Client/js/node_modules/
+extensions/AI/Solo.AI/content/*.js
+extensions/AI/Solo.AI/content/THIRD-PARTY-LICENSES.txt

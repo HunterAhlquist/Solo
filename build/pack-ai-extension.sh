@@ -4,9 +4,12 @@
 #
 #   solo-mcp-<version>.zip         named for the manifest id, which stays "mcp"
 #   ├── extension.json
-#   ├── server/Solo.AI.dll         loaded in-process by the API
+#   ├── server/Solo.AI.dll         loaded in-process by the API, with the
+#   │                              Assistant's providers beside it
 #   ├── client/Solo.AI.Client.dll  downloaded by the browser, handed to the router
-#   └── content/mcp.css             served at /api/extensions/mcp/content/
+#   └── content/                   served at /api/extensions/mcp/content/:
+#                                  stylesheets, and the Assistant's face,
+#                                  bundled by npm from Solo.AI.Client/js
 #
 # The manifest's version is the package's identity — the host records it, the
 # downgrade guard compares against it, and it names this file — so the script
@@ -71,15 +74,31 @@ trap 'rm -rf "$staging"' EXIT
 package="$staging/package"
 mkdir -p "$package/server" "$package/client"
 
-# Copies every published assembly the host does not already have loaded.
+# What the ASP.NET Core and .NET frameworks bring, by name. Publishing leaves out
+# most of it but not a library that a dependency wants at a newer patch than this
+# SDK knows of, and the loader would pass over that one anyway: a library the host
+# has is always the host's.
+framework=$(dotnet --list-runtimes |
+    sed -nE 's/^Microsoft\.(AspNetCore|NETCore)\.App (10\.[^ ]*) \[(.*)\]$/\3\/\2/p' |
+    while read -r directory; do ls "$directory"; done | sed -n 's/\.dll$//p' | sort -u)
+if [ -z "$framework" ]; then
+    echo "error: no .NET 10 runtime found to tell what the host already has." >&2
+    exit 1
+fi
+
+# Copies every published assembly the host does not already have. By name and not
+# by prefix: the Assistant brings Microsoft.Extensions.AI and System.ClientModel,
+# which the host has never heard of.
 stage_private_assemblies() {
     local from="$1" to="$2" main="$3"
     for dll in "$from"/*.dll; do
         name=$(basename "$dll" .dll)
         case "$name" in
-            Solo.Shared|Solo.Extensibility|MudBlazor*|netstandard|mscorlib) continue ;;
-            System.*|Microsoft.*|Npgsql*) continue ;;
+            Solo.Shared|Solo.Extensibility|MudBlazor*|Npgsql*|Microsoft.EntityFrameworkCore*) continue ;;
         esac
+        if grep -qxF "$name" <<< "$framework"; then
+            continue
+        fi
         cp "$dll" "$to/"
     done
 
@@ -89,13 +108,17 @@ stage_private_assemblies() {
     fi
 }
 
+echo "Bundling the Assistant's face…"
+(cd "$client/js" && npm ci --no-audit --no-fund && npm test && npm run build)
+
 echo "Publishing Solo.AI $version (server)…"
 dotnet publish "$server/Solo.AI.csproj" -c Release -o "$staging/server" --nologo
 stage_private_assemblies "$staging/server" "$package/server" "Solo.AI.dll"
 
 echo "Publishing Solo.AI.Client $version (client)…"
 dotnet build "$client/Solo.AI.Client.csproj" -c Release -o "$staging/client" --nologo
-stage_private_assemblies "$staging/client" "$package/client" "Solo.AI.Client.dll"
+# The browser has everything else already: the page's libraries come with the host.
+cp "$staging/client/Solo.AI.Client.dll" "$package/client/"
 
 cp "$server/extension.json" "$package/extension.json"
 if [ -d "$server/content" ]; then

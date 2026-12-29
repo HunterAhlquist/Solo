@@ -1,0 +1,285 @@
+@attribute [ExtensionSettings]
+@inject ISoloClientApi Client
+@inject ISnackbar Snackbar
+@inject IJSRuntime JS
+
+@*
+    How this instance reaches a model, inside the Solo AI entry on Admin settings. The endpoint guards
+    itself — super admins only — rather than relying on this page being theirs. A key goes in here and is
+    never shown again: the server only says whether it has one.
+*@
+
+@if (_error is not null)
+{
+    <MudText Typo="Typo.caption" Color="Color.Error" Class="d-block">@_error</MudText>
+}
+else if (_saved is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudText Typo="Typo.subtitle2" Class="mb-1">Assistant</MudText>
+    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
+        A chat in the app bar that looks things up in Solo to answer. It reads what the person asking can read, and
+        changes nothing. @(_saved.Configured ? "It is on for everyone who signs in." : "It appears once it has a model here.")
+    </MudText>
+
+    <div class="assistant-settings">
+        <MudSelect T="AssistantProvider" Value="_provider" ValueChanged="OnProvider" Label="Provider" Variant="Variant.Outlined" Margin="Margin.Dense">
+            <MudSelectItem Value="AssistantProvider.Anthropic">Anthropic</MudSelectItem>
+            <MudSelectItem Value="AssistantProvider.OpenAI">OpenAI</MudSelectItem>
+            <MudSelectItem Value="AssistantProvider.Compatible">Your own server (OpenAI-compatible)</MudSelectItem>
+        </MudSelect>
+        @if (Own)
+        {
+            <MudTextField T="string" @bind-Value="_address" Label="Address" Placeholder="http://10.0.0.5:1234" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          HelperText="LM Studio, Ollama, vLLM and others. The Solo server connects to it, not your browser." />
+        }
+        @if (!_saved.KeyFromEnvironment)
+        {
+            @* Not a sign-in: a password manager would offer the person's own here, and offer to keep the key as one. *@
+            <MudTextField T="string" @bind-Value="_key" Label="@(Own ? "API key, if it needs one" : "API key")" InputType="InputType.Password"
+                          Variant="Variant.Outlined" Margin="Margin.Dense" autocomplete="off" data-1p-ignore="true" data-lpignore="true"
+                          Placeholder="@(KeyKept ? "Saved. Type to replace it." : null)" ShrinkLabel="@KeyKept"
+                          HelperText="@(KeyKept || !_saved.HasKey ? "Encrypted, and never shown again." : "The saved key was for another address. Enter one for this.")"
+                          Adornment="@(KeyKept && string.IsNullOrEmpty(_key) ? Adornment.End : Adornment.None)" AdornmentIcon="@Icons.Material.Filled.DeleteOutline"
+                          AdornmentAriaLabel="Remove the saved key" OnAdornmentClick="RemoveKeyAsync" />
+        }
+        <MudAutocomplete T="string" @bind-Value="_model" Label="Model" SearchFunc="ModelsAsync" CoerceText="false" CoerceValue="true"
+                         Variant="Variant.Outlined" Margin="Margin.Dense" ResetValueOnEmptyText="true" MaxItems="null" DebounceInterval="150"
+                         HelperText="@(_modelsProblem ?? "Pick one from the list, or type its name.")" />
+        @if (Own)
+        {
+            <MudNumericField T="int?" @bind-Value="_context" Label="Context size, in tokens" Variant="Variant.Outlined" Margin="Margin.Dense" Min="2048" Max="10_000_000"
+                             Step="1024" HelperText="What the server loads the model with. 32,000 or more works best." />
+        }
+        <MudNumericField T="int" @bind-Value="_daily" Label="Tokens per person per day" Variant="Variant.Outlined" Margin="Margin.Dense" Min="1000" Max="1_000_000_000"
+                         Step="100_000" Format="N0" HelperText="Starts over at midnight, UTC. What a provider had cached counts a tenth." />
+        <MudSelect T="Guid" SelectedValues="_excluded" SelectedValuesChanged="@(v => _excluded = v?.ToHashSet() ?? [])" MultiSelection="true" Label="Excluded projects"
+                   Variant="Variant.Outlined" Margin="Margin.Dense" ToStringFunc="ProjectName" Placeholder="None" ShrinkLabel="true"
+                   HelperText="Nothing of these is ever sent to the model.">
+            @foreach (var project in _projects)
+            {
+                <MudSelectItem T="Guid" Value="@project.Id">@project.Name</MudSelectItem>
+            }
+            @foreach (var other in _saved.ExcludedProjectIds.Where(id => _projects.All(p => p.Id != id)))
+            {
+                <MudSelectItem T="Guid" Value="@other">@ProjectName(other)</MudSelectItem>
+            }
+        </MudSelect>
+    </div>
+
+    @if (_saved.KeyProblem is not null)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@_saved.KeyProblem</MudAlert>
+    }
+    else if (_saved.KeyFromEnvironment)
+    {
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-2">The key comes from the server's environment, and is changed there.</MudText>
+    }
+    <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-1">
+        @if (Own)
+        {
+            <text>What people ask, and what is looked up to answer it, is sent to that server.</text>
+        }
+        else
+        {
+            <text>What people ask, and what is looked up to answer it, is sent to @_provider, and charged to the key's account.</text>
+        }
+    </MudText>
+    @if (_provider == AssistantProvider.Anthropic && _model == SuggestedModel)
+    {
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-1">
+            Claude Opus 5.6 only answers organizations that let Anthropic keep requests for 30 days. That is in the Claude Console, under the organization's privacy settings.
+        </MudText>
+    }
+
+    @if (_test is not null)
+    {
+        <MudAlert Severity="@(_test.Works ? Severity.Success : Severity.Error)" Dense="true" Class="my-2">
+            @_test.Message
+            @if (_test.Said is not null)
+            {
+                <div class="assistant-settings__said">@_test.Said</div>
+            }
+        </MudAlert>
+    }
+
+    <div class="d-flex align-center gap-2 mt-2">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Disabled="@(_working is not null || !Changed)" OnClick="SaveAsync">Save</MudButton>
+        <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="@(_working is not null || string.IsNullOrWhiteSpace(_model))" OnClick="TestAsync">
+            @(_working == "test" ? "Asking it something…" : "Test")
+        </MudButton>
+    </div>
+    @if (_usage is { Count: > 0 })
+    {
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mt-3">
+            Last 30 days: @Many(_usage.Sum(u => (long)u.Questions), "question") from @Many(_usage.Select(u => u.UserId).Distinct().LongCount(), "person", "people"),
+            @_usage.Sum(u => u.InputTokens).ToString("N0") tokens read (@_usage.Sum(u => u.CachedTokens).ToString("N0") of them cached) and
+            @_usage.Sum(u => u.OutputTokens).ToString("N0") written.
+        </MudText>
+    }
+}
+
+@code {
+    private const string SuggestedModel = "claude-opus-5-6";
+
+    private AssistantSettingsDto? _saved;
+    private IReadOnlyList<ProjectSummaryDto> _projects = [];
+    private IReadOnlyList<AssistantUsageDto> _usage = [];
+    private AssistantProvider _provider;
+    private string? _address, _key, _model;
+    private int? _context;
+    private int _daily;
+    private HashSet<Guid> _excluded = [];
+    private AssistantTestDto? _test;
+    private string? _working, _error, _modelsProblem;
+    private (string For, List<string> Names)? _models;
+
+    [Parameter]
+    public string ExtensionId { get; set; } = "";
+
+    private AssistantApi Api => new(Client);
+    private bool Own => _provider == AssistantProvider.Compatible;
+
+    /// <summary>Whether the saved key goes with the settings as they are in the form. The server decides it for good.</summary>
+    private bool KeyKept => _saved is { HasKey: true, KeyFromEnvironment: false } && _provider == _saved.Provider &&
+        (!Own || string.Equals(Origin(_address), Origin(_saved.Address), StringComparison.OrdinalIgnoreCase));
+
+    private bool Changed => _saved is not null && (!string.IsNullOrWhiteSpace(_key) || Request() is var now &&
+        ((now.Provider, now.Address ?? "", now.Model ?? "", now.ContextTokens, now.DailyTokens) !=
+         (_saved.Provider, _saved.Address ?? "", _saved.Model, _saved.ContextTokens, _saved.DailyTokens) || !_excluded.SetEquals(_saved.ExcludedProjectIds)));
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var module = await JS.InvokeAsync<IJSObjectReference>("import", new McpApi(Client).Content("assistant.js").ToString());
+            await module.InvokeVoidAsync("ensureStyles", new McpApi(Client).Content("assistant.css").ToString());
+        }
+        catch (JSException)
+        {
+            // It is only less tidy without them.
+        }
+
+        try
+        {
+            _projects = await Client.GetAsync<List<ProjectSummaryDto>>("api/projects");
+            Apply(await Api.SettingsAsync());
+            _usage = await Api.UsageAsync();
+        }
+        catch (Exception e) when (e is SoloApiException or HttpRequestException)
+        {
+            _error = "Couldn't load the Assistant's settings.";
+        }
+    }
+
+    private void Apply(AssistantSettingsDto saved)
+    {
+        _saved = saved;
+        (_provider, _address, _key, _model) = (saved.Provider, saved.Address, null, saved.Model);
+        (_context, _daily, _excluded) = (saved.ContextTokens, saved.DailyTokens, [.. saved.ExcludedProjectIds]);
+        if (_model.Length == 0 && _provider == AssistantProvider.Anthropic)
+        {
+            _model = SuggestedModel;
+        }
+    }
+
+    private void OnProvider(AssistantProvider provider)
+    {
+        if (provider == _provider)
+        {
+            return;
+        }
+
+        // One provider's model and key mean nothing to another.
+        _provider = provider;
+        (_key, _test, _modelsProblem) = (null, null, null);
+        _model = provider == _saved!.Provider && _saved.Model.Length > 0 ? _saved.Model : provider == AssistantProvider.Anthropic ? SuggestedModel : null;
+        _context ??= Own ? 32_768 : null;
+    }
+
+    private SaveAssistantSettingsRequest Request(string? key = null) => new(
+        _provider, Own ? _address?.Trim() : null, key ?? (string.IsNullOrWhiteSpace(_key) ? null : _key.Trim()), _model?.Trim(),
+        Own ? _context : null, _daily, [.. _excluded], _saved!.Version);
+
+    private async Task<IEnumerable<string>> ModelsAsync(string? typed, CancellationToken ct)
+    {
+        var from = $"{_provider} {_address} {_key}";
+        if (_models?.For != from)
+        {
+            if (!Own && !KeyKept && string.IsNullOrWhiteSpace(_key) && !_saved!.KeyFromEnvironment)
+            {
+                _modelsProblem = "Enter the key to see the list, or type the model's name.";
+                StateHasChanged();
+                return [];
+            }
+
+            try
+            {
+                _models = (from, await Api.ModelsAsync(Request()));
+                _modelsProblem = null;
+            }
+            catch (Exception e) when (e is SoloApiException or HttpRequestException)
+            {
+                _modelsProblem = $"Couldn't list the models. {e.Message}";
+            }
+
+            StateHasChanged();
+        }
+
+        // The whole list when it is opened on the one already chosen.
+        return _models is not { } known || known.For != from ? []
+            : string.IsNullOrWhiteSpace(typed) || typed == _model ? known.Names
+            : known.Names.Where(n => n.Contains(typed.Trim(), StringComparison.OrdinalIgnoreCase));
+    }
+
+    private Task SaveAsync() => WorkAsync("save", async () =>
+    {
+        Apply(await Api.SaveSettingsAsync(Request()));
+        _test = null;
+        Snackbar.Add(_saved!.Configured ? "Saved. The Assistant is in the app bar." : "Saved. The Assistant still needs a model, or its key.", Severity.Success);
+    });
+
+    private Task RemoveKeyAsync() => WorkAsync("save", async () =>
+    {
+        Apply(await Api.SaveSettingsAsync(Request(key: "")));
+        Snackbar.Add("The key was removed.", Severity.Success);
+    });
+
+    private Task TestAsync() => WorkAsync("test", async () =>
+    {
+        _test = null;
+        _test = await Api.TestAsync(Request());
+    });
+
+    private async Task WorkAsync(string what, Func<Task> work)
+    {
+        _working = what;
+        try
+        {
+            await work();
+        }
+        catch (SoloApiException e) when (e.StatusCode == HttpStatusCode.Conflict)
+        {
+            Apply(await Api.SettingsAsync());
+            Snackbar.Add("These settings changed elsewhere; they've been reloaded.", Severity.Info);
+        }
+        catch (Exception e) when (e is SoloApiException or HttpRequestException)
+        {
+            Snackbar.Add(e.Message, Severity.Error);
+        }
+        finally
+        {
+            _working = null;
+        }
+    }
+
+    private string ProjectName(Guid id) => _projects.FirstOrDefault(p => p.Id == id)?.Name ?? "A project you aren't in";
+
+    private static string? Origin(string? address) =>
+        Uri.TryCreate(address?.Trim(), UriKind.Absolute, out var uri) ? uri.GetLeftPart(UriPartial.Authority) : null;
+
+    private static string Many(long count, string one, string? many = null) => $"{count:N0} {(count == 1 ? one : many ?? one + "s")}";
+}

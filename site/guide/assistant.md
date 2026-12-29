@@ -1,0 +1,61 @@
+---
+title: Assistant
+lede: Ask what to do next, what blocks a task, or what a design doc says. The Assistant is part of the Solo AI extension.
+---
+
+> The Assistant is part of an extension. Your instance has it only if an administrator installed the `solo-mcp` package and [set up a model](#set-up-the-assistant). See [Themes and extensions](../admin/packages.md).
+{: .note}
+
+## Ask a question
+
+1. Select the face in the app bar.
+2. Type your question.
+3. Press Enter.
+
+The Assistant looks up what it needs and then answers. A line with an icon shows each thing that it looked up. Task numbers in the answer are links.
+
+The Assistant knows which page you are on. On a board, you can ask about "this board".
+
+- To add to your question while the Assistant works, type more and press Enter. The Assistant reads it at its next step.
+- To stop the answer, clear the box and select **Stop**. Solo keeps the part that you have.
+- To start again, select **New chat**.
+- To open an earlier chat, select **History**.
+
+## What the Assistant can do
+
+- It reads the projects, boards, epics, tasks, comments and members that you can read.
+- It reads the text of your design docs, if your instance has the [Design Docs](design-docs.md) extension. It cannot see sketches, images or concept art.
+- It cannot change anything. To let an AI program change your tasks, use [MCP access](mcp.md).
+
+An answer can be wrong. Open the tasks that it names before you act on it.
+
+## Who sees your chats
+
+Only you can open your chats. A super admin can see how many questions each person asked, but not the questions. Solo deletes a chat 90 days after its last message.
+
+Your question, and what the Assistant looks up to answer it, goes to the AI model that your administrator chose.
+
+## Set up the Assistant
+
+You must be a super admin.
+
+1. Open **Admin settings**.
+2. Below **Extensions**, select **Solo AI**.
+3. Select a provider:
+   - **Anthropic** or **OpenAI**. Enter an API key. The provider bills the account of the key.
+   - **Your own server**. Enter the address and the context size of a server that has an OpenAI-compatible API, such as LM Studio or Ollama. The Solo server must be able to connect to it.
+4. Select a model. The model must be able to use tools.
+5. Select **Test**.
+6. Select **Save**.
+
+The Assistant then appears in the app bar. Other people see it when they next load Solo.
+
+> Claude Opus 5.6 answers only when the Anthropic organization lets Anthropic keep requests for 30 days.
+{: .note}
+
+You can also change these settings:
+
+- **Tokens per person per day** limits what each person can use.
+- **Excluded projects** are never sent to the model. The Assistant cannot open them for anyone.
+
+Solo encrypts the key and does not show it again. If you change the provider or the address, enter the key again. To keep the key out of the database, set it in the [configuration](../admin/configuration.md).

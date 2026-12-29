@@ -115,6 +115,8 @@ jobs:
             build/pack-ai-extension.sh
             ":(exclude)extensions/AI/Solo.AI/README.md"
             ":(exclude)extensions/AI/Solo.AI.Client/README.md"
+            ":(exclude)extensions/AI/Solo.AI.Client/js/sandbox"
+            ":(exclude)extensions/AI/Solo.AI.Client/js/test"
           )
 
           # The same, for the Roadmaps package.

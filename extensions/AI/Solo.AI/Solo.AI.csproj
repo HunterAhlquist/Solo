@@ -18,7 +18,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <Version>1.7.0</Version>
+    <Version>1.8.0</Version>
+    <!-- Into bin/, so the tests can stage what the package carries. -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <!-- OpenAI's Responses API is marked experimental in its library, and is the one it says to use. -->
+    <NoWarn>$(NoWarn);OPENAI001;MEAI001;SCME0001</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -40,6 +44,19 @@
          these should reach exactly the people the tools do. Embedding also means
          the packaging script needs no change — the DLL already ships. -->
     <EmbeddedResource Include="Skills\*.md" />
+    <!-- What the Assistant is told before every question. -->
+    <EmbeddedResource Include="Assistant\AssistantPrompt.md" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The Assistant's providers, all three behind IChatClient. None of these is in the host, so the
+         package carries them (see stage_private_assemblies in build/pack-ai-extension.sh).
+
+         Microsoft.Extensions.AI stays at 10.x: 11.x wants newer Microsoft.Extensions.* libraries than a
+         .NET 10 host has, and a library the host has is always the host's. -->
+    <PackageReference Include="Anthropic" Version="13.25.0" />
+    <PackageReference Include="Microsoft.Extensions.AI" Version="10.5.1" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.5.1" />
   </ItemGroup>
 
   <ItemGroup>
