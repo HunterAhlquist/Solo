@@ -157,8 +157,11 @@ nonisolated private struct NewUpload: Encodable, Sendable {
 final class OfflineArt {
     struct Transfer: Equatable {
         var title: String
-        var sending: Bool
+        /// The upload it is, or nil for an original that is being fetched.
+        var upload: UUID?
         var share: Double
+
+        var sending: Bool { upload != nil }
     }
 
     /// The file on its way that was last heard of.
@@ -433,6 +436,7 @@ final class OfflineArt {
         if TakenArts.all(scope).contains(where: { $0.art.current.id == id }) { change.taken = change.basis }
         if let upload = change.upload, change.storedFile == nil {
             let courier = theCourier()
+            if transfer?.upload == upload { transfer = nil }
             Task { [api] in
                 await courier.drop { if case .piece(upload, _) = $0 { true } else { false } }
                 await api.abandonUpload(upload)
@@ -512,11 +516,9 @@ final class OfflineArt {
     private func dropKept() async {
         let kept = Set(changes.filter(isKept).compactMap(\.upload))
         guard !kept.isEmpty else { return }
-        let courier = theCourier()
-        await courier.drop { if case .piece(let upload, _) = $0 { kept.contains(upload) } else { false } }
-        // Nothing more is heard of those. One still on its way has more to say of itself.
-        let sending = await courier.underway().contains { if case .piece = $0 { true } else { false } }
-        if transfer?.sending == true, !sending { transfer = nil }
+        // Nothing more is heard of those. Another on its way says so itself.
+        if let upload = transfer?.upload, kept.contains(upload) { transfer = nil }
+        await theCourier().drop { if case .piece(let upload, _) = $0 { kept.contains(upload) } else { false } }
     }
 
     private func look() async {
@@ -624,7 +626,7 @@ final class OfflineArt {
                     request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
                     try courier.send(part, of: upload.id, number, request)
                 }
-                if transfer?.sending != true { transfer = Transfer(title: change.title, sending: true, share: share(of: change)) }
+                if transfer?.sending != true { transfer = Transfer(title: change.title, upload: upload.id, share: share(of: change)) }
                 return false
             }
             // The instance's own account of what arrived, which has to be this very file.
@@ -695,14 +697,14 @@ final class OfflineArt {
         return min(1, Double(bytes) / Double(max(1, change.size)))
     }
 
-    private func heard(_ news: ArtCourier.News) {
+    func heard(_ news: ArtCourier.News) {
         guard !stopped else { return }
         switch news {
         case .moved(.fetch(let id), let bytes):
             // What is being sent is the more pressing to hear about.
             guard transfer?.sending != true, let vaults else { return }
             guard let file = vaults.vaults.lazy.flatMap({ self.originals($0) }).first(where: { $0.id == id }) else { return }
-            transfer = Transfer(title: file.title, sending: false, share: min(1, Double(bytes) / Double(max(1, file.size))))
+            transfer = Transfer(title: file.title, share: min(1, Double(bytes) / Double(max(1, file.size))))
         case .moved(let errand, let bytes):
             arrived[errand] = bytes
             showSending(errand)
@@ -724,8 +726,10 @@ final class OfflineArt {
     }
 
     private func showSending(_ errand: ArtErrand) {
-        guard case .piece(let upload, _) = errand, let change = changes.first(where: { $0.upload == upload }) else { return }
-        transfer = Transfer(title: change.title, sending: true, share: share(of: change))
+        guard case .piece(let upload, _) = errand, let change = changes.first(where: { $0.upload == upload }),
+              // Said before it was held back, and heard after.
+              !isKept(change) else { return }
+        transfer = Transfer(title: change.title, upload: upload, share: share(of: change))
     }
 
     /// The next step with an upload is only worth asking about once no piece of it is on its way.

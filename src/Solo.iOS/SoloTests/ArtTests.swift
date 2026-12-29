@@ -404,9 +404,13 @@ import ZIPFoundation
         let courier = ArtCourier.of(vaults.art.scope, folder: root.appending(path: "art", directoryHint: .isDirectory))
         for upload in [upload, other] { try courier.send(Data("work".utf8), of: upload, 0, silent.request("PUT", "piece")) }
         await #expect(courier.underway().count == 2)
+        vaults.art.heard(.moved(.piece(upload: upload, number: 0), 2))
+        #expect(vaults.art.transfer?.upload == upload)
         try vaults.changeVault(id, name: "Bible", isClosed: true)
         for _ in 0..<60 where await courier.underway().count > 1 { try await Task.sleep(for: .milliseconds(50)) }
         await #expect(courier.underway() == [.piece(upload: other, number: 0)])
+        vaults.art.heard(.moved(.piece(upload: upload, number: 0), 4))
+        #expect(vaults.art.transfer?.upload != upload, "It isn't on its way any more, though the other is")
         #expect(vaults.syncing, "The instance has not answered yet")
         await courier.drop { _ in true }
     }
