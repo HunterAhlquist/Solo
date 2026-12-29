@@ -72,7 +72,7 @@ Update the server first, and then its extensions. The database is upgraded on th
 
 ### Extensions
 
-#### Solo AI (1.8.0)
+#### Solo AI (1.8.1)
 - **The Assistant**: ask in the app bar what to do next, what blocks a task or what a design doc says. It looks things up in Solo with your own access, says what it looked up, and changes nothing. You can add to a question while it is being answered, or stop the answer. Your chats are yours alone, and are deleted 90 days after their last message. It appears once a super admin gives it a model under **Extensions → Solo AI** in Admin settings: Anthropic or OpenAI with the instance's own API key, or a server of your own that speaks OpenAI's Chat Completions, such as LM Studio or Ollama. There is a daily limit for each person, and projects can be excluded. The key is encrypted at rest, or comes from `Mcp__Assistant__ApiKey`. Requires Solo with contract 1.19.
 - The MCP Server extension is now called **Solo AI**. It updates in place: the package file, the MCP address and everyone's tokens stay as they are.
 - An assistant can read design docs: list a project's notes, search them and read them, with the access of the person whose token it uses. It needs Design Docs 1.8.0, and sees text only, not sketches or concept art.

@@ -150,6 +150,8 @@
     // Of the answer being given.
     private CancellationTokenSource? _stop;
     private TaskCompletionSource _hurry = new();
+    /// <summary>The server has the question, and what is added to it can be sent there.</summary>
+    private bool _taken;
     private bool _allHeard;
     private int _unsaid;
 
@@ -301,6 +303,15 @@
             return;
         }
 
+        // Left before it is gone, and not after: by then something else may have been asked, which is a chat
+        // of its own and has nothing to do with this one.
+        var kept = past.Id == _conversation && !_busy ? _turns.ToList() : null;
+        if (kept is not null)
+        {
+            _conversation = null;
+            _turns.Clear();
+        }
+
         try
         {
             await Api.DeleteAsync(past.Id);
@@ -312,14 +323,20 @@
         {
             _past = null;
             _pastProblem = "That one couldn't be deleted. Go back and try again in a moment.";
+            if (kept is not null && !_busy && _conversation is null && _greeting is null)
+            {
+                _conversation = past.Id;
+                _turns.AddRange(kept);
+            }
+
             return;
         }
 
         _past?.Remove(past);
-        if (past.Id == _conversation)
+        if (past.Id == _conversation && !_busy)
         {
-            _conversation = null;
-            _turns.Clear();
+            // Opened again while it was being deleted.
+            await BeginAsync();
         }
     }
 
@@ -348,13 +365,16 @@
         }
 
         _waiting.Add(text);
+        // Until the server has the question this waits with the rest, which are sent when it has. Asked before
+        // anything else is waited for, or it could be sent both then and here.
+        var taken = _taken;
         await FaceAsync("bottom");
         if (_allHeard)
         {
             // The answer is over and only being said. It says the rest at once, and this is asked next.
             _hurry.TrySetResult();
         }
-        else if (_conversation is not null)
+        else if (taken)
         {
             await SteerAsync(text);
         }
@@ -377,7 +397,7 @@
         while (true)
         {
             _greetings++;
-            (_greeting, _refusal, _heard, _busy, _allHeard, _unsaid) = (null, null, null, true, false, 0);
+            (_greeting, _refusal, _heard, _busy, _taken, _allHeard, _unsaid) = (null, null, null, true, false, false, 0);
             (_stop, _hurry) = (new CancellationTokenSource(), new TaskCompletionSource());
             var asked = AssistantTurn.Asked(text);
             _turns.Add(asked);
@@ -416,7 +436,6 @@
             }
 
             _heard = answer.Note is { } note && end != End.Refused ? $"{answer.Words} {note}" : answer.Words;
-            _busy = false;
             await FaceAsync("mood", "idle");
             var more = string.Join("\n\n", _waiting);
             _waiting.Clear();
@@ -427,6 +446,7 @@
             }
 
             _draft = more.Length > 0 && !Blank ? $"{more}\n\n{_draft}" : more + _draft;
+            _busy = false;
             StateHasChanged();
             return;
         }
@@ -449,7 +469,7 @@
                 _unsaid += next.Type == "text" ? next.Text?.Length ?? 0 : 0;
                 if (next.Type == "started")
                 {
-                    _conversation = next.ConversationId;
+                    (_conversation, _taken) = (next.ConversationId, true);
                     // What was added before there was anything to add it to.
                     foreach (var early in _waiting.ToList())
                     {
