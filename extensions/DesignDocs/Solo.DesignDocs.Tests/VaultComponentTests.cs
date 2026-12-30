@@ -68,11 +68,13 @@ public sealed class VaultComponentTests : ComponentTestBase
         var home=Render<VaultList>(p=>p.Add(x=>x.Project,_project));
         var sidebar=Render<VaultList>(p=>p.Add(x=>x.Project,_project).Add(x=>x.Compact,true));
         home.WaitForAssertion(()=>Assert.Single(home.FindAll(".mud-card")));
-        await home.FindAll("button").Single(b=>b.TextContent.Trim()=="Close").ClickAsync(new MouseEventArgs());
+        // The list draws again once its own refresh is done, which on a slow machine came between a button
+        // being found and being clicked. Nothing is drawn while the renderer is busy with both.
+        await home.InvokeAsync(()=>home.FindAll("button").Single(b=>b.TextContent.Trim()=="Close").ClickAsync(new MouseEventArgs()));
         home.WaitForAssertion(()=>Assert.Empty(home.FindAll(".mud-card")));
         sidebar.WaitForAssertion(()=>Assert.DoesNotContain("Movement",sidebar.Markup));
-        home.Find(".mud-expand-panel-header").Click();
-        await home.FindAll("button").Single(b=>b.TextContent.Trim()=="Reopen").ClickAsync(new MouseEventArgs());
+        await home.InvokeAsync(()=>home.Find(".mud-expand-panel-header").Click());
+        await home.InvokeAsync(()=>home.FindAll("button").Single(b=>b.TextContent.Trim()=="Reopen").ClickAsync(new MouseEventArgs()));
         home.WaitForAssertion(()=>Assert.Single(home.FindAll(".mud-card")));
         sidebar.WaitForAssertion(()=>Assert.Contains("Movement",sidebar.Markup));
         Assert.Equal(new[]{new VaultChange("Movement",true,4),new VaultChange("Movement",false,5)},changes);
