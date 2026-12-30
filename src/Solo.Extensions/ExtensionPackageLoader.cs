@@ -85,7 +85,7 @@ public static partial class ExtensionPackageLoader
                 throw new ExtensionPackageException($"Archive holds more than {MaxEntries} files.");
             }
 
-            var relative = NormalizeEntryPath(entry.FullName)
+            var relative = PackagePath.Normalize(entry.FullName)
                 ?? throw new ExtensionPackageException($"Refusing entry with an unsafe path: '{entry.FullName}'.");
 
             if (entry.Length > MaxEntryBytes)
@@ -102,7 +102,10 @@ public static partial class ExtensionPackageLoader
                     $"Archive expands to more than {MaxTotalBytes / 1024 / 1024} MB.");
             }
 
-            files[relative] = ReadEntry(entry);
+            if (!files.TryAdd(relative, ReadEntry(entry)))
+            {
+                throw new ExtensionPackageException($"Duplicate package path '{relative}'.");
+            }
         }
 
         return Build(files, Path.GetFileName(path));
@@ -120,7 +123,7 @@ public static partial class ExtensionPackageLoader
 
         foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
         {
-            var relative = NormalizeEntryPath(Path.GetRelativePath(root, file));
+            var relative = PackagePath.Normalize(Path.GetRelativePath(root, file));
             if (relative is null)
             {
                 continue;
@@ -133,7 +136,10 @@ public static partial class ExtensionPackageLoader
                 throw new ExtensionPackageException($"Extension directory '{root}' exceeds the package size limits.");
             }
 
-            files[relative] = File.ReadAllBytes(file);
+            if (!files.TryAdd(relative, File.ReadAllBytes(file)))
+            {
+                throw new ExtensionPackageException($"Duplicate package path '{relative}'.");
+            }
         }
 
         return Build(files, new DirectoryInfo(root).Name);
@@ -184,7 +190,7 @@ public static partial class ExtensionPackageLoader
 
     private static void Validate(ExtensionManifest manifest)
     {
-        if (!IdPattern().IsMatch(manifest.Id))
+        if (manifest.Id is null || !IdPattern().IsMatch(manifest.Id))
         {
             throw new ExtensionPackageException(
                 $"\"id\" must be 1-64 characters of a-z, 0-9 and '-'; got '{manifest.Id}'.");
@@ -193,6 +199,12 @@ public static partial class ExtensionPackageLoader
         if (string.IsNullOrWhiteSpace(manifest.Version))
         {
             throw new ExtensionPackageException("\"version\" is required.");
+        }
+
+        // A package must fit its registry row or reconciliation fails for the whole instance.
+        if (manifest.Version.Length > 32 || manifest.Name?.Length > 200 || manifest.Schema?.Length > 64)
+        {
+            throw new ExtensionPackageException("The extension version, name or schema exceeds the registry limits.");
         }
 
         if (manifest.Server is null && manifest.Client is null)
@@ -221,9 +233,11 @@ public static partial class ExtensionPackageLoader
 
         foreach (var nav in manifest.Nav)
         {
-            if (string.IsNullOrWhiteSpace(nav.Route) || !nav.Route.StartsWith('/'))
+            if (string.IsNullOrWhiteSpace(nav.Route) || !nav.Route.StartsWith('/') ||
+                nav.Route.StartsWith("//", StringComparison.Ordinal) || nav.Route.Contains('\\') ||
+                nav.Route.Any(char.IsControl))
             {
-                throw new ExtensionPackageException($"Nav route '{nav.Route}' must start with '/'.");
+                throw new ExtensionPackageException("A nav route must be a local path starting with one '/'.");
             }
 
             if (string.IsNullOrWhiteSpace(nav.Label))
@@ -265,7 +279,7 @@ public static partial class ExtensionPackageLoader
             return null;
         }
 
-        var normalized = NormalizeEntryPath(path);
+        var normalized = PackagePath.Normalize(path);
         if (normalized is null || !files.TryGetValue(normalized, out var bytes))
         {
             throw new ExtensionPackageException($"Manifest names a {kind} assembly '{path}' that is not in the package.");
@@ -278,7 +292,7 @@ public static partial class ExtensionPackageLoader
     private static IReadOnlyDictionary<string, byte[]> Dependencies(
         Dictionary<string, byte[]> files, string folder, string? mainPath)
     {
-        var main = mainPath is null ? null : NormalizeEntryPath(mainPath);
+        var main = mainPath is null ? null : PackagePath.Normalize(mainPath);
         return files
             .Where(f => f.Key.StartsWith(folder, StringComparison.OrdinalIgnoreCase)
                         && f.Key.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
@@ -296,27 +310,6 @@ public static partial class ExtensionPackageLoader
         return buffer;
     }
 
-    private static string? NormalizeEntryPath(string raw)
-    {
-        var path = raw.Replace('\\', '/').TrimStart('/');
-        if (path.Length == 0 || Path.IsPathRooted(path) || path.Contains(':'))
-        {
-            return null;
-        }
-
-        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length == 0 || segments.Any(s => s is "." or ".."))
-        {
-            return null;
-        }
-
-        path = string.Join('/', segments);
-        return SafePathCharacters().IsMatch(path) ? path : null;
-    }
-
-    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,63}$")]
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,63}\z")]
     private static partial Regex IdPattern();
-
-    [GeneratedRegex(@"^[A-Za-z0-9._/-]+$")]
-    private static partial Regex SafePathCharacters();
 }
