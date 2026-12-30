@@ -151,8 +151,33 @@ test('two versions carrying on one upload at once never finish as a mixture', as
     down = false;
     const versions = [text, other];
     const ends = await Promise.allSettled(versions.map(v => at.files.upload(new Blob([v]), { ...options, resume: id })));
-    ends.forEach((end, n) => end.status === 'fulfilled' ? assert.equal(end.value.text, versions[n]) : assert.equal(end.reason.status, 409));
+    // Which of the two is turned away, and where, is a matter of timing: at the
+    // end, for its content (409), or at a piece, once the other has finished
+    // and the upload is gone (404).
+    ends.forEach((end, n) => end.status === 'fulfilled' ? assert.equal(end.value.text, versions[n]) : assert.ok([404, 409].includes(end.reason.status), `${end.reason.status}`));
     assert.ok(ends.some(end => end.status === 'rejected'));
+});
+
+test('a version still sending when the other finishes is turned away, and the file is the other', async () => {
+    const other = text.slice(0, 20) + text.slice(20).toUpperCase();
+    let id, down = true, finished;
+    const finishing = new Promise(resolve => { finished = resolve; });
+    const at = page({ intercept: async (path, request) => {
+        if (down && /pieces.(5|6)$/.test(path)) return new Response(null, { status: 403 });
+        if (path.endsWith('/complete')) finished();
+        // The second version's pieces wait until the first has finished, and
+        // a turn longer, for that answer to have been given.
+        if (!down && path.includes('/pieces/') && /[A-Z]/.test(await request.body.text())) {
+            await finishing;
+            await new Promise(resolve => setTimeout(resolve, 5));
+        }
+    } });
+    await assert.rejects(at.files.upload(blob(), { ...options, onStarted: started => { id = started; } }));
+    down = false;
+    const [first, second] = await Promise.allSettled([text, other].map(v => at.files.upload(new Blob([v]), { ...options, resume: id })));
+    assert.equal(first.value.text, text);
+    assert.equal(second.reason.status, 404);
+    assert.equal(at.stored.get(id).text, text);
 });
 
 test('where nothing can be hashed, resuming sends the whole file again', async () => {
