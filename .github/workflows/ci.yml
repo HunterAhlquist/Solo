@@ -114,6 +114,7 @@ jobs:
           bash build/test-release-baseline.sh
           bash build/test-release-inputs.sh
           bash build/test-verify-on-main.sh
+          bash build/test-expect-extension-packages.sh
           bash build/test-release-gating.sh
           bash build/test-prune-prereleases.sh
           bash build/test-testflight-gate.sh
@@ -341,6 +342,16 @@ jobs:
           pattern: extension-*
           merge-multiple: true
           path: artifacts
+
+      # The download above takes whatever matches its pattern and is content
+      # with less than there should be, and a manifest assembled without a
+      # rebuilt extension's package keeps that extension's entry from the
+      # release before, so the release would look whole while offering the old
+      # version. Runs when nothing was rebuilt too, where it expects no package.
+      - name: Check that every rebuilt extension's package arrived
+        env:
+          CHANGED: ${{ needs.changes.outputs.changed_extensions }}
+        run: bash build/expect-extension-packages.sh artifacts "$CHANGED"
 
       - name: Label agent preview packages
         if: needs.changes.outputs.package_label != ''

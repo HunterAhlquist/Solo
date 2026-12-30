@@ -253,6 +253,12 @@ per line.
   whole feed forward: a feed naming a platform whose installer is missing is
   worse than an unchanged one. Its hand-off artifacts are kept so a re-run can
   recover the installers that did build.
+- A rebuilt extension whose package does not reach the release job fails the
+  release ([build/expect-extension-packages.sh](../build/expect-extension-packages.sh)).
+  Each extension is packed in a job of its own and collected by a name pattern,
+  which is satisfied by fewer artifacts than there should be; without the
+  check the manifest would carry the extension's previous entry forward and
+  the release would look whole while offering the old version.
 - **Nothing is published unless every step that produces it succeeded.** The
   steps from resolving the baseline through the release upload carry no `if:` at
   all, so GitHub's default gating applies and any failure among them stops the
