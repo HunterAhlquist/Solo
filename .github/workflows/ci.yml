@@ -131,6 +131,7 @@ jobs:
           bash build/test-release-channel.sh
           bash build/test-release-baseline.sh
           bash build/test-release-inputs.sh
+          bash build/test-release-first-job.sh
           bash build/test-release-gating.sh
           bash build/test-prune-prereleases.sh
           bash build/test-testflight-gate.sh
