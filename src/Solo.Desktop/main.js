@@ -529,11 +529,72 @@ const HARDENED_WEB_PREFERENCES = {
 // Solo.Client/wwwroot/css/app.css.
 const TITLE_BAR_HEIGHT = 70;
 
-function createInstanceWindow(instance) {
+function createWindowBackdrop(opaqueBackgroundColor, extraGlassArgs = []) {
     const useGlassBackdrop = nativeEffectsEnabled();
     const windowGlass = useGlassBackdrop ? glassModule() : null;
     const useLiquidGlass = windowGlass !== null;
     const useVibrancyFallback = useGlassBackdrop && !useLiquidGlass;
+    return {
+        useGlassBackdrop,
+        windowGlass,
+        useLiquidGlass,
+        useVibrancyFallback,
+        windowOptions: {
+            backgroundColor: useGlassBackdrop ? '#00000000' : opaqueBackgroundColor,
+            transparent: useGlassBackdrop,
+            ...(useVibrancyFallback ? { vibrancy: 'under-window', visualEffectState: 'active' } : {}),
+        },
+        additionalArguments: useGlassBackdrop
+            ? ['--solo-glass-backdrop', ...extraGlassArgs]
+            : undefined,
+    };
+}
+
+function attachWindowBackdrop(win, backdrop, { label = '', clearLiquidGlassOnFailure = false } = {}) {
+    const prefix = label ? `Solo ${label}` : 'Solo';
+    if (backdrop.useGlassBackdrop) {
+        win.setWindowButtonVisibility(true);
+    }
+
+    if (backdrop.useLiquidGlass) {
+        // The package adds one native NSGlassEffectView beneath Chromium. The
+        // renderer class makes only the intended CSS surfaces translucent;
+        // Blazor never needs access to the native module.
+        win.webContents.once('did-finish-load', () => {
+            if (win.isDestroyed()) {
+                return;
+            }
+            try {
+                const viewId = backdrop.windowGlass.addView(win.getNativeWindowHandle());
+                if (viewId < 0) {
+                    throw new Error('the native add-on returned no view');
+                }
+                win.webContents.send('window:glass-backdrop', true);
+                console.log(`${prefix} Liquid Glass enabled (view ${viewId}).`);
+            } catch (err) {
+                if (clearLiquidGlassOnFailure) {
+                    liquidGlass = null;
+                }
+                console.error(`${prefix} Liquid Glass could not be applied; using Electron vibrancy.`, err);
+                try {
+                    win.setVibrancy('under-window');
+                    win.webContents.send('window:glass-backdrop', true);
+                    console.log(`${prefix} glass fallback enabled (Electron vibrancy).`);
+                } catch (fallbackError) {
+                    win.webContents.send('window:glass-backdrop', false);
+                    console.error(`${prefix} could not apply its glass fallback; using opaque renderer surfaces.`, fallbackError);
+                }
+            }
+        });
+    } else if (backdrop.useVibrancyFallback) {
+        console.log(`${prefix} glass fallback enabled (Electron vibrancy).`);
+    }
+}
+
+function createInstanceWindow(instance) {
+    // Both glass arguments are passed at boot so the first paint is already
+    // right; later opacity changes arrive over IPC (sendBackgroundAlpha).
+    const backdrop = createWindowBackdrop('#000000', [`--solo-glass-background-alpha=${settings.backgroundAlpha}`]);
 
     const win = new BrowserWindow({
         width: 1440,
@@ -541,11 +602,7 @@ function createInstanceWindow(instance) {
         minWidth: 900,
         minHeight: 600,
         show: false,
-        backgroundColor: useGlassBackdrop ? '#00000000' : '#000000',
-        transparent: useGlassBackdrop,
-        ...(useVibrancyFallback
-            ? { vibrancy: 'under-window', visualEffectState: 'active' }
-            : {}),
+        ...backdrop.windowOptions,
         title: 'Solo',
         // No OS title bar: the platform's own window controls sit on the app
         // bar instead, the way most Electron apps ship. macOS keeps its inset
@@ -568,16 +625,7 @@ function createInstanceWindow(instance) {
             }),
         webPreferences: {
             preload: path.join(__dirname, 'preload', 'desktop.js'),
-            // Both as arguments so the first paint is already right; later
-            // changes to the opacity arrive over IPC (sendBackgroundAlpha).
-            ...(useGlassBackdrop
-                ? {
-                    additionalArguments: [
-                        '--solo-glass-backdrop',
-                        `--solo-glass-background-alpha=${settings.backgroundAlpha}`,
-                    ],
-                }
-                : {}),
+            ...(backdrop.additionalArguments ? { additionalArguments: backdrop.additionalArguments } : {}),
             ...HARDENED_WEB_PREFERENCES,
         },
     });
@@ -591,39 +639,7 @@ function createInstanceWindow(instance) {
         reconnectPending: false,
     });
 
-    if (useGlassBackdrop) {
-        win.setWindowButtonVisibility(true);
-    }
-
-    if (useLiquidGlass) {
-        // The package adds one native NSGlassEffectView beneath Chromium. The
-        // renderer class supplied above makes only the intended CSS surfaces
-        // translucent; Blazor never needs access to the native module.
-        win.webContents.once('did-finish-load', () => {
-            try {
-                const viewId = windowGlass.addView(win.getNativeWindowHandle());
-                if (viewId < 0) {
-                    throw new Error('the native add-on returned no view');
-                }
-
-                win.webContents.send('window:glass-backdrop', true);
-                console.log(`Solo Liquid Glass enabled (view ${viewId}).`);
-            } catch (err) {
-                liquidGlass = null;
-                console.error('Solo Liquid Glass could not be applied; using Electron vibrancy.', err);
-                try {
-                    win.setVibrancy('under-window');
-                    win.webContents.send('window:glass-backdrop', true);
-                    console.log('Solo glass fallback enabled (Electron vibrancy).');
-                } catch (fallbackError) {
-                    win.webContents.send('window:glass-backdrop', false);
-                    console.error('Solo could not apply its glass fallback; using opaque renderer surfaces.', fallbackError);
-                }
-            }
-        });
-    } else if (useVibrancyFallback) {
-        console.log('Solo glass fallback enabled (Electron vibrancy).');
-    }
+    attachWindowBackdrop(win, backdrop, { clearLiquidGlassOnFailure: true });
 
     win.once('ready-to-show', () => win.show());
     win.on('focus', () => onWindowFocused(win));
@@ -658,6 +674,11 @@ function createInstanceWindow(instance) {
         if (!isLocalUrl(url, windows.get(win).instance)) {
             event.preventDefault();
             openExternally(url);
+        }
+    });
+    win.webContents.on('will-redirect', (event, url) => {
+        if (!isLocalUrl(url, windows.get(win).instance)) {
+            event.preventDefault();
         }
     });
 
@@ -750,10 +771,8 @@ function hostnameOf(url) {
 // a window showing that instance is ever allowed to be showing.
 function isLocalUrl(url, instance) {
     try {
-        const { protocol, hostname, port } = new URL(url);
-        return protocol === 'http:' &&
-            (hostname === 'localhost' || hostname === '127.0.0.1') &&
-            port === String(instance.port);
+        const target = new URL(url);
+        return target.protocol === 'http:' && target.origin === localOrigin(instance);
     } catch {
         return false;
     }
@@ -875,10 +894,7 @@ function openSettingsWindow() {
         return;
     }
 
-    const useGlassBackdrop = nativeEffectsEnabled();
-    const settingsLiquidGlass = useGlassBackdrop ? glassModule() : null;
-    const useLiquidGlass = settingsLiquidGlass !== null;
-    const useVibrancyFallback = useGlassBackdrop && !useLiquidGlass;
+    const backdrop = createWindowBackdrop(nativeTheme.shouldUseDarkColors ? '#000000' : '#f7f4ee');
 
     settingsWindow = new BrowserWindow({
         width: 520,
@@ -887,14 +903,8 @@ function openSettingsWindow() {
         minimizable: false,
         fullscreenable: false,
         show: false,
-        backgroundColor: useGlassBackdrop
-            ? '#00000000'
-            : nativeTheme.shouldUseDarkColors ? '#000000' : '#f7f4ee',
-        transparent: useGlassBackdrop,
-        ...(useVibrancyFallback
-            ? { vibrancy: 'under-window', visualEffectState: 'active' }
-            : {}),
-        ...(useGlassBackdrop
+        ...backdrop.windowOptions,
+        ...(backdrop.useGlassBackdrop
             ? {
                 titleBarStyle: 'hiddenInset',
                 trafficLightPosition: { x: 18, y: 20 },
@@ -906,39 +916,12 @@ function openSettingsWindow() {
         // would be the very window that removing an instance closes.
         webPreferences: {
             preload: path.join(__dirname, 'preload', 'settings.js'),
-            ...(useGlassBackdrop ? { additionalArguments: ['--solo-glass-backdrop'] } : {}),
+            ...(backdrop.additionalArguments ? { additionalArguments: backdrop.additionalArguments } : {}),
             ...HARDENED_WEB_PREFERENCES,
         },
     });
 
-    if (useGlassBackdrop) {
-        settingsWindow.setWindowButtonVisibility(true);
-    }
-
-    if (useLiquidGlass) {
-        settingsWindow.webContents.once('did-finish-load', () => {
-            try {
-                const viewId = settingsLiquidGlass.addView(settingsWindow.getNativeWindowHandle());
-                if (viewId < 0) {
-                    throw new Error('the native add-on returned no view');
-                }
-                settingsWindow.webContents.send('window:glass-backdrop', true);
-                console.log(`Solo settings Liquid Glass enabled (view ${viewId}).`);
-            } catch (err) {
-                console.error('Solo settings Liquid Glass could not be applied; using Electron vibrancy.', err);
-                try {
-                    settingsWindow?.setVibrancy('under-window');
-                    settingsWindow?.webContents.send('window:glass-backdrop', true);
-                    console.log('Solo settings glass fallback enabled (Electron vibrancy).');
-                } catch (fallbackError) {
-                    settingsWindow?.webContents.send('window:glass-backdrop', false);
-                    console.error('Solo settings could not apply its glass fallback.', fallbackError);
-                }
-            }
-        });
-    } else if (useVibrancyFallback) {
-        console.log('Solo settings glass fallback enabled (Electron vibrancy).');
-    }
+    attachWindowBackdrop(settingsWindow, backdrop, { label: 'settings' });
 
     settingsWindow.once('ready-to-show', () => settingsWindow.show());
     settingsWindow.on('closed', () => {
@@ -1084,23 +1067,34 @@ async function removeInstance(instance) {
     refreshInstanceViews();
 }
 
+function fromMainFrame(event, win) {
+    return Boolean(win)
+        && event.sender === win.webContents
+        && event.senderFrame != null
+        && event.senderFrame === win.webContents.mainFrame;
+}
+
 function registerIpc() {
     registerAboutIpc();
 
     // The settings page's handlers change what the app is connected to and
-    // signed in to, so they answer the settings window and nothing else — an
-    // instance window renders other people's markdown.
+    // signed in to, so they answer the settings window's main frame and nothing
+    // else — an instance window renders other people's markdown.
     const handleSettings = (channel, handler) => ipcMain.handle(channel, (event, ...args) => {
-        if (!settingsWindow || event.sender !== settingsWindow.webContents) {
+        if (!fromMainFrame(event, settingsWindow)) {
             throw new Error(`${channel} is only available to the settings window.`);
         }
         return handler(...args);
     });
 
-    // The window an instance page's message came from, if it is one.
+    // A window can switch instances while the previous page still has IPC queued.
     const instanceWindowOf = event => {
         const win = BrowserWindow.fromWebContents(event.sender);
-        return win && windows.has(win) ? win : null;
+        const instance = windows.get(win)?.instance;
+        if (!instance || !fromMainFrame(event, win) || !isLocalUrl(event.senderFrame.url, instance)) {
+            return null;
+        }
+        return win;
     };
     const instanceOf = event => windows.get(instanceWindowOf(event))?.instance ?? null;
 
@@ -1122,7 +1116,7 @@ function registerIpc() {
     // Nothing is stored until it is let go (below); closing the window puts
     // the saved value back (see openSettingsWindow).
     ipcMain.on('settings:preview-background-alpha', (event, alpha) => {
-        if (settingsWindow && event.sender === settingsWindow.webContents) {
+        if (fromMainFrame(event, settingsWindow)) {
             sendBackgroundAlpha(settingsStore.normalizeBackgroundAlpha(alpha));
         }
     });

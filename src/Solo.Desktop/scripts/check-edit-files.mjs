@@ -179,6 +179,8 @@ try {
     await wait(50);
     events = [];
     await assert.rejects(edits.beside('one', boss.id, '../edits.json', true));
+    await assert.rejects(edits.beside('one', boss.id, '..', true));
+    await assert.rejects(edits.beside('one', boss.id, '.', true));
     await edits.beside('one', boss.id, 'Boss.af', true);
     change = await next();
     assert.deepEqual([change.name, change.changed.hash], ['Boss.af', hash('affinity')]);
@@ -289,6 +291,15 @@ try {
     assert.deepEqual(recorded(), []);
     assert.deepEqual(await edits.list('one'), []);
     assert.ok(!fs.existsSync(folder));
+    edits.close();
+    fs.writeFileSync(path.join(root, 'edits.json'), JSON.stringify([
+        { id: '11111111-1111-4111-8111-111111111111', instanceId: 'one', name: '..', tag: '', sent: 'x' },
+        { id: '22222222-2222-4222-8222-222222222222', instanceId: 'one', name: '.', tag: '', sent: 'x' },
+        { id: '33333333-3333-4333-8333-333333333333', instanceId: 'one', name: 'sub/a.psd', tag: '', sent: 'x' },
+    ]));
+    edits = start();
+    await edits.ready;
+    assert.deepEqual([...edits.edits.keys()], [], 'Invalid names in edits.json must be ignored');
     edits.close();
     console.log('PASS: files open in other apps are limited to art, noticed once and whole however they are saved, kept until sent, and private to their instance.');
 } finally {
