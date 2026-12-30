@@ -32,21 +32,18 @@
 // entry, which is what the release job holds: only the extensions that changed
 // were downloaded into it. `--fragment` adds a prepared entry — the server's,
 // or the desktop's from build/updater-feed.mjs.
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
-import path from 'node:path';
+import { inflateRawSync } from 'node:zlib';
+import { releaseAsset, releaseDirectory, sha512 } from './release-asset.mjs';
+
+// Same ceiling as ExtensionPackageLoader. Only extension.json needs to be expanded here.
+const maxPackageBytes = 64 * 1024 * 1024;
+const maxManifestBytes = 1024 * 1024;
 
 export const SCHEMA = 1;
 
 async function readJson(file) {
     return JSON.parse(await fs.readFile(file, 'utf8'));
-}
-
-async function sha512(file) {
-    const hash = createHash('sha512');
-    for await (const chunk of createReadStream(file)) hash.update(chunk);
-    return hash.digest('base64');
 }
 
 // Merges a fragment over a baseline. `server`, `desktop` and `contract` are
@@ -72,10 +69,11 @@ export function merge(baseline, fragment) {
 // workflow. Keeping the compatibility ranges here lets an updater refuse an
 // extension version the running server could not load.
 export async function describeExtensions({ dir, tag, base, names }) {
+    const baseUrl = releaseDirectory(base);
     const entries = [];
     for (const name of names) {
-        const file = path.join(dir, name);
-        const { size } = await fs.stat(file);
+        const { file, size, url } = await releaseAsset(dir, name, baseUrl);
+        if (size > maxPackageBytes) throw new Error(`${name} exceeds the extension package limit.`);
         const manifest = await readZipEntry(file, 'extension.json');
         const { id, version, soloApiVersion, soloClientVersion } = JSON.parse(manifest);
         entries.push({
@@ -83,7 +81,7 @@ export async function describeExtensions({ dir, tag, base, names }) {
             version,
             release: tag,
             asset: name,
-            url: new URL(name, base.endsWith('/') ? base : `${base}/`).href,
+            url,
             size,
             sha512: await sha512(file),
             ...(soloApiVersion ? { soloApiVersion } : {}),
@@ -116,9 +114,12 @@ async function readZipEntry(file, wanted) {
             const localExtraLength = buffer.readUInt16LE(localOffset + 28);
             const start = localOffset + 30 + localNameLength + localExtraLength;
             const data = buffer.subarray(start, start + compressed);
-            if (method === 0) return data.toString('utf8');
-            const { inflateRawSync } = await import('node:zlib');
-            return inflateRawSync(data).toString('utf8');
+            const expected = buffer.readUInt32LE(offset + 24);
+            if (expected > maxManifestBytes) throw new Error(`${wanted} exceeds the manifest size limit.`);
+            if (method !== 0 && method !== 8) throw new Error(`Unsupported compression for ${wanted}.`);
+            const bytes = method === 0 ? data : inflateRawSync(data, { maxOutputLength: maxManifestBytes });
+            if (bytes.length !== expected) throw new Error(`Invalid size for ${wanted}.`);
+            return bytes.toString('utf8');
         }
         offset += 46 + nameLength + extraLength + commentLength;
     }
@@ -139,17 +140,19 @@ async function main(argv) {
     // The baseline is the manifest already on this release if the other
     // workflow got here first, else the previous release's, else nothing. The
     // caller resolves which, and passes an absent path for a first release.
-    let manifest = args.baseline
-        ? await readJson(args.baseline).catch(() => ({}))
-        : {};
+    let manifest = args.baseline ? await readJson(args.baseline) : {};
     for (const fragment of args.fragment) {
         manifest = merge(manifest, await readJson(fragment));
     }
 
     if (args.packages) {
         if (!args.base) throw new Error('--packages needs --base to build each download URL.');
-        const names = (await fs.readdir(args.packages).catch(() => []))
-            .filter(name => name.startsWith('solo-') && name.endsWith('.zip')).sort();
+        // A server-only build may have no artifacts directory.
+        const files = await fs.readdir(args.packages).catch(error => {
+            if (error.code === 'ENOENT') return [];
+            throw error;
+        });
+        const names = files.filter(name => name.startsWith('solo-') && name.endsWith('.zip')).sort();
         if (names.length > 0) {
             manifest = merge(manifest, {
                 extensions: await describeExtensions({ dir: args.packages, tag: args.tag, base: args.base, names }),

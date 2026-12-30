@@ -3,48 +3,25 @@ using Solo.Shared;
 namespace Solo.Extensibility;
 
 /// <summary>
-/// A hook on a core write path. Registered in DI by the extension; dispatched
-/// by the host around any action carrying a matching <c>[SoloOperation]</c>.
+/// Intercepts core write actions marked with <c>[SoloOperation]</c>.
+/// Before hooks may veto or mutate bound arguments; After hooks run post-commit and cannot fail the operation.
 /// </summary>
-/// <remarks>
-/// <para>Deliberately not a C# <c>event</c>. A multicast delegate returning
-/// <see cref="ValueTask"/> only surfaces the last handler's task, so awaiting it
-/// fire-and-forgets every other subscriber; the first handler to throw abandons
-/// the rest of the invocation list; there is no ordering control; and handlers
-/// get no DI scope, which they need for a scoped DbContext.</para>
-///
-/// <para>The asymmetry between the two halves is the safety story: Before may
-/// veto and mutate, After may not fail the operation.</para>
-/// </remarks>
 public interface ISoloOperationHook
 {
-    /// <summary>
-    /// Operations this hook runs on. Must be a subset of the manifest's
-    /// <c>hooks</c> list — the host drops anything not declared there, so the
-    /// admin page's "which extensions sit on this path" is never a lie.
-    /// </summary>
+    /// <summary>Operations this hook handles; must be declared in the manifest's <c>hooks</c> list.</summary>
     IReadOnlySet<string> Operations { get; }
 
-    /// <summary>Ascending. Ties break by extension id, so ordering is stable across restarts.</summary>
+    /// <summary>Execution order (ascending; ties break by extension id).</summary>
     int Order => 0;
 
-    /// <summary>
-    /// Runs after authorization and model binding, before the action body.
-    /// May reject, and may mutate <see cref="OperationContext.Arguments"/>.
-    /// </summary>
+    /// <summary>Runs after authorization and model binding, before the action body.</summary>
     ValueTask<HookOutcome> OnBeforeAsync(OperationContext context, CancellationToken ct);
 
-    /// <summary>
-    /// Runs after the action produced a result. Cannot fail the operation: the
-    /// core write has already committed and already broadcast by this point.
-    /// </summary>
+    /// <summary>Runs after the action produces a result; cannot fail the committed operation.</summary>
     ValueTask OnAfterAsync(OperationResult result, CancellationToken ct) => ValueTask.CompletedTask;
 }
 
-/// <summary>
-/// A Before hook's verdict. Structured rather than exception-driven so a
-/// rejection reaches the caller as ProblemDetails instead of a 500.
-/// </summary>
+/// <summary>Before-hook verdict returned as <see cref="Proceed"/> or a ProblemDetails <see cref="Reject"/>.</summary>
 public abstract record HookOutcome
 {
     private HookOutcome() { }

@@ -3,15 +3,9 @@ using Solo.Shared;
 namespace Solo.Extensibility;
 
 /// <summary>
-/// Notification of a committed change. No veto — that is what
-/// <see cref="ISoloOperationHook"/> is for.
+/// Post-commit, best-effort handler for core domain events (cannot veto; use
+/// <see cref="ISoloOperationHook"/> to intercept writes). Failures are logged and isolated.
 /// </summary>
-/// <remarks>
-/// Dispatched after commit and out of band, each handler wrapped and timed out,
-/// failures logged and never propagated: an extension must not be able to 500 a
-/// core write. Delivery is in-process and best-effort — there is no outbox, so a
-/// handler that must never miss an event is not something this can promise.
-/// </remarks>
 public interface ISoloEventHandler
 {
     /// <summary>Entity types this handler wants, from <c>Solo.Shared.Hubs.EntityTypes</c>. Empty means all.</summary>
