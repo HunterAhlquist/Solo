@@ -42,7 +42,8 @@ export class ArtStore extends DeviceStore {
                 t.files.put({...next,key:this.key(id)});
             });row=next;
         };
-        for(let failures=0;;){
+        let failures=0;
+        while(true){
             signal?.throwIfAborted();
             if(row.size!==null&&row.held*PIECE>=row.size){await save([],true);return;}
             const response=await files.open(id,{offset:row.held*PIECE,signal});
@@ -51,7 +52,7 @@ export class ArtStore extends DeviceStore {
                 row={...row,type:response.headers.get('Content-Type')??'',size:response.status===206?Number(response.headers.get('Content-Range')?.split('/')[1]):Number(response.headers.get('Content-Length'))};
                 if(!Number.isFinite(row.size)||row.size<=0)throw new Error('The instance sent a file of unknown size.');
                 const reader=response.body.getReader();let chunks=[],length=0;
-                for(;;){
+                while(true){
                     const {done,value}=await reader.read();if(done)break;
                     for(let at=0;at<value.length;){
                         const part=value.slice(at,at+PIECE-length);chunks.push(part);length+=part.length;at+=part.length;
