@@ -383,15 +383,20 @@ jobs:
           ' "$VERSION" "$TAG" "$IMAGE" "$contract" > server.json
           cat server.json
 
+      # --sources and --names say which extensions the repository holds now.
+      # The entry of one that was deleted would otherwise be carried forward
+      # for good: nothing rebuilds it, so nothing ever replaces or removes it.
       - name: Assemble the release manifest
         env:
           VERSION: ${{ needs.changes.outputs.version }}
           PRERELEASE: ${{ needs.changes.outputs.prerelease }}
           BASELINE: ${{ steps.baseline.outputs.path }}
+          EXTENSIONS: ${{ needs.changes.outputs.extensions }}
         run: |
           set -euo pipefail
           args=(--out release-manifest.json --tag "$TAG" --version "$VERSION" --prerelease "$PRERELEASE"
                 --packages artifacts
+                --sources extensions --names "$EXTENSIONS"
                 --base "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG}/")
           if [ -n "$BASELINE" ]; then args+=(--baseline "$BASELINE"); fi
           if [ -f server.json ]; then args+=(--fragment server.json); fi
