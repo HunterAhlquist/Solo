@@ -1,0 +1,13 @@
+<Project>
+
+  <!-- The test plugin stands in for a third-party extension: it builds from
+       the contract packages through its own nuget.config.
+       So the versions stay on each PackageReference, and this file keeps the
+       repository's central versions (Directory.Packages.props at the root)
+       from applying when a project here is opened where it stands. -->
+
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+</Project>

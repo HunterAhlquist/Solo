@@ -52,7 +52,7 @@ cp content/* pkg/content/
 
 An extension from the [project template](template.md#make-the-package) has a `pack.proj` file that does these steps: `dotnet build pack.proj`.
 
-Keep the version in the manifest equal to the version of your two projects. The scripts for the bundled extensions, such as [`build/pack-ai-extension.sh`](https://github.com/HunterAhlquist/Solo/blob/main/build/pack-ai-extension.sh), stop when these versions are different.
+Keep the version in the manifest equal to the version of your two projects. The simplest way is to write it only in the manifest and give it to the build, as `pack.proj` does with `-p:Version`. The bundled extensions read it from the manifest in [`extensions/Directory.Build.props`](https://github.com/HunterAhlquist/Solo/blob/main/extensions/Directory.Build.props), and [`build/pack-extension.sh`](https://github.com/HunterAhlquist/Solo/blob/main/build/pack-extension.sh) packs them.
 
 ## Install
 

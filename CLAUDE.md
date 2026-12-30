@@ -17,7 +17,14 @@ src/Solo.iOS            native SwiftUI client for iPhone, iPad and Mac, with its
                         app, `v*` to the store app; and release-desktop.yml attaches the Mac
                         build to the release as a notarized .dmg
 tests/                  Solo.Data.Tests, Solo.Api.Tests, Solo.Client.Tests, plus the harnesses
-                        (Solo.Api.Testing, Solo.Client.Testing) and the fixture extension
+                        (Solo.Api.Testing, Solo.Client.Testing), the fixture extension, and
+                        Solo.Extension.PackageCheck, which build/pack-extension.sh runs on
+                        every package it makes; client-scripts tests the client's JavaScript
+                        under Node
+build/                  packaging and release scripts, each with its `test-*` beside it; the ones
+                        that sign and upload the Apple builds are in build/apple/
+docs/                   releases, prereleases, updates and the extension recipe; docs/plans/ holds the
+                        design records, which say why and are not instructions
 extensions/AI           an EXTENSION, not core — the MCP server; the reference example (Solo.AI.slnx)
 extensions/Roadmap      an EXTENSION, not core — timelines; uses every 1.3–1.6 seam (Solo.Roadmap.slnx)
 samples/HelloExtension  an EXTENSION built from the NuGet contract packages alone (not in Solo.slnx)
@@ -29,11 +36,13 @@ site/                   the documentation site (Jekyll, published by GitHub Page
 
 A `v<version>` tag releases the whole train — server image, desktop installers, changed extension packages — as one GitHub release, and only rebuilds the components whose inputs changed since the previous `v*` tag. The release's `release-manifest.json` is what the updaters read; `docs/releases.md` explains the parts that are easy to break, and `docs/updates.md` the three updaters that consume it (server indicator, electron-updater, in-place extension updates). Pushing a `v*` tag publishes a GHCR image and a public release, so never push one unasked. The retired `server-v*` and `desktop-v*` series are rejected by `build/release-channel.sh`.
 
-`Solo.Extensibility` and `Solo.Shared` are also published as the NuGet packages `HunterAhlquist.Solo.Extensibility` / `HunterAhlquist.Solo.Shared`. Their version is the contract version: bump `build/contract-package.props` together with `ContractVersion.Current` (a test enforces it) and the `HunterAhlquist.Solo.*` references in the sample, in `extensions/` and in `templates/content/` (`build/pack-contract.sh` enforces that). Pushing an `sdk-v<version>` tag publishes them to nuget.org (`.github/workflows/release-sdk.yml`); that is permanent, so never push one unasked.
+`Solo.Extensibility` and `Solo.Shared` are also published as the NuGet packages `HunterAhlquist.Solo.Extensibility` / `HunterAhlquist.Solo.Shared`. Their version is the contract version: bump `build/contract-package.props` together with `ContractVersion.Current` (a test enforces it) and the `HunterAhlquist.Solo.*` references in the sample, in `extensions/Directory.Packages.props` and in `templates/content/` (`build/pack-contract.sh` enforces that). Pushing an `sdk-v<version>` tag publishes them to nuget.org (`.github/workflows/release-sdk.yml`); that is permanent, so never push one unasked.
 
 `templates/` is published as `HunterAhlquist.Solo.Templates`, the `dotnet new` / Visual Studio / Rider template for a new extension. Its version is its own, in `templates/Solo.Templates.csproj`, but its major.minor has to be the contract's. `build/pack-templates.sh` (after `build/pack-contract.sh`) packs it and builds an extension from each combination of its options; run it after changing anything under `templates/`. The template's sources use `SoloExtension-CSharp` where a project name goes and `SoloExtension_CSharp` where a namespace goes — the engine replaces them separately, so don't "fix" one into the other. A `templates-v<version>` tag publishes it through the same workflow, and is just as permanent.
 
-Build and test core: `dotnet build Solo.slnx` / `dotnet test Solo.slnx`. An extension: `build/pack-contract.sh` first — its output in `artifacts/nuget` is the only source `extensions/nuget.config` allows for the contract packages, published copies on nuget.org included — then `dotnet test extensions/AI/Solo.AI.slnx`. Run the script again after changing the contract. Integration tests need Docker (Testcontainers Postgres). To run and drive the app locally, use the `verify` skill.
+Package versions are central: `Directory.Packages.props` for core and the extensions, `tests/TestPackages.props` for what only tests use, and `extensions/Directory.Packages.props` for the contract and what only an extension uses. A `PackageReference` in those projects carries no version. `samples/`, `templates/` and `src/Solo.iOS/Spikes/NativeKit` opt out and keep theirs inline, since they have to build outside this repository. An extension's own version is written once, in its `extension.json`.
+
+Build and test core: `dotnet build Solo.slnx` / `dotnet test Solo.slnx`. The scripts under `build/` and the client's JavaScript have tests of their own: `build/test.sh` runs them all and finds them by name (`build/test-*.sh`, `build/test-*.mjs`, `tests/client-scripts/*.test.mjs`), so a new script gets a test beside it and nothing else needs listing. An extension: `build/pack-contract.sh` first — its output in `artifacts/nuget` is the only source `extensions/nuget.config` allows for the contract packages, published copies on nuget.org included — then `dotnet test extensions/AI/Solo.AI.slnx`. Run the script again after changing the contract. `build/pack-extension.sh <Name>` builds an extension's installable package; Design Docs needs it run before its tests. Integration tests need Docker (Testcontainers Postgres). To run and drive the app locally, use the `verify` skill.
 
 ---
 
@@ -52,7 +61,7 @@ Build and test core: `dotnet build Solo.slnx` / `dotnet test Solo.slnx`. An exte
 
 ## If you are building an extension, read this first
 
-**Read [docs/writing-extensions.md](docs/writing-extensions.md) before writing code.** It is the authoring recipe; [docs/extension-plan.md](docs/extension-plan.md) is the design record explaining *why* the system is shaped this way, and is not what you need in order to build one.
+**Read [docs/writing-extensions.md](docs/writing-extensions.md) before writing code.** It is the authoring recipe, and its last section says which page under `site/extensions/` documents each seam; [docs/plans/extension-plan.md](docs/plans/extension-plan.md) is the design record explaining *why* the system is shaped this way, and is not what you need in order to build one.
 
 The one rule that catches the common failure:
 

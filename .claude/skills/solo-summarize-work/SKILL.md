@@ -1,1 +1,1 @@
-../../../extensions/Mcp/Solo.Mcp/Skills/solo-summarize-work.md
+../../../extensions/AI/Solo.AI/Skills/solo-summarize-work.md
