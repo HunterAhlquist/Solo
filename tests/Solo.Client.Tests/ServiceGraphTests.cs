@@ -8,6 +8,7 @@ using Solo.Client.Auth;
 using Solo.Client.Realtime;
 using Solo.Client.State;
 using Solo.Shared.Dtos;
+using Solo.Shared.Extensibility;
 
 namespace Solo.Client.Tests;
 
@@ -36,6 +37,28 @@ public class ServiceGraphTests
         services.AddSingleton<ISnackbar, StubSnackbar>();
         services.AddScoped<IDialogService, DialogService>();
         return services;
+    }
+
+    [Theory]
+    [InlineData("https://other.test/api/projects")]
+    [InlineData("//other.test/api/projects")]
+    [InlineData("http://solo.test/api/projects")]
+    [InlineData("https://solo.test:8443/api/projects")]
+    [InlineData("https://other@solo.test/api/projects")]
+    public async Task Extension_requests_are_restricted_to_the_instance_origin(string path)
+    {
+        var transport = new StubHttp().RespondJson(Array.Empty<string>());
+        var services = SoloServices("google");
+        services.AddHttpClient<ApiClient>().ConfigurePrimaryHttpMessageHandler(() => transport);
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var api = scope.ServiceProvider.GetRequiredService<ISoloClientApi>();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => api.GetBytesAsync(path));
+        Assert.Empty(transport.Requests);
+
+        await api.GetBytesAsync("https://SOLO.test:443/api/projects");
+        Assert.Single(transport.Requests);
     }
 
     [Fact]

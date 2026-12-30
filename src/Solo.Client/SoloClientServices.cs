@@ -51,18 +51,21 @@ public static class SoloClientServices
         services.AddScoped<GoogleIdentityService>();
         services.AddScoped<IdTokenProvider>();
         services.AddScoped<BrowserCredential>();
+        services.AddTransient<InstanceRequestHandler>();
         services.AddScoped<IdTokenMessageHandler>();
         services.AddScoped<OfflineCache>();
         services.AddScoped<OfflineCacheHandler>();
 
         services.AddHttpClient<ApiClient>(client => client.BaseAddress = instance.BaseAddress)
+            .AddHttpMessageHandler<InstanceRequestHandler>()
             .AddHttpMessageHandler<OfflineCacheHandler>()
             .AddHttpMessageHandler<IdTokenMessageHandler>();
         // What an extension's client assembly injects to call its own endpoints.
         // Forwarded to ApiClient rather than given its own HttpClient, so an
         // extension shares the app's credential and cannot authenticate differently.
         services.AddScoped<ISoloClientApi>(sp => sp.GetRequiredService<ApiClient>());
-        services.AddHttpClient<SetupClient>(client => client.BaseAddress = instance.BaseAddress);
+        services.AddHttpClient<SetupClient>(client => client.BaseAddress = instance.BaseAddress)
+            .AddHttpMessageHandler<InstanceRequestHandler>();
         // A third, bare and short-fused, for polling the instance back up after
         // a restart: a poll stuck behind a proxy waiting on a dead upstream
         // would otherwise hold the next one off for the default 100 seconds.
