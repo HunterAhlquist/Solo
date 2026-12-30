@@ -81,6 +81,22 @@ jobs:
             bash build/release-inputs.sh "${PREVIOUS}" >> "$GITHUB_OUTPUT"
           fi
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # A package below the version the previous release published is one no
+      # server would be offered. The release job refuses it when it assembles
+      # the manifest, but that is after the image has been pushed, which would
+      # leave a release half made. Asked here, in the job every other job waits
+      # for, a tag with this fault publishes nothing; and asked on pull
+      # requests, the fault does not reach main to be tagged.
+      - name: Check that no extension's version went down
+        env:
+          PREVIOUS: ${{ steps.diff.outputs.previous }}
+          EXTENSIONS: ${{ steps.diff.outputs.extensions }}
+        run: node build/extension-versions.mjs "$PREVIOUS" "$EXTENSIONS"
+
   # Three sets of jobs that run side by side, since none needs another's
   # output and one after another their test runs take most of ten minutes:
   # core, the SDK (the contract packages and the templates), and one job per
@@ -302,9 +318,15 @@ jobs:
     # lets a train that changed nothing on the server still publish the release
     # and carry its manifest forward. A changed server must have published to
     # GHCR successfully before its release is created.
+    #
+    # `always()` also lets it past a first job that failed, and that job's
+    # outputs up to the step that failed are still there to satisfy the rest of
+    # this. So its result is asked for by name: a tag the first job refused
+    # publishes nothing.
     if: >-
       always() &&
       github.event_name == 'push' &&
+      needs.changes.result == 'success' &&
       needs.changes.outputs.version != '' &&
       (needs.core.result == 'success' || needs.core.result == 'skipped') &&
       (needs.sdk.result == 'success' || needs.sdk.result == 'skipped') &&
