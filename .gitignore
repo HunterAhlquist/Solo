@@ -92,3 +92,6 @@ extensions/DesignDocs/Solo.DesignDocs/Drawing/Generated/
 extensions/AI/Solo.AI.Client/js/node_modules/
 extensions/AI/Solo.AI/content/*.js
 extensions/AI/Solo.AI/content/THIRD-PARTY-LICENSES.txt
+
+# Obsidian: the open panes and cursor of whoever last had the vault open.
+docs/.obsidian/workspace.json

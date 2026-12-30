@@ -1,1 +1,1 @@
-../../../extensions/Mcp/Solo.Mcp/Skills/solo-recent-work.md
+../../../extensions/AI/Solo.AI/Skills/solo-recent-work.md
