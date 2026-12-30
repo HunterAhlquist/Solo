@@ -28,20 +28,22 @@ public sealed class SetupAccount
         $"Set it to a random value of at least {MinimumPasswordLength} characters "
         + "(openssl rand -base64 32 makes one) and restart.";
 
-    private readonly string _username;
-    private readonly string _password;
+    private readonly byte[] _usernameHash;
+    private readonly byte[] _passwordHash;
 
     public SetupAccount(IConfiguration config)
     {
-        _username = config["Setup:Username"] ?? "";
-        _password = config["Setup:Password"] ?? "";
+        var username = config["Setup:Username"] ?? "";
+        var password = config["Setup:Password"] ?? "";
+        _usernameHash = SHA256.HashData(Encoding.UTF8.GetBytes(username));
+        _passwordHash = SHA256.HashData(Encoding.UTF8.GetBytes(password));
         // Named the way an operator sets them: compose environment variables.
         DisabledReason =
-            string.IsNullOrWhiteSpace(_username) ? "Setup__Username is not set. Set it and restart."
-            : string.IsNullOrWhiteSpace(_password) ? $"Setup__Password is not set. {Remedy}"
-            : _password.StartsWith(PlaceholderPrefix, StringComparison.OrdinalIgnoreCase)
+            string.IsNullOrWhiteSpace(username) ? "Setup__Username is not set. Set it and restart."
+            : string.IsNullOrWhiteSpace(password) ? $"Setup__Password is not set. {Remedy}"
+            : password.StartsWith(PlaceholderPrefix, StringComparison.OrdinalIgnoreCase)
                 ? $"Setup__Password is still the template's {PlaceholderPrefix} placeholder. {Remedy}"
-            : _password.Length < MinimumPasswordLength
+            : password.Length < MinimumPasswordLength
                 ? $"Setup__Password is shorter than {MinimumPasswordLength} characters. {Remedy}"
             : null;
     }
@@ -52,11 +54,24 @@ public sealed class SetupAccount
     /// </summary>
     public string? DisabledReason { get; }
 
-    public bool Accepts(string username, string password) =>
-        DisabledReason is null
-        && FixedTimeEquals(username, _username)
-        && FixedTimeEquals(password, _password);
+    public bool Accepts(string? username, string? password)
+    {
+        if (username is null || password is null)
+        {
+            return false;
+        }
 
-    private static bool FixedTimeEquals(string a, string b) =>
-        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
+        // Fixed-size digest comparison avoids leaking configured credential lengths,
+        // and non-short-circuiting evaluation checks both fields uniformly.
+        var userMatches = HashEquals(username, _usernameHash);
+        var passwordMatches = HashEquals(password, _passwordHash);
+        return DisabledReason is null && (userMatches & passwordMatches);
+    }
+
+    private static bool HashEquals(string candidate, ReadOnlySpan<byte> expectedHash)
+    {
+        Span<byte> candidateHash = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(Encoding.UTF8.GetBytes(candidate), candidateHash);
+        return CryptographicOperations.FixedTimeEquals(candidateHash, expectedHash);
+    }
 }

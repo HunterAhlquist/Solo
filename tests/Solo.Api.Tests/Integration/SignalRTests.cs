@@ -415,6 +415,7 @@ public sealed class SignalRTests(PostgresFixture postgres) : IAsyncLifetime
     /// desktop app it was stolen with keeps listening.
     /// </summary>
     [SkippableTheory]
+    [InlineData("current")]
     [InlineData("device")]
     [InlineData("other devices")]
     [InlineData("everywhere")]
@@ -445,6 +446,7 @@ public sealed class SignalRTests(PostgresFixture postgres) : IAsyncLifetime
 
         var revoked = how switch
         {
+            "current" => await desktop.DeleteAsync("/api/auth/sessions/current"),
             "device" => await _admin.DeleteAsync(
                 $"/api/auth/sessions/{(await _admin.GetJson<List<AuthSessionDto>>("/api/auth/sessions")).Single().Id}"),
             "other devices" => await _admin.DeleteAsync("/api/auth/sessions"),
@@ -452,6 +454,103 @@ public sealed class SignalRTests(PostgresFixture postgres) : IAsyncLifetime
         };
         Assert.True(revoked.IsSuccessStatusCode, $"{how}: {revoked.StatusCode}");
         await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [SkippableFact]
+    public async Task Revoking_a_parent_session_closes_a_hosted_session_connection()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var session = await _admin.PostJson<SessionDto>("/api/auth/sessions", new { description = "app" });
+        using var app = new HttpClient(_factory.Server.CreateHandler()) { BaseAddress = _factory.Server.BaseAddress };
+        app.DefaultRequestHeaders.Authorization = new("Bearer", session.Token);
+        var hosted = await app.PostJson<Solo.Api.Controllers.HostedSessionDto>("/api/auth/sessions/hosted", new { });
+
+        await using var connection = new HubConnectionBuilder()
+            .WithUrl(new Uri(_factory.Server.BaseAddress, BoardHubConstants.Path), options =>
+            {
+                options.HttpMessageHandlerFactory = _ => _factory.Server.CreateHandler();
+                options.Transports = HttpTransportType.LongPolling;
+                options.AccessTokenProvider = () => Task.FromResult<string?>(hosted.Token);
+            })
+            .Build();
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        connection.Closed += _ =>
+        {
+            closed.TrySetResult();
+            return Task.CompletedTask;
+        };
+        await connection.StartAsync();
+
+        var signOut = await app.DeleteAsync("/api/auth/sessions/current");
+        Assert.Equal(HttpStatusCode.NoContent, signOut.StatusCode);
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [SkippableFact]
+    public async Task Switching_boards_and_unjoined_leaves_stay_isolated_and_validate_presence()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var (_, first) = await BoardAsync("First", "FRST");
+        var (secondProject, second) = await BoardAsync("Second", "SCND");
+        var membership = await _admin.PostJson<ProjectMemberDto>(
+            $"/api/projects/{first.ProjectId}/members", new { email = "mover@example.com", role = "ReadWrite" });
+        await _admin.PostJson<ProjectMemberDto>(
+            $"/api/projects/{secondProject.Id}/members", new { email = "mover@example.com", role = "Read" });
+
+        await using var watcher = Connect("admin", "admin@example.com", "Admin");
+        await watcher.StartAsync();
+        await watcher.InvokeAsync(nameof(IBoardHubServer.JoinBoard), first.Id);
+
+        var firstBoardSnapshots = 0;
+        var moverGoneFromFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var moverSeenOnFirst = false;
+        watcher.On<BoardPresenceSnapshot>(nameof(IBoardClient.PresenceChanged), snapshot =>
+        {
+            if (snapshot.BoardId != first.Id)
+            {
+                return;
+            }
+
+            Interlocked.Increment(ref firstBoardSnapshots);
+            if (snapshot.Entries.Any(e => e.DisplayName == "Mover"))
+            {
+                moverSeenOnFirst = true;
+            }
+            else if (moverSeenOnFirst)
+            {
+                moverGoneFromFirst.TrySetResult();
+            }
+        });
+
+        await using var mover = Connect("mover", "mover@example.com", "Mover");
+        var heard = Listen(mover);
+        await mover.StartAsync();
+
+        // Invalid presence modes and oversized entityType strings are rejected.
+        await mover.InvokeAsync(nameof(IBoardHubServer.JoinBoard), first.Id);
+        await Assert.ThrowsAsync<Microsoft.AspNetCore.SignalR.HubException>(() =>
+            mover.InvokeAsync(nameof(IBoardHubServer.SetPresence), EntityTypes.Board, first.Id, (PresenceMode)99));
+        await Assert.ThrowsAsync<Microsoft.AspNetCore.SignalR.HubException>(() =>
+            mover.InvokeAsync(nameof(IBoardHubServer.SetPresence), new string('x', 65), first.Id, PresenceMode.Viewing));
+        await Assert.ThrowsAsync<Microsoft.AspNetCore.SignalR.HubException>(() =>
+            mover.InvokeAsync(nameof(IBoardHubServer.SetPresence), "", first.Id, PresenceMode.Viewing));
+
+        await mover.InvokeAsync(nameof(IBoardHubServer.SetPresence), EntityTypes.Board, first.Id, PresenceMode.Viewing);
+
+        // Switching directly to a second board without calling LeaveBoard removes the
+        // connection from the first board's group and clears its presence there.
+        await mover.InvokeAsync(nameof(IBoardHubServer.JoinBoard), second.Id);
+        await moverGoneFromFirst.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Calling LeaveBoard for a board the caller is not joined to broadcasts nothing to it.
+        var beforeUnjoinedLeave = Volatile.Read(ref firstBoardSnapshots);
+        await mover.InvokeAsync(nameof(IBoardHubServer.LeaveBoard), first.Id);
+
+        // Even after membership on the first project is revoked, mover hears nothing from first.
+        await _admin.DeleteAsync($"/api/projects/{first.ProjectId}/members/{membership.Id}");
+        await _admin.PostJson<TaskDto>($"/api/boards/{first.Id}/tasks", new { name = "Hidden after switch" });
+        await AssertHeardNothingAsync(mover, heard, second.Id);
+        Assert.Equal(beforeUnjoinedLeave, Volatile.Read(ref firstBoardSnapshots));
     }
 
     [SkippableFact]

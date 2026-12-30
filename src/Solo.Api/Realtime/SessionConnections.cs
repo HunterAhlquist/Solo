@@ -16,7 +16,9 @@ public sealed class SessionConnections
 
     public void Opened(HubCallerContext context)
     {
-        if (Guid.TryParse(context.User?.FindFirst(AuthConstants.SessionIdClaim)?.Value, out var sessionId))
+        var claim = context.User?.FindFirst(AuthConstants.SessionIdClaim)
+                    ?? context.User?.FindFirst(AuthConstants.HostedParentClaim);
+        if (Guid.TryParse(claim?.Value, out var sessionId))
         {
             _connections[context.ConnectionId] = (sessionId, context);
         }

@@ -54,10 +54,15 @@
     <MSBuild Projects="..\Solo.Extension.Fixture.Client\Solo.Extension.Fixture.Client.csproj" Targets="GetTargetPath">
       <Output TaskParameter="TargetOutputs" ItemName="FixtureClientAssembly" />
     </MSBuild>
+    <ItemGroup>
+      <FixtureContent Include="..\Solo.Extension.Fixture\content\**\*" />
+    </ItemGroup>
     <Copy SourceFiles="@(FixtureAssembly)"
           DestinationFolder="$(OutDir)extension-fixtures\fixture\server" />
     <Copy SourceFiles="@(FixtureClientAssembly)"
           DestinationFolder="$(OutDir)extension-fixtures\fixture\client" />
+    <Copy SourceFiles="@(FixtureContent)"
+          DestinationFiles="@(FixtureContent->'$(OutDir)extension-fixtures\fixture\content\%(RecursiveDir)%(Filename)%(Extension)')" />
     <Copy SourceFiles="..\Solo.Extension.Fixture\extension.json"
           DestinationFolder="$(OutDir)extension-fixtures\fixture" />
   </Target>

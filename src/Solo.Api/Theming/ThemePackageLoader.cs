@@ -118,7 +118,7 @@ public static partial class ThemePackageLoader
 
             // Declared length is the header's claim; ReadExactly below is bounded
             // by the buffer, so a lying header truncates rather than expands.
-            if (entry.Length > MaxEntryBytes)
+            if (entry.Length < 0 || entry.Length > MaxEntryBytes)
             {
                 throw new ThemePackageException(
                     $"'{relative}' is {entry.Length / 1024 / 1024} MB; the per-file limit is " +
@@ -186,15 +186,22 @@ public static partial class ThemePackageLoader
     private static byte[] ReadEntry(ZipArchiveEntry entry, string relative)
     {
         var buffer = new byte[entry.Length];
-        using var stream = entry.Open();
-        stream.ReadExactly(buffer);
-
-        // A second byte past the declared length means the header understated the
-        // payload — the classic bomb shape, and the one place the ceilings above
-        // could be walked past.
-        if (stream.ReadByte() != -1)
+        try
         {
-            throw new ThemePackageException($"'{relative}' is larger than its zip entry declares.");
+            using var stream = entry.Open();
+            stream.ReadExactly(buffer);
+
+            // A second byte past the declared length means the header understated the
+            // payload — the classic bomb shape, and the one place the ceilings above
+            // could be walked past.
+            if (stream.ReadByte() != -1)
+            {
+                throw new ThemePackageException($"'{relative}' is larger than its zip entry declares.");
+            }
+        }
+        catch (Exception e) when (e is InvalidDataException or EndOfStreamException)
+        {
+            throw new ThemePackageException($"'{relative}' could not be decompressed: {e.Message}");
         }
 
         return buffer;

@@ -87,4 +87,38 @@ public sealed class ReleaseFeedTests
         Assert.False(SemanticVersion.IsNewer(available, "1.18.0-rc.1"));
         Assert.False(SemanticVersion.IsNewer(available, "1.18.0"));
     }
+
+    [Fact]
+    public async Task RejectsOversizedReleaseManifestStream()
+    {
+        var client = new ReleaseFeedClient(
+            new SingleHandlerFactory(new OversizedManifestHandler(ReleaseFeedClient.MaxFeedBytes + 4096)),
+            Microsoft.Extensions.Options.Options.Create(new UpdateOptions()),
+            TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ReleaseFeedClient>.Instance);
+
+        var result = await client.GetAsync("https://updates.example.com/release-manifest.json", force: true, CancellationToken.None);
+
+        Assert.Null(result.Feed);
+        Assert.Contains("1 MB", result.Error);
+    }
+
+    private sealed class SingleHandlerFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+    }
+
+    private sealed class OversizedManifestHandler(int byteCount) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var payload = new byte[byteCount];
+            Array.Fill(payload, (byte)' ');
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new MemoryStream(payload)),
+            };
+            return Task.FromResult(response);
+        }
+    }
 }

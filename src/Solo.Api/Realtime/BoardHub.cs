@@ -34,6 +34,8 @@ public sealed class BoardHub(
     ILogger<BoardHub> logger)
     : Hub<IBoardClient>, IBoardHubServer
 {
+    private const int MaxEntityTypeLength = 64;
+
     public override Task OnConnectedAsync()
     {
         sessions.Opened(Context);
@@ -48,22 +50,40 @@ public sealed class BoardHub(
                         ?? throw new HubException("Board not found.");
         var user = await RequireMemberAsync(projectId);
 
-        await Groups.AddToGroupAsync(Context.ConnectionId, BoardHubConstants.BoardGroup(boardId));
-        presence.Join(Context.ConnectionId, projectId, boardId, user.Id, user.DisplayName ?? user.Email);
-        await Clients.Group(BoardHubConstants.BoardGroup(boardId))
-            .PresenceChanged(presence.Snapshot(boardId));
+        // A connection tracks one board in PresenceRegistry, which is what
+        // LiveAccess re-validates on membership revocation — always drop any
+        // displaced board group so a connection cannot hold untracked groups.
+        var previous = presence.Join(Context.ConnectionId, projectId, boardId, user.Id, user.DisplayName ?? user.Email);
+        if (previous is { } left)
+        {
+            var previousGroup = BoardHubConstants.BoardGroup(left);
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, previousGroup);
+            await Clients.Group(previousGroup).PresenceChanged(presence.Snapshot(left));
+        }
+
+        var group = BoardHubConstants.BoardGroup(boardId);
+        await Groups.AddToGroupAsync(Context.ConnectionId, group);
+        await Clients.Group(group).PresenceChanged(presence.Snapshot(boardId));
     }
 
     public async Task LeaveBoard(Guid boardId)
     {
-        await Groups.RemoveFromGroupAsync(Context.ConnectionId, BoardHubConstants.BoardGroup(boardId));
-        presence.Leave(Context.ConnectionId);
-        await Clients.Group(BoardHubConstants.BoardGroup(boardId))
-            .PresenceChanged(presence.Snapshot(boardId));
+        var group = BoardHubConstants.BoardGroup(boardId);
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, group);
+        if (presence.Leave(Context.ConnectionId, boardId))
+        {
+            await Clients.Group(group).PresenceChanged(presence.Snapshot(boardId));
+        }
     }
 
     public async Task SetPresence(string entityType, Guid entityId, PresenceMode mode)
     {
+        RequirePresenceMode(mode);
+        if (mode != PresenceMode.None && (string.IsNullOrWhiteSpace(entityType) || entityType.Length > MaxEntityTypeLength))
+        {
+            throw new HubException($"An entity type is 1–{MaxEntityTypeLength} characters.");
+        }
+
         var boardId = presence.SetPresence(Context.ConnectionId, entityType, entityId, mode);
         if (boardId is not null)
         {
@@ -132,6 +152,7 @@ public sealed class BoardHub(
     public async Task SetTopicPresence(Guid projectId, string topic, PresenceMode mode)
     {
         RequireTopic(topic);
+        RequirePresenceMode(mode);
         if (projectId == TopicRegistry.UserScope)
         {
             throw new HubException("A user topic has no presence.");
@@ -208,6 +229,14 @@ public sealed class BoardHub(
         if (string.IsNullOrWhiteSpace(topic) || topic.Length > BoardHubConstants.TopicMaxLength)
         {
             throw new HubException($"A topic is 1–{BoardHubConstants.TopicMaxLength} characters.");
+        }
+    }
+
+    private static void RequirePresenceMode(PresenceMode mode)
+    {
+        if (!Enum.IsDefined(mode))
+        {
+            throw new HubException("Unknown presence mode.");
         }
     }
 }

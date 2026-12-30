@@ -25,6 +25,8 @@ public sealed class ReleaseFeedClient(
     TimeProvider time,
     ILogger<ReleaseFeedClient> logger)
 {
+    public const int MaxFeedBytes = 1024 * 1024;
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     /// <summary>
@@ -81,7 +83,7 @@ public sealed class ReleaseFeedClient(
             cts.CancelAfter(_options.Timeout);
 
             var client = factory.CreateClient(UpdateOptions.HttpClient);
-            using var response = await client.GetAsync(uri, cts.Token);
+            using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cts.Token);
 
             // A release with no manifest asset is a plain 404 through the
             // /releases/latest/download/ redirect. Worth its own sentence: it
@@ -93,8 +95,18 @@ public sealed class ReleaseFeedClient(
 
             response.EnsureSuccessStatusCode();
 
-            await using var stream = await response.Content.ReadAsStreamAsync(cts.Token);
-            var feed = await JsonSerializer.DeserializeAsync<ReleaseFeed>(stream, Json, cts.Token);
+            var bytes = await BoundedHttpContent.ReadBytesAsync(response.Content, MaxFeedBytes, cts.Token);
+            if (bytes is null)
+            {
+                return new FeedResult(null, fetchedAt, "The release manifest exceeded the 1 MB size limit.");
+            }
+
+            if (bytes.Length == 0)
+            {
+                return new FeedResult(null, fetchedAt, "The release manifest was empty.");
+            }
+
+            var feed = JsonSerializer.Deserialize<ReleaseFeed>(bytes, Json);
 
             if (feed is null)
             {

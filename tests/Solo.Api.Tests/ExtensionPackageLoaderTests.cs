@@ -116,6 +116,63 @@ public sealed class ExtensionPackageLoaderTests : IDisposable
         Assert.Equal("ext_my_thing", ExtensionPackageLoader.ExpectedSchema("my-thing"));
     }
 
+    [Fact]
+    public void RejectsANonZipFile()
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "corrupt.zip");
+        File.WriteAllText(path, "not a zip archive");
+
+        var error = Assert.Throws<ExtensionPackageException>(() => ExtensionPackageLoader.LoadZip(path));
+        Assert.Contains("readable zip", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void RejectsATruncatedZipEntryWhosePayloadEndsBeforeDeclaredLength()
+    {
+        var payload = new byte[64];
+        Array.Fill(payload, (byte)'A');
+        var path = Zip(("extension.json", Manifest()), ("server/Thing.dll", payload));
+
+        // Patch the central directory entry's uncompressed size (64 -> 2048) to
+        // simulate a truncated or lying zip header.
+        var zipBytes = File.ReadAllBytes(path);
+        Span<byte> centralSignature = [0x50, 0x4B, 0x01, 0x02];
+        var patched = false;
+        for (var i = 0; i <= zipBytes.Length - 46; i++)
+        {
+            if (zipBytes.AsSpan(i, 4).SequenceEqual(centralSignature)
+                && BitConverter.ToUInt32(zipBytes, i + 24) == (uint)payload.Length)
+            {
+                BitConverter.GetBytes(2048u).CopyTo(zipBytes, i + 24);
+                patched = true;
+                break;
+            }
+        }
+
+        Assert.True(patched);
+        File.WriteAllBytes(path, zipBytes);
+
+        var error = Assert.Throws<ExtensionPackageException>(() => ExtensionPackageLoader.LoadZip(path));
+        Assert.Contains("could not be decompressed", error.Message);
+    }
+
+    [Fact]
+    public void RejectsAnArchiveThatExpandsPastTheTotalCeiling()
+    {
+        var block = new byte[50 * 1024 * 1024];
+        var path = Zip(
+            ("extension.json", Manifest()),
+            ("server/Thing.dll", "MZ"u8.ToArray()),
+            ("content/a.bin", block),
+            ("content/b.bin", block),
+            ("content/c.bin", block),
+            ("content/d.bin", block));
+
+        var error = Assert.Throws<ExtensionPackageException>(() => ExtensionPackageLoader.LoadZip(path));
+        Assert.Contains("expands to more than", error.Message);
+    }
+
     private static byte[] Manifest(
         string id = "roadmap", string? schema = "ext_roadmap", string hooks = "") =>
         Encoding.UTF8.GetBytes($$"""

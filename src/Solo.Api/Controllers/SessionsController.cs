@@ -201,12 +201,17 @@ public sealed class SessionsController : ApiControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> RevokeCurrent(
         [FromServices] SoloDbContext db,
+        [FromServices] LiveAccess live,
         CancellationToken ct)
     {
         // No-op for OIDC-authenticated callers: there is nothing to revoke.
         if (CurrentSessionId() is { } sessionId)
         {
-            await db.AuthSessions.Where(s => s.Id == sessionId).ExecuteDeleteAsync(ct);
+            var revoked = await db.AuthSessions.Where(s => s.Id == sessionId).ExecuteDeleteAsync(ct);
+            if (revoked > 0)
+            {
+                live.EndSessions([sessionId]);
+            }
         }
 
         SessionCookie.Delete(Response);

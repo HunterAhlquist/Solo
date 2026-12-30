@@ -61,6 +61,9 @@ public sealed partial class SetupAccountTests
         Assert.True(account.Accepts("setup", password));
         Assert.False(account.Accepts("setup", password + "!"));
         Assert.False(account.Accepts("admin", password));
+        Assert.False(account.Accepts("setup-longer-username", password));
+        Assert.False(account.Accepts(null, password));
+        Assert.False(account.Accepts("setup", null));
     }
 
     /// <summary>

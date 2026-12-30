@@ -191,6 +191,25 @@ public sealed class ProviderPictureTests(PostgresFixture postgres) : IAsyncLifet
         Assert.Null((await _admin.GetJson<UserDto>("/api/users/me")).AvatarUrl);
     }
 
+    [SkippableFact]
+    public async Task Oversized_UserInfo_response_is_refused_without_buffering_unbounded_bytes()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        _provider.OversizedUserInfo = true;
+        try
+        {
+            var response = await Import();
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var result = await response.Content.ReadFromJsonAsync<ProviderPictureResult>(TestClients.Json);
+            Assert.Equal("unavailable", result!.Outcome);
+            Assert.Contains("256 KB", result.Detail);
+        }
+        finally
+        {
+            _provider.OversizedUserInfo = false;
+        }
+    }
+
     private sealed record Seen(string Host, string Path, string? Bearer);
 
     private sealed class Provider
@@ -199,6 +218,7 @@ public sealed class ProviderPictureTests(PostgresFixture postgres) : IAsyncLifet
         public string? Picture { get; set; }
         /// <summary>The picture's own address answers 404, as Graph does for an account with no photo.</summary>
         public bool PictureMissing { get; set; }
+        public bool OversizedUserInfo { get; set; }
         public ConcurrentBag<Seen> Requests { get; } = [];
     }
 
@@ -219,6 +239,16 @@ public sealed class ProviderPictureTests(PostgresFixture postgres) : IAsyncLifet
                 if (bearer != GoodToken)
                 {
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+                }
+
+                if (provider.OversizedUserInfo)
+                {
+                    var huge = new byte[ProviderPictures.MaxUserInfoBytes + 4096];
+                    Array.Fill(huge, (byte)' ');
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StreamContent(new MemoryStream(huge)),
+                    });
                 }
 
                 var claims = provider.Picture is null

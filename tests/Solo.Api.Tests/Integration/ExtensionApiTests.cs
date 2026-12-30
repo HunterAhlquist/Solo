@@ -109,6 +109,25 @@ public sealed class ExtensionApiTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Forbidden, (await stranger.GetAsync("/api/extensions")).StatusCode);
     }
 
+    [SkippableFact]
+    public async Task ExtensionContent_IsolatesSvgAssets_WithSandboxCsp()
+    {
+        postgres.SkipUnlessDockerAvailable();
+
+        using var anonymous = _factory.CreateClient();
+
+        var svg = await anonymous.GetAsync("/api/extensions/fixture/content/icon.svg");
+        Assert.Equal(HttpStatusCode.OK, svg.StatusCode);
+        Assert.Equal("image/svg+xml", svg.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("nosniff", Assert.Single(svg.Headers.GetValues("X-Content-Type-Options")));
+        Assert.Equal(SecurityHeaders.IsolationPolicy, Assert.Single(svg.Headers.GetValues("Content-Security-Policy")));
+
+        var css = await anonymous.GetAsync("/api/extensions/fixture/content/style.css");
+        Assert.Equal(HttpStatusCode.OK, css.StatusCode);
+        Assert.Equal("nosniff", Assert.Single(css.Headers.GetValues("X-Content-Type-Options")));
+        Assert.NotEqual(SecurityHeaders.IsolationPolicy, Assert.Single(css.Headers.GetValues("Content-Security-Policy")));
+    }
+
     // -----------------------------------------------------------------------
     // Credentials an extension issues (contract 1.7)
     // -----------------------------------------------------------------------

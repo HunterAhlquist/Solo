@@ -16,8 +16,28 @@ public sealed class PresenceRegistry
 
     private readonly ConcurrentDictionary<string, Connection> _connections = new();
 
-    public void Join(string connectionId, Guid projectId, Guid boardId, Guid userId, string? displayName) =>
-        _connections[connectionId] = new Connection(projectId, boardId, userId, displayName, null);
+    /// <summary>
+    /// Moves the connection onto <paramref name="boardId"/> and returns any
+    /// different board it displaced, so the caller can drop that group too.
+    /// </summary>
+    public Guid? Join(string connectionId, Guid projectId, Guid boardId, Guid userId, string? displayName)
+    {
+        var next = new Connection(projectId, boardId, userId, displayName, null);
+        while (true)
+        {
+            if (_connections.TryGetValue(connectionId, out var previous))
+            {
+                if (_connections.TryUpdate(connectionId, next, previous))
+                {
+                    return previous.BoardId != boardId ? previous.BoardId : null;
+                }
+            }
+            else if (_connections.TryAdd(connectionId, next))
+            {
+                return null;
+            }
+        }
+    }
 
     /// <summary>Returns the board the connection was in, if any.</summary>
     public Guid? Leave(string connectionId) =>

@@ -64,18 +64,13 @@ public sealed class SetupController(SoloDbContext db, SetupAccount setupAccount)
         [FromServices] CurrentUserAccessor currentUser,
         CancellationToken ct)
     {
-        if (currentUser.User is null)
+        if (currentUser.User is null || !User.IsSoloSignIn())
         {
             return Forbid();
         }
 
-        if (!setupAccount.Accepts(request.SetupUsername, request.SetupPassword))
-        {
-            return Problem(
-                statusCode: StatusCodes.Status403Forbidden,
-                title: "Invalid setup credentials");
-        }
-
+        // Check SetupCompleted before testing the static credentials so an
+        // authenticated member cannot probe Setup:Password after handoff.
         var settings = await db.InstanceSettings
             .FirstAsync(s => s.Id == InstanceSettings.SingletonId, ct);
         if (settings.SetupCompleted)
@@ -83,6 +78,13 @@ public sealed class SetupController(SoloDbContext db, SetupAccount setupAccount)
             return Problem(
                 statusCode: StatusCodes.Status409Conflict,
                 title: "Setup already completed");
+        }
+
+        if (!setupAccount.Accepts(request.SetupUsername, request.SetupPassword))
+        {
+            return Problem(
+                statusCode: StatusCodes.Status403Forbidden,
+                title: "Invalid setup credentials");
         }
 
         // The user entity is tracked by this request's scoped context.

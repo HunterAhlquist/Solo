@@ -81,13 +81,21 @@ public sealed class SetupFlowTests(PostgresFixture postgres) : IAsyncLifetime
         }, TestClients.Json);
         Assert.Equal(HttpStatusCode.Forbidden, strangerRepeat.StatusCode);
 
-        // A second handoff by a known user conflicts, even with valid credentials.
+        // A second handoff by a known user conflicts, whether the credentials are right or wrong,
+        // so setup credentials cannot be probed once setup has completed.
         var repeat = await hunter.PostAsJsonAsync("/api/setup/complete", new
         {
             setupUsername = SoloApiFactory.SetupUsername,
             setupPassword = SoloApiFactory.SetupPassword,
         }, TestClients.Json);
         Assert.Equal(HttpStatusCode.Conflict, repeat.StatusCode);
+
+        var wrongCredsAfterSetup = await hunter.PostAsJsonAsync("/api/setup/complete", new
+        {
+            setupUsername = "wrong-user",
+            setupPassword = "wrong-password-guess",
+        }, TestClients.Json);
+        Assert.Equal(HttpStatusCode.Conflict, wrongCredsAfterSetup.StatusCode);
 
         var status = await hunter.GetJson<SetupStatusDto>("/api/setup/status");
         Assert.True(status.SetupCompleted);

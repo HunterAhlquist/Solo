@@ -107,8 +107,8 @@
     /// <summary>Set when the app signed the user out because their account can reach nothing.</summary>
     private bool Unauthorized => QueryString.Value(Navigation.Uri, "error") == "unauthorized";
 
-    /// <summary>Where the user was headed before the guard bounced them here.</summary>
-    private string ReturnUrl => QueryString.Value(Navigation.Uri, "returnUrl") is { Length: > 0 } url ? url : "/";
+    /// <summary>Where the user was headed before the guard bounced them here, kept on this origin.</summary>
+    private string ReturnUrl => SafeReturnUrl.Normalize(QueryString.Value(Navigation.Uri, "returnUrl"), Navigation.BaseUri);
 
     /// <summary>Google signs in without a redirect, so we do the navigation ourselves.</summary>
     private void GoToReturnUrl() => Navigation.NavigateTo(ReturnUrl, replace: true);

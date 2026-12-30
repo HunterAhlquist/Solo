@@ -68,7 +68,7 @@ public static partial class ExtensionPackageLoader
                 $"Archive is {info.Length / 1024 / 1024} MB; the limit is {MaxArchiveBytes / 1024 / 1024} MB.");
         }
 
-        using var archive = ZipFile.OpenRead(path);
+        using var archive = OpenArchive(path);
         var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         long total = 0;
         var count = 0;
@@ -88,7 +88,7 @@ public static partial class ExtensionPackageLoader
             var relative = NormalizeEntryPath(entry.FullName)
                 ?? throw new ExtensionPackageException($"Refusing entry with an unsafe path: '{entry.FullName}'.");
 
-            if (entry.Length > MaxEntryBytes)
+            if (entry.Length < 0 || entry.Length > MaxEntryBytes)
             {
                 throw new ExtensionPackageException(
                     $"'{relative}' is {entry.Length / 1024 / 1024} MB; the per-file limit is " +
@@ -102,7 +102,7 @@ public static partial class ExtensionPackageLoader
                     $"Archive expands to more than {MaxTotalBytes / 1024 / 1024} MB.");
             }
 
-            files[relative] = ReadEntry(entry);
+            files[relative] = ReadEntry(entry, relative);
         }
 
         return Build(files, Path.GetFileName(path));
@@ -286,13 +286,38 @@ public static partial class ExtensionPackageLoader
             .ToDictionary(f => Path.GetFileNameWithoutExtension(f.Key), f => f.Value, StringComparer.OrdinalIgnoreCase);
     }
 
-    private static byte[] ReadEntry(ZipArchiveEntry entry)
+    private static ZipArchive OpenArchive(string path)
     {
-        // The declared length is the header's claim; the buffer bounds the read,
-        // so a lying header truncates rather than expands.
+        try
+        {
+            return ZipFile.OpenRead(path);
+        }
+        catch (InvalidDataException e)
+        {
+            throw new ExtensionPackageException($"Not a readable zip archive: {e.Message}");
+        }
+    }
+
+    private static byte[] ReadEntry(ZipArchiveEntry entry, string relative)
+    {
         var buffer = new byte[entry.Length];
-        using var stream = entry.Open();
-        stream.ReadExactly(buffer);
+        try
+        {
+            using var stream = entry.Open();
+            stream.ReadExactly(buffer);
+
+            // An extra byte past the declared length means the header understated
+            // the uncompressed payload (zip-bomb shape).
+            if (stream.ReadByte() != -1)
+            {
+                throw new ExtensionPackageException($"'{relative}' is larger than its zip entry declares.");
+            }
+        }
+        catch (Exception e) when (e is InvalidDataException or EndOfStreamException)
+        {
+            throw new ExtensionPackageException($"'{relative}' could not be decompressed: {e.Message}");
+        }
+
         return buffer;
     }
 
