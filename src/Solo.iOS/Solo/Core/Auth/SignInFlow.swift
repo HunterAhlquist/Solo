@@ -207,29 +207,57 @@ nonisolated final class LoopbackListener: @unchecked Sendable {
         finish(.success(nil))
     }
 
+    /// Parses an incoming HTTP request on the loopback listener, accepting only a
+    /// `GET /desktop-auth/callback?code=…&state=…` addressed to loopback on `port`.
+    static func parseCallbackRequest(_ raw: String, port: UInt16) -> URL? {
+        let lines = raw.components(separatedBy: "\r\n")
+        guard let requestLine = lines.first else { return nil }
+        let parts = requestLine.split(separator: " ")
+        guard parts.count >= 2, parts[0] == "GET" else { return nil }
+        let target = String(parts[1])
+        guard target.hasPrefix("/") else { return nil }
+
+        let hostHeader = lines.dropFirst()
+            .prefix { !$0.isEmpty }
+            .first { $0.lowercased().hasPrefix("host:") }
+            .map { $0.dropFirst(5).trimmingCharacters(in: .whitespaces).lowercased() }
+        guard hostHeader == "127.0.0.1:\(port)" || hostHeader == "localhost:\(port)" else { return nil }
+
+        guard let components = URLComponents(string: "http://127.0.0.1:\(port)\(target)"),
+              components.path == "/desktop-auth/callback",
+              let items = components.queryItems,
+              let code = items.first(where: { $0.name == "code" })?.value, !code.isEmpty,
+              let state = items.first(where: { $0.name == "state" })?.value, !state.isEmpty else {
+            return nil
+        }
+        return components.url
+    }
+
     private func accept(_ connection: NWConnection) {
         connection.start(queue: queue)
         connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] data, _, _, _ in
-            guard let self, let data, let request = String(data: data, encoding: .utf8),
-                  let line = request.split(separator: "\r\n").first else {
+            guard let self, let data, let request = String(data: data, encoding: .utf8) else {
                 connection.cancel()
                 return
             }
 
-            // "GET /desktop-auth/callback?code=…&state=… HTTP/1.1"
-            let parts = line.split(separator: " ")
-            let target = parts.count > 1 ? String(parts[1]) : ""
-            let isCallback = target.hasPrefix("/desktop-auth/callback")
+            let callbackUrl = Self.parseCallbackRequest(request, port: self.port)
+            let isCallback = callbackUrl != nil
             let page = isCallback
                 ? "<!doctype html><meta name=viewport content='width=device-width'><title>Solo</title>"
                     + "<body style='font:17px -apple-system;text-align:center;padding:3em 1em'>Signed in. Returning to Solo…"
                 : "Not found"
-            let response = "HTTP/1.1 \(isCallback ? "200 OK" : "404 Not Found")\r\nContent-Type: text/html; charset=utf-8\r\n"
+            let response = "HTTP/1.1 \(isCallback ? "200 OK" : "404 Not Found")\r\n"
+                + "Content-Type: text/html; charset=utf-8\r\n"
+                + "Cache-Control: no-store\r\n"
+                + "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n"
+                + "Referrer-Policy: no-referrer\r\n"
+                + "X-Content-Type-Options: nosniff\r\n"
                 + "Content-Length: \(page.utf8.count)\r\nConnection: close\r\n\r\n\(page)"
             connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
 
-            if isCallback, let url = URL(string: "http://127.0.0.1:\(self.port)\(target)") {
-                self.finish(.success(url))
+            if let callbackUrl {
+                self.finish(.success(callbackUrl))
             }
         }
     }

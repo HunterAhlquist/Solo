@@ -243,7 +243,7 @@ enum ExtensionLinks {
     /// True when an installed extension recognised the link and is opening it.
     static func open(_ url: URL, session: Session) -> Bool {
         // Only the instance's own addresses: another site's /docs/… is another site's.
-        guard url.host() == session.api.baseURL.host(), url.port == session.api.baseURL.port else { return false }
+        guard RedirectGuard.sameOrigin(url, as: session.api.baseURL) else { return false }
         if session.extensions.hasDesignDocs, DocLinks.open(url, session: session) { return true }
         return false
     }

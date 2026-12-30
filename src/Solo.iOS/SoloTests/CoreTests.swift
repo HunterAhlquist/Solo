@@ -1556,12 +1556,30 @@ private func symbolExists(_ name: String) -> Bool {
         RedirectGuard.staysHome(from: URL(string: from), to: URL(string: to))
     }
 
+    @MainActor @Test func requestsAndLinksUseTheInstanceOrigin() throws {
+        let instance = URL(string: "https://solo.example.com/studio/")!
+        let client = APIClient(baseURL: instance, token: "test-session")
+        let request = try client.request("GET", "/api/projects")
+        #expect(request.url?.absoluteString == "https://solo.example.com/studio/api/projects")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-session")
+        #expect(RedirectGuard.sameOrigin(URL(string: "https://SOLO.example.com:443/projects")!, as: instance))
+        for target in ["https://elsewhere.example/", "http://solo.example.com/",
+                       "https://solo.example.com:8443/", "https://other@solo.example.com/",
+                       "file://solo.example.com/api/projects"] {
+            #expect(!RedirectGuard.sameOrigin(URL(string: target)!, as: instance))
+            #expect(throws: URLError.self) { try client.request("GET", target) }
+        }
+        #expect(throws: URLError.self) { try client.request("POST", "//elsewhere.example/api/") }
+    }
+
     @Test func aRedirectIsFollowedOnlyOnTheSameServer() {
         #expect(stays("https://solo.example.com/api/a", "https://solo.example.com/api/b"))
         #expect(stays("https://Solo.Example.com/api/a", "https://solo.example.com:443/api/a"))
         #expect(stays("http://10.0.0.4:5155/api/a", "http://10.0.0.4:5155/api/b"))
         // A proxy sending plain http on to its secure port is the same server.
         #expect(stays("http://solo.example.com/api/a", "https://solo.example.com/api/a"))
+        #expect(!stays("http://solo.example.com/api/a", "https://solo.example.com:8443/api/a"))
+        #expect(!stays("https://solo.example.com/api/a", "https://user@solo.example.com/api/b"))
 
         #expect(!stays("https://solo.example.com/api/a", "https://elsewhere.example/api/a"))
         #expect(!stays("https://solo.example.com/api/a", "https://solo.example.com.elsewhere.example/api/a"))
@@ -1609,6 +1627,69 @@ private func symbolExists(_ name: String) -> Bool {
             from: Data(#"{"token":"solo_hosted_abc","expiresAt":"2026-11-20T12:00:00.1234567+00:00"}"#.utf8))
         #expect(grant.token == "solo_hosted_abc")
         #expect(abs(grant.expiresAt.timeIntervalSince1970 - 1795176000.123) < 0.01)
+    }
+}
+
+/// A link in someone's writing can name anything. The system is handed a web page or an
+/// email and nothing else: not a file on the device, nor another app's own scheme.
+@Suite struct OutsideLinkTests {
+    private func opens(_ link: String) -> Bool {
+        URL(string: link).map(Platform.opensOutside) ?? false
+    }
+
+    @Test func onlyAWebPageOrAnEmailIsHandedToTheSystem() {
+        #expect(opens("https://example.com/a?b=c#d"))
+        #expect(opens("http://10.0.0.4:5155/"))
+        #expect(opens("HTTPS://EXAMPLE.COM"))
+        #expect(opens("mailto:someone@example.com"))
+
+        #expect(!opens("file:///etc/passwd"))
+        #expect(!opens("javascript:alert(1)"))
+        #expect(!opens("data:text/html,<script>alert(1)</script>"))
+        #expect(!opens("tel:+15555550100"))
+        #expect(!opens("shortcuts://run-shortcut?name=a"))
+        #expect(!opens("solo://open"))
+        #expect(!opens("/projects/demo"))
+    }
+}
+
+@Suite struct LoopbackCallbackParsingTests {
+    @Test func acceptsValidLocalGetCallback() {
+        let request = "GET /desktop-auth/callback?code=abc123&state=xyz789 HTTP/1.1\r\nHost: 127.0.0.1:49152\r\n\r\n"
+        let url = LoopbackListener.parseCallbackRequest(request, port: 49152)
+        #expect(url?.path == "/desktop-auth/callback")
+        #expect(url?.query == "code=abc123&state=xyz789")
+    }
+
+    @Test func rejectsWrongMethodHostPathOrMissingParameters() {
+        #expect(LoopbackListener.parseCallbackRequest(
+            "POST /desktop-auth/callback?code=a&state=b HTTP/1.1\r\nHost: 127.0.0.1:49152\r\n\r\n", port: 49152) == nil)
+        #expect(LoopbackListener.parseCallbackRequest(
+            "GET /desktop-auth/callback?code=a&state=b HTTP/1.1\r\nHost: evil.example:49152\r\n\r\n", port: 49152) == nil)
+        #expect(LoopbackListener.parseCallbackRequest(
+            "GET /desktop-auth/callback?code=a&state=b HTTP/1.1\r\nHost: 127.0.0.1:49153\r\n\r\n", port: 49152) == nil)
+        #expect(LoopbackListener.parseCallbackRequest(
+            "GET /desktop-auth/callback-evil?code=a&state=b HTTP/1.1\r\nHost: 127.0.0.1:49152\r\n\r\n", port: 49152) == nil)
+        #expect(LoopbackListener.parseCallbackRequest(
+            "GET /desktop-auth/callback?state=b HTTP/1.1\r\nHost: 127.0.0.1:49152\r\n\r\n", port: 49152) == nil)
+    }
+}
+
+@Suite struct MultipartUploadSanitizationTests {
+    @Test func stripsHeaderInjectionCharactersFromMultipartMetadata() {
+        let body = APIClient.multipartBody(
+            boundary: "test-boundary",
+            field: "file\"\r\nX-Injected: 1",
+            fileName: "a.png\"\r\nX-Evil: yes",
+            contentType: "image/png\r\nX-Other: bad",
+            data: Data([1, 2, 3]))
+        let text = String(decoding: body, as: UTF8.self)
+        let headerSection = text.components(separatedBy: "\r\n\r\n").first ?? ""
+        let headerLines = headerSection.components(separatedBy: "\r\n")
+        #expect(headerLines.count == 3)
+        #expect(headerLines[0] == "--test-boundary")
+        #expect(headerLines[1] == "Content-Disposition: form-data; name=\"fileX-Injected: 1\"; filename=\"a.pngX-Evil: yes\"")
+        #expect(headerLines[2] == "Content-Type: image/pngX-Other: bad")
     }
 }
 

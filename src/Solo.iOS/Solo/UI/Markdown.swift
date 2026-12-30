@@ -25,7 +25,6 @@ struct SoloMarkdown: View {
     var pictures = true
 
     private static let taskScheme = "solo-task"
-    private static let allowedSchemes: Set<String> = ["http", "https", "mailto"]
 
     var body: some View {
         Markdown(rendered, baseURL: session.api.baseURL)
@@ -44,10 +43,7 @@ struct SoloMarkdown: View {
                     navigator.open(route)
                     return .handled
                 }
-                guard let scheme = url.scheme?.lowercased(), Self.allowedSchemes.contains(scheme) else {
-                    return .discarded
-                }
-                return .systemAction
+                return Platform.opensOutside(url) ? .systemAction : .discarded
             })
             .selectable(selectable)
     }
@@ -164,7 +160,7 @@ private struct FetchesPictures: ViewModifier {
 /// app's own routes, pasted into a description by someone on a desktop.
 enum SoloLinks {
     static func route(for url: URL, instance: URL) -> Route? {
-        guard url.host() == instance.host(), url.port == instance.port else { return nil }
+        guard RedirectGuard.sameOrigin(url, as: instance) else { return nil }
         let parts = url.pathComponents.filter { $0 != "/" }
         guard parts.count >= 2, parts[0].lowercased() == "projects" else { return nil }
         let project = Aliases.normalize(parts[1])

@@ -66,6 +66,7 @@ nonisolated final class ArtCourier: NSObject, URLSessionDownloadDelegate, @unche
 
     private let folder: URL
     private let state = Mutex(State())
+    private let redirects = RedirectGuard()
     private var session: URLSession!
 
     private init(_ scope: String, folder: URL) {
@@ -161,6 +162,11 @@ nonisolated final class ArtCourier: NSObject, URLSessionDownloadDelegate, @unche
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         moved(downloadTask, totalBytesWritten)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        redirects.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: request, completionHandler: completionHandler)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64,
