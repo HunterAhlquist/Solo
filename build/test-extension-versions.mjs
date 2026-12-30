@@ -159,13 +159,13 @@ const published = [
     { id: 'roadmap', version: '1.4.2', release: 'v0.9.0' },
 ];
 
-test('against the manifest, a rebuilt extension below its entry is a fault', async t => {
+test('against the manifest, an extension below its entry is a fault', async t => {
     const { cwd, write } = released(t);
     const baseline = manifest(cwd, published);
-    assert.deepEqual(await belowManifest({ baseline, tag: 'v1.1.0', rebuilt: both, cwd }), []);
+    assert.deepEqual(await belowManifest({ baseline, tag: 'v1.1.0', names: both, cwd }), []);
 
     write('Roadmap', { id: 'roadmap', version: '1.4.1' });
-    const faults = await belowManifest({ baseline, tag: 'v1.1.0', rebuilt: both, cwd });
+    const faults = await belowManifest({ baseline, tag: 'v1.1.0', names: both, cwd });
     assert.equal(faults.length, 1);
     assert.match(faults[0], /extensions\/Roadmap \(roadmap\) is at 1\.4\.1, below the 1\.4\.2 that v0\.9\.0 offers/);
 });
@@ -178,7 +178,7 @@ test('the manifest is believed over the tag when they disagree', async t => {
     write('AI', { id: 'mcp', version: '1.10.5' });
 
     assert.deepEqual(await wentDown({ previous: 'v1.0.0', names: both, cwd }), []);
-    assert.equal((await belowManifest({ baseline, tag: 'v1.1.0', rebuilt: both, cwd })).length, 1);
+    assert.equal((await belowManifest({ baseline, tag: 'v1.1.0', names: both, cwd })).length, 1);
 });
 
 test('every fault against the manifest is reported, not only the first', async t => {
@@ -186,28 +186,27 @@ test('every fault against the manifest is reported, not only the first', async t
     const baseline = manifest(cwd, published);
     write('AI', { id: 'mcp', version: '1.0.0' });
     write('Roadmap', { id: 'roadmap', version: '1.0.0' });
-    assert.equal((await belowManifest({ baseline, tag: 'v1.1.0', rebuilt: both, cwd })).length, 2);
+    assert.equal((await belowManifest({ baseline, tag: 'v1.1.0', names: both, cwd })).length, 2);
 });
 
-// These are the release job's own rules (`progress`), so that this passes
-// exactly what it would pass: an entry that is only carried forward is not
-// compared, and neither is one an earlier run of this same tag wrote.
-test('only what the release rebuilds is compared, and not with its own entry', async t => {
+// The release job's own rule (`progress`): an entry an earlier run of this
+// same tag wrote is not something to be below. And a manifest with no
+// extensions in it has nothing to compare.
+test('an extension is not compared with the entry this tag already wrote', async t => {
     const { cwd, write } = released(t);
     write('AI', { id: 'mcp', version: '1.0.0' });
 
     const baseline = manifest(cwd, published);
-    assert.deepEqual(await belowManifest({ baseline, tag: 'v1.1.0', rebuilt: '["Roadmap"]', cwd }), []);
-    assert.deepEqual(await belowManifest({ baseline, tag: 'v1.1.0', rebuilt: '[]', cwd }), []);
-    assert.deepEqual(await belowManifest({ baseline, tag: 'v1.0.0', rebuilt: both, cwd }), []);
-    assert.deepEqual(await belowManifest({ baseline: manifest(cwd, undefined), tag: 'v1.1.0', rebuilt: both, cwd }), []);
+    assert.equal((await belowManifest({ baseline, tag: 'v1.1.0', names: both, cwd })).length, 1);
+    assert.deepEqual(await belowManifest({ baseline, tag: 'v1.0.0', names: both, cwd }), []);
+    assert.deepEqual(await belowManifest({ baseline: manifest(cwd, undefined), tag: 'v1.1.0', names: both, cwd }), []);
 });
 
 test('a manifest that cannot be read is an error, not a pass', async t => {
     const { cwd } = released(t);
     fs.writeFileSync(path.join(cwd, 'broken.json'), '{');
-    await assert.rejects(belowManifest({ baseline: path.join(cwd, 'broken.json'), tag: 'v1.1.0', rebuilt: both, cwd }));
-    await assert.rejects(belowManifest({ baseline: path.join(cwd, 'absent.json'), tag: 'v1.1.0', rebuilt: both, cwd }));
+    await assert.rejects(belowManifest({ baseline: path.join(cwd, 'broken.json'), tag: 'v1.1.0', names: both, cwd }));
+    await assert.rejects(belowManifest({ baseline: path.join(cwd, 'absent.json'), tag: 'v1.1.0', names: both, cwd }));
 });
 
 test('the extensions have to be a list of folders', async t => {
@@ -249,23 +248,23 @@ test('given the manifest too, the command makes both comparisons', t => {
             return { code: error.status, out: error.stderr };
         }
     };
-    const release = ['--baseline', baseline, '--tag', 'v1.1.0', '--rebuilt'];
+    const release = ['--baseline', baseline, '--tag', 'v1.1.0'];
 
     // Above the tag's 1.10.0 and below the manifest's 1.11.0.
     write('AI', { id: 'mcp', version: '1.10.5' });
     assert.equal(run('v1.0.0', both).code, 0);
-    const lowered = run('v1.0.0', both, ...release, '["AI"]');
+    const lowered = run('v1.0.0', both, ...release);
     assert.equal(lowered.code, 1);
     assert.match(lowered.out, /^::error::extensions\/AI \(mcp\) is at 1\.10\.5, below the 1\.11\.0 that v1\.0\.0 offers/);
 
     write('AI', { id: 'mcp', version: '1.11.1' });
-    const passed = run('v1.0.0', both, ...release, '["AI"]');
+    const passed = run('v1.0.0', both, ...release);
     assert.equal(passed.code, 0);
-    assert.match(passed.out, /Nor is any that v1\.1\.0 rebuilds below the manifest it is merged over\./);
+    assert.match(passed.out, /Nor is any below the manifest v1\.1\.0 is merged over\./);
 
-    // Half of the three, or a word that is none of them, is a mistake in the
-    // workflow, and must not read as "no manifest to compare with".
+    // Half of the pair, or a word that is neither, is a mistake in the
+    // caller, and must not read as "no manifest to compare with".
     assert.equal(run('v1.0.0', both, '--baseline', baseline).code, 1);
-    assert.equal(run('v1.0.0', both, '--manifest', baseline, '--tag', 'v1.1.0', '--rebuilt', '[]').code, 1);
-    assert.equal(run('v1.0.0', both, '--baseline', baseline, '--tag', 'v1.1.0', '--rebuilt').code, 1);
+    assert.equal(run('v1.0.0', both, '--manifest', baseline, '--tag', 'v1.1.0').code, 1);
+    assert.equal(run('v1.0.0', both, '--baseline', baseline, '--tag').code, 1);
 });

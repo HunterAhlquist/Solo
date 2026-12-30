@@ -103,8 +103,8 @@ compared with the entry it replaces:
 
 By then the image has been pushed, so a release that failed there would be
 half made. The last case is therefore also asked before anything is built:
-`build/extension-versions.mjs` runs in the first job of every run, the one all
-the others wait for.
+`build/extension-version-gate.sh` runs in the first job of every run, the one
+all the others wait for.
 
 - On every run, pull requests included, it compares each extension's
   `extension.json` with the one at the previous release's tag, matched by id so
@@ -112,26 +112,29 @@ the others wait for.
   checkout, and it stops a lowered version before it reaches `main`.
 - On a tag it also fetches the manifest the release will be merged over, with
   the script the release job uses (`build/release-baseline.sh`), and makes that
-  job's comparison with that job's function, over the extensions the tag
-  rebuilds. The tag and what was published from it should agree, since
-  `extension.json` is an input to its own package; this is for when they don't,
-  so that what passes the first job is what assembly would pass.
+  job's comparison with that job's function. The tag and what was published
+  from it should agree, since `extension.json` is an input to its own package;
+  this is for when they don't, so that what passes the first job is what
+  assembly would pass. It compares every extension where assembly compares the
+  ones it rebuilt, which is the same thing unless an extension's sources sit
+  below what was published for it, and that is worth stopping for.
 
-A tag that fails either publishes nothing. The check at assembly stays where it
-was, now with nothing left for it to find.
+Desktop Release runs the same command in its own first job. It builds nothing
+an extension's version could change, but it writes to the same release from
+the same tag and waits for nothing in `ci.yml`: without it, a tag `ci.yml`
+refused would still get a release, with the installers and a manifest carried
+forward. A tag that fails the check publishes nothing from either. The check at
+assembly stays where it was, with nothing left for it to find.
 
-Refusing a tag in the first job only works while the workflow keeps its shape,
-so that is [linted](../build/test-release-first-job.sh): the check and the
-fetch before it are steps of that job, with the check handed what was fetched,
-every other job needs it, and the release job, which runs under
-`always()` to get past a skipped image job, asks for that job's result by name
-and not only for its outputs.
+Refusing a tag in the first job only works while the workflows keep their
+shape, so that is [linted](../build/test-release-first-job.sh) for both: the
+check is a step of that job and is given the tag, every other job needs that
+job, and the release jobs, which run under `always()` to get past a skipped or
+failed build, ask for that job's result by name and not only for its outputs.
 
-The comparison is the server's, written a second time in
-`build/release-manifest.mjs` because the release job has no server to ask.
-[tests/fixtures/version-order.json](../tests/fixtures/version-order.json) is
-the one statement of how versions are read and ordered, and both
-`SemanticVersion` and the script's copy are tested against it.
+What this does not cover is the two workflows that upload the iPhone, iPad and
+Mac builds to TestFlight. They take nothing from an extension and write nothing
+to the release, so a tag refused here still uploads its builds there.
 
 `Directory.Packages.props` holds the version of every package the product is
 built with, so changing it rebuilds all three kinds of component. The packages

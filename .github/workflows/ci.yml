@@ -106,30 +106,14 @@ jobs:
       # which needs nothing but the checkout. A tag is compared as well with
       # the manifest its release will be merged over, found the way the release
       # job finds it, so that what passes here is what that job would pass.
-      - name: Find the manifest this release would replace
-        id: replaced
-        if: github.event_name == 'push'
+      # Desktop Release starts from the same tag and runs the same command, so
+      # that neither workflow publishes for a tag the other refused over this.
+      - name: Check that no extension's version went down
         env:
           GH_TOKEN: ${{ github.token }}
           PREVIOUS: ${{ steps.diff.outputs.previous }}
-        run: |
-          set -euo pipefail
-          path=$(bash build/release-baseline.sh "$GITHUB_REF_NAME" "$PREVIOUS" "$RUNNER_TEMP/replaced")
-          echo "path=${path}" >> "$GITHUB_OUTPUT"
-
-      - name: Check that no extension's version went down
-        env:
-          PREVIOUS: ${{ steps.diff.outputs.previous }}
-          EXTENSIONS: ${{ steps.diff.outputs.extensions }}
-          REBUILT: ${{ steps.diff.outputs.changed_extensions }}
-          REPLACED: ${{ steps.replaced.outputs.path }}
-        run: |
-          set -euo pipefail
-          args=("$PREVIOUS" "$EXTENSIONS")
-          if [ -n "$REPLACED" ]; then
-            args+=(--baseline "$REPLACED" --tag "$GITHUB_REF_NAME" --rebuilt "$REBUILT")
-          fi
-          node build/extension-versions.mjs "${args[@]}"
+          TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: bash build/extension-version-gate.sh "$PREVIOUS" "$TAG"
 
   build-test:
     needs: changes
@@ -155,6 +139,7 @@ jobs:
           bash build/test-release-channel.sh
           bash build/test-release-baseline.sh
           bash build/test-release-inputs.sh
+          bash build/test-extension-version-gate.sh
           bash build/test-release-first-job.sh
           bash build/test-release-gating.sh
           bash build/test-prune-prereleases.sh
