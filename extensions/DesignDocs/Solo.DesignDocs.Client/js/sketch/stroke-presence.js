@@ -10,7 +10,7 @@ export function strokePresence(stroke,delivered=0){
     // Rendering is whole pixels; hundredths keep the shape and halve the message.
     return {...rest,base,points:points.slice(base,base+presenceLimit).map(p=>[round(p[0],100),round(p[1],100),round(p[2],1000)])};
 }
-const same=(a,b)=>a===b||(!!a&&!!b&&a[0]===b[0]&&a[1]===b[1]&&a[2]===b[2]);
+const same=(a,b)=>a===b||(Boolean(a)&&Boolean(b)&&a[0]===b[0]&&a[1]===b[1]&&a[2]===b[2]);
 // Rebuilds each collaborator's held stroke from those messages, at the sender's sample
 // indices. Samples not received yet are holes, filled when they arrive. `revision` changes
 // whenever a sample before the end is filled or changed, so a renderer that extends what it

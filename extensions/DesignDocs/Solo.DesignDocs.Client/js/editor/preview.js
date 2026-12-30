@@ -153,6 +153,6 @@ export const livePreview = (bridge,images) => StateField.define({
     update:(_,transaction)=>build({state:transaction.state},bridge,images),
     provide:field=>[
         EditorView.decorations.from(field),
-        EditorView.atomicRanges.of(view=>view.state.field(field).update({filter:(_from,_to,value)=>!!value.spec.media})),
+        EditorView.atomicRanges.of(view=>view.state.field(field).update({filter:(_from,_to,value)=>Boolean(value.spec.media)})),
     ],
 });

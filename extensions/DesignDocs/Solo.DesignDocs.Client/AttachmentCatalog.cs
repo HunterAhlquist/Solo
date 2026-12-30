@@ -7,7 +7,14 @@ namespace Solo.DesignDocs.Client;
 public sealed record AttachmentItem(Guid Id,bool Sketch,string Path,string Name,Guid? OwnerId,string? OwnerName,
     IReadOnlyList<Guid> EmbeddedIn,IReadOnlyList<string> Targets,string? Detail,ArtDto? Art=null)
 {
-    public string Kind=>Art is not null?"concept art":Sketch?"sketch":"image";
+    public string Kind
+    {
+        get
+        {
+            if (Art is not null) return "concept art";
+            return Sketch ? "sketch" : "image";
+        }
+    }
     public AttachmentItem Showing(ArtDto art)=>this with{Name=art.Title,Art=art,
         Detail=$"{ArtNames.Extension(art.Current.Name).TrimStart('.').ToUpperInvariant()} {AttachmentCatalog.FileSize(art.Current.Size)}".Trim()};
     public bool InThisNote(Guid note)=>OwnerId==note||EmbeddedIn.Contains(note);
@@ -24,7 +31,13 @@ public static class AttachmentCatalog
     public static bool Pending(string path,Guid id,Guid note)=>path.StartsWith(AttachmentPaths.ForNote(note,id+"/"),StringComparison.Ordinal)||path.StartsWith($"offline/{id}/",StringComparison.Ordinal);
 
     // Decimal units, as file managers show and js/media/art.js does.
-    public static string FileSize(long bytes)=>bytes<1_000_000?$"{Math.Max(1,(bytes+500)/1000)} KB":bytes<10_000_000?$"{bytes/1e6:0.0} MB":bytes<1_000_000_000?$"{bytes/1e6:0} MB":$"{bytes/1e9:0.0} GB";
+    public static string FileSize(long bytes)
+    {
+        if (bytes < 1_000_000) return $"{Math.Max(1, (bytes + 500) / 1000)} KB";
+        if (bytes < 10_000_000) return $"{bytes / 1e6:0.0} MB";
+        if (bytes < 1_000_000_000) return $"{bytes / 1e6:0} MB";
+        return $"{bytes / 1e9:0.0} GB";
+    }
 
     public static List<AttachmentItem> Build(AttachmentListDto list,TreeDto tree,Guid current,IReadOnlyList<string>? live)
     {

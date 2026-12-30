@@ -161,7 +161,7 @@ export function start(reference, hostId) {
     let dialogUp = false;
     const said = new WeakSet();
     watcher = new MutationObserver(() => {
-        const up = !!document.querySelector('.mud-dialog-container .mud-dialog');
+        const up = Boolean(document.querySelector('.mud-dialog-container .mud-dialog'));
         if (up !== dialogUp) {
             dialogUp = up;
             window.solo.host.post('kitDialog', { open: up });

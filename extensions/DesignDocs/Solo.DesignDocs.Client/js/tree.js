@@ -9,7 +9,7 @@ export function mountTree(root,bridge){
         ghost=document.createElement('div');ghost.className='design-docs-tree-ghost';ghost.textContent=press.item.dataset.docName;document.body.append(ghost);
         press.item.classList.add('is-dragging');render();
     });
-    const ticker=mountTitleTicker(root,()=>!!intent.press);
+    const ticker=mountTitleTicker(root,()=>Boolean(intent.press));
     function render(){
         const press=intent.press;if(!press?.active||disposed)return;
         const [x,y]=press.point;ghost.style.left=(x+12)+'px';ghost.style.top=(y+12)+'px';highlight(document.elementFromPoint(x,y));

@@ -4,13 +4,29 @@
 @inject IDialogService Dialogs
 @implements IDisposable
 <MudTooltip Text="@Title">
-    <MudIconButton Icon="@(_busy||_ready&&_left>0?Icons.Material.Filled.Downloading:_ready?Icons.Material.Filled.OfflinePin:Icons.Material.Filled.CloudDownload)" Disabled="_busy||_ready" Class="design-docs-offline-button" OnClick="Download" aria-label="@(_ready?Title:"Keep this vault offline")" />
+    <MudIconButton Icon="@ButtonIcon" Disabled="_busy||_ready" Class="design-docs-offline-button" OnClick="Download" aria-label="@(_ready?Title:"Keep this vault offline")" />
 </MudTooltip>
 @code{
     [Parameter] public Guid ProjectId{get;set;}
     [Parameter] public Guid VaultId{get;set;}
     private bool _ready,_busy,_disposed;private int _left;private IJSObjectReference? _module;
-    private string Title=>!_ready?"Download this vault for offline use":_left==0?"Vault downloaded to this device":$"Vault downloaded to this device. {(_left==1?"1 art file is":$"{_left} art files are")} still to come.";
+    private string ButtonIcon
+    {
+        get
+        {
+            if (_busy || (_ready && _left > 0)) return Icons.Material.Filled.Downloading;
+            return _ready ? Icons.Material.Filled.OfflinePin : Icons.Material.Filled.CloudDownload;
+        }
+    }
+    private string Title
+    {
+        get
+        {
+            if (!_ready) return "Download this vault for offline use";
+            if (_left == 0) return "Vault downloaded to this device";
+            return $"Vault downloaded to this device. {(_left == 1 ? "1 art file is" : $"{_left} art files are")} still to come.";
+        }
+    }
     protected override void OnInitialized()=>OfflineEvents.Changed+=Changed;
     private void Changed(Guid project){if(project==ProjectId&&!_disposed)_=InvokeAsync(async()=>{await OnParametersSetAsync();if(!_disposed)StateHasChanged();});}
     protected override async Task OnParametersSetAsync(){var vaultId=VaultId;_module=await DesignDocsAssets.ModuleAsync(Js,new(Api));var status=await _module.InvokeAsync<DownloadStatus>("offlineStatus",vaultId.ToString());if(!_disposed&&vaultId==VaultId){_ready=status?.Ready??false;_left=status?.Left??0;}}

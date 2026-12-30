@@ -43,9 +43,22 @@ public static class NoteFileUses
         var fitting=same.Count>0?same:picture?[]:own;
         // Where more than one fits, which of them is for the person to say.
         var likely=fitting.Count==1?fitting:[];
-        return [..likely.Select(a=>NoteFileUse.Replace(a.Id)),
-            ..picture?Layered.Contains(type)?new[]{NoteFileUse.Art,NoteFileUse.Image}:[NoteFileUse.Image,NoteFileUse.Art]:[NoteFileUse.Art],
-            ..named.Except(likely).Select(a=>NoteFileUse.Replace(a.Id))];
+        var defaults = new List<NoteFileUse>();
+        if (picture && Layered.Contains(type))
+        {
+            defaults.Add(NoteFileUse.Art);
+            defaults.Add(NoteFileUse.Image);
+        }
+        else if (picture)
+        {
+            defaults.Add(NoteFileUse.Image);
+            defaults.Add(NoteFileUse.Art);
+        }
+        else
+        {
+            defaults.Add(NoteFileUse.Art);
+        }
+        return [..likely.Select(a=>NoteFileUse.Replace(a.Id)), ..defaults, ..named.Except(likely).Select(a=>NoteFileUse.Replace(a.Id))];
     }
 
     // What each of several files is to be: what was chosen for it, or else the likeliest. One artwork that
@@ -75,12 +88,14 @@ public static class NoteFileUses
     }
 
     // Why a file can't be added as anything.
-    public static string Refusal(NoteFileToAdd file,ArtListDto? list)=>
-        file.Folder?"A folder can’t be added.":
-        file.Size<=0?"This file is empty.":
-        list is null?"This file can only be added as concept art, and Solo hasn’t said yet whether it takes any.":
-        !list.Available?"This file can only be added as concept art, which needs file storage. A super admin can turn it on.":
-        $"This file is larger than the {AttachmentCatalog.FileSize(list.MaxFileBytes)} this instance takes.";
+    public static string Refusal(NoteFileToAdd file, ArtListDto? list)
+    {
+        if (file.Folder) return "A folder can’t be added.";
+        if (file.Size <= 0) return "This file is empty.";
+        if (list is null) return "This file can only be added as concept art, and Solo hasn’t said yet whether it takes any.";
+        if (!list.Available) return "This file can only be added as concept art, which needs file storage. A super admin can turn it on.";
+        return $"This file is larger than the {AttachmentCatalog.FileSize(list.MaxFileBytes)} this instance takes.";
+    }
 }
 
 // Which version of each artwork somebody has seen, so that a file is never sent as if it had been made

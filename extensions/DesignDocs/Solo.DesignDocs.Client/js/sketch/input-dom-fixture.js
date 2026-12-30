@@ -13,7 +13,7 @@ export class Element {
     getBoundingClientRect(){return {left:0,top:0,width:this.clientWidth,height:this.clientHeight};}
     focus(){this.ownerDocument.activeElement=this;} blur(){if(this.ownerDocument.activeElement===this)this.ownerDocument.activeElement=null;this.emit('blur');}
     setPointerCapture(id){this.captures.add(id);} hasPointerCapture(id){return this.captures.has(id);} releasePointerCapture(id){this.captures.delete(id);}
-    addEventListener(type,handler,options={}){const listeners=this.listeners.get(type)??[];listeners.push({handler,capture:options===true||!!options.capture,passive:!!options.passive});this.listeners.set(type,listeners);}
+    addEventListener(type,handler,options={}){const listeners=this.listeners.get(type)??[];listeners.push({handler,capture:options===true||Boolean(options.capture),passive:Boolean(options.passive)});this.listeners.set(type,listeners);}
     removeEventListener(type,handler){this.listeners.set(type,(this.listeners.get(type)??[]).filter(item=>item.handler!==handler));}
     emit(type,values={}){
         const event={type,target:this,cancelable:true,defaultPrevented:false,preventDefault(){if(this.cancelable&&!this.passive)this.defaultPrevented=true;},stopPropagation(){this.stopped=true;},...values};

@@ -573,7 +573,7 @@ else
                  @ondragenter="@(() => _dropTarget = scheme)" @ondragleave="@(() => _dropTarget = null)"
                  @ondrop="@(() => _dropTarget = null)">
                 <MudText Typo="Typo.caption" Color="Color.Secondary" Class="branding-background-hint">
-                    @(_changingBackground == scheme ? "Saving…" : url is null ? "Theme's background · drop a picture here" : "Drop a picture to replace")
+                    @BackgroundCaption(scheme, url)
                 </MudText>
                 @if (!busy)
                 {
@@ -585,7 +585,7 @@ else
             <div class="d-flex align-center mt-1" style="gap:.5rem">
                 <MudButton StartIcon="@Icons.Material.Filled.Upload" Variant="Variant.Outlined" Size="Size.Small"
                            Disabled="@busy" Class="position-relative">
-                    @(_changingBackground == scheme ? "Saving…" : url is null ? "Upload" : "Replace")
+                    @BackgroundButtonLabel(scheme, url)
                     @if (!busy)
                     {
                         <InputFile OnChange="@(e => SetBackgroundAsync(scheme, e))" accept=".jpg,.jpeg,.png,.webp"
@@ -913,6 +913,18 @@ else
         "Failed" => "disabled",
         _ => "data present, package missing",
     };
+
+    private string BackgroundCaption(BackgroundScheme scheme, string? url)
+    {
+        if (_changingBackground == scheme) return "Saving…";
+        return url is null ? "Theme's background · drop a picture here" : "Drop a picture to replace";
+    }
+
+    private string BackgroundButtonLabel(BackgroundScheme scheme, string? url)
+    {
+        if (_changingBackground == scheme) return "Saving…";
+        return url is null ? "Upload" : "Replace";
+    }
 
     private async Task ReloadAsync()
     {

@@ -16,7 +16,12 @@
         var preference = localStorage.getItem('solo.colorScheme');
         var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
         var dark = preference === 'Dark' || (preference !== 'Light' && prefersDark);
-        var source = preference === 'Light' ? 'light' : preference === 'Dark' ? 'dark' : 'system';
+        var source = 'system';
+        if (preference === 'Light') {
+            source = 'light';
+        } else if (preference === 'Dark') {
+            source = 'dark';
+        }
 
         // Also read by app.css for the light-scheme splash defaults.
         root.dataset.colorScheme = dark ? 'dark' : 'light';

@@ -44,7 +44,7 @@ export async function mountSketch(root,bridge,options){
     const sound=new Audio(options.explosionSoundUrl);sound.preload='auto';
     const reduced=matchMedia('(prefers-reduced-motion: reduce)');
     const say=message=>{status.textContent=message;};
-    const provider=new Provider({send:(kind,data)=>bridge.invokeMethodAsync('Send',kind,data)}, {canWrite:options.canWrite,user:options.user,documentId:options.documentId,projectId:options.projectId,vaultId:options.vaultId,atomicSync:true,hasDraft:()=>!!active||(selected?.pointer!==undefined&&(selected.dx!==0||selected.dy!==0))||clearing||commands.size>0,
+    const provider=new Provider({send:(kind,data)=>bridge.invokeMethodAsync('Send',kind,data)}, {canWrite:options.canWrite,user:options.user,documentId:options.documentId,projectId:options.projectId,vaultId:options.vaultId,atomicSync:true,hasDraft:()=>Boolean(active)||(selected?.pointer!==undefined&&(selected.dx!==0||selected.dy!==0))||clearing||commands.size>0,
         status:message=>{say(message);if(provider.synced&&provider.canWrite&&!meta.size)provider.doc.transact(()=>Object.entries(options.meta).forEach(([k,v])=>meta.set(k,v)),local);},
         // Presence that reached the relay; the next message starts after it. A message holds
         // at most one bounded chunk, so while samples remain unsent (a newcomer being filled
@@ -401,7 +401,7 @@ export async function mountSketch(root,bridge,options){
     }
     async function command(action,value){
         if(disposed||closing)return;
-        if(action==='touchDrawing'){inputMode.touchDrawing=!!value;return;}
+        if(action==='touchDrawing'){inputMode.touchDrawing=Boolean(value);return;}
         if(action==='zoomIn'){setView(anchoredView(currentView(),center(),zoom*1.25));return;}
         if(action==='zoomOut'){setView(anchoredView(currentView(),center(),zoom/1.25));return;}
         if(action==='fit'){resetView();return;}
@@ -429,7 +429,7 @@ export async function mountSketch(root,bridge,options){
         else if(action==='ink')ink=value;
         else if(action==='level')level=Number(value);
         else if(action==='peak')peak=strokePeak(Number(value));
-        else if(action==='constrain')constrain=!!value;
+        else if(action==='constrain')constrain=Boolean(value);
         else if(action==='undo')undo.undo();
         else if(action==='redo')undo.redo();
         else if(action==='clear')await clear();
@@ -482,6 +482,6 @@ export async function mountSketch(root,bridge,options){
     const removeSaveGuard=globalThis.solo?.offline?.guard(waitForSave);
     // Closing saves, then tells the note's viewers once that their preview is stale.
     async function close(timeout){const saved=await waitForSave(timeout);if(saved&&!disposed)await provider.closed();return saved;}
-    draw();return {waitForSave,close,command:trackedCommand,connected:value=>provider.connected(value),deleted:()=>provider.markDeleted(),unsaved:()=>provider.hasPending||!!provider.options.hasDraft?.(),discard:()=>provider.discard(),receive:(kind,data)=>provider.receive(kind,data),presence:users=>provider.presence(users),
+    draw();return {waitForSave,close,command:trackedCommand,connected:value=>provider.connected(value),deleted:()=>provider.markDeleted(),unsaved:()=>provider.hasPending||Boolean(provider.options.hasDraft?.()),discard:()=>provider.discard(),receive:(kind,data)=>provider.receive(kind,data),presence:users=>provider.presence(users),
         dispose(){disposed=true;stopCaret();textDragCleanup?.();shellObserver.disconnect();removeSaveGuard?.();dialog?.removeEventListener('keydown',closeKey,true);peerCursors.dispose();stopDesktopRotation();scene.dispose();themeObserver.disconnect();dialog?.removeEventListener('selectstart',preventSelection,true);dialog?.removeEventListener('contextmenu',preventSelection,true);document.removeEventListener('selectionchange',clearNativeSelection);for(const type of ['touchstart','touchmove','touchend'])viewport.removeEventListener(type,preventNativeTouch,true);for(const type of ['mousedown','dblclick'])viewport.removeEventListener(type,preventSelection,true);dialog?.removeEventListener('pointerdown',preventPalm,true);resize.disconnect();for(const timer of timers)clearTimeout(timer);sound.pause();sound.removeAttribute('src');if(frameRequest!==null)cancelAnimationFrame(frameRequest);clearInterval(boil);observer.disconnect();undo.destroy();provider.dispose();downloads.forEach(url=>URL.revokeObjectURL(url));viewport.removeEventListener('pointerdown',down);viewport.removeEventListener('pointermove',move);viewport.removeEventListener('pointerup',up);viewport.removeEventListener('pointercancel',up);viewport.removeEventListener('pointerup',endTap);viewport.removeEventListener('pointercancel',endTap);viewport.removeEventListener('wheel',wheel);viewport.removeEventListener('keydown',keydown);viewport.removeEventListener('keyup',keyup);viewport.removeEventListener('blur',blur);viewport.removeEventListener('pointerleave',leavePointer);viewport.removeEventListener('gesturestart',gestureStart);viewport.removeEventListener('gesturechange',gestureChange);viewport.removeEventListener('gestureend',gestureEnd);canvas.removeEventListener('webkitmouseforcewillbegin',forceWillBegin);canvas.removeEventListener('webkitmouseforcechanged',forceChanged);root.replaceChildren();}};
 }

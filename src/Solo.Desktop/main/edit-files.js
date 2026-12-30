@@ -107,7 +107,7 @@ class FileEdits {
             if (!this.watchers.has(edit.id)) {
                 edit.announced = taken?.hash;
             }
-            listed.push({ id: edit.id, name: edit.name, tag: edit.tag, changed: taken, busy: !!edit.busy, beside });
+            listed.push({ id: edit.id, name: edit.name, tag: edit.tag, changed: taken, busy: Boolean(edit.busy), beside });
             this.watch(edit);
             setImmediate(() => this.lookBeside(edit).catch(() => {}));
         }

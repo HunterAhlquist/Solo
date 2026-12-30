@@ -87,8 +87,14 @@ public sealed class MarkdownContributions(IServiceProvider services) : IAsyncDis
 
     // Labels are text, never a second markdown input or an HTML escape hatch.
     private static string EscapeLabel(string label) => string.Concat(label.Select(c =>
-        char.IsAscii(c) && char.IsPunctuation(c) || c is '<' or '>' or '`' or '~' or '+' or '=' or '|' or '^'
-            ? "\\" + c : char.IsControl(c) ? " " : c.ToString()));
+    {
+        if (char.IsAscii(c) && char.IsPunctuation(c) || c is '<' or '>' or '`' or '~' or '+' or '=' or '|' or '^')
+        {
+            return "\\" + c;
+        }
+
+        return char.IsControl(c) ? " " : c.ToString();
+    }));
 
     public async ValueTask DisposeAsync()
     {
