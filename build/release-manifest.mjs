@@ -49,6 +49,18 @@ const maxManifestBytes = 1024 * 1024;
 
 export const SCHEMA = 1;
 
+// What ExtensionPackageLoader.Validate accepts for the two fields a package is
+// named by and an entry is keyed by. A package that fails these would be
+// refused by every server it was offered to, so it is refused here, before it
+// is described as an update. The loader asks more of a manifest than this
+// (its schema, hooks, routes and version ranges); an extension's own tests are
+// where that is proved, by loading the package. The test for this file holds
+// the two patterns to the loader's.
+export const idShape = /^[a-z0-9][a-z0-9-]{0,63}$/;
+export const versionShape = /^[A-Za-z0-9][A-Za-z0-9.+-]{0,31}$/;
+const loadableId = id => typeof id === 'string' && idShape.test(id);
+const loadableVersion = version => typeof version === 'string' && versionShape.test(version) && !version.includes('..');
+
 async function readJson(file) {
     return JSON.parse(await fs.readFile(file, 'utf8'));
 }
@@ -93,7 +105,7 @@ export async function extensionIds({ sources, names }) {
     for (const name of list) {
         const file = `${sources}/${name}/Solo.${name}/extension.json`;
         const { id } = await readJson(file);
-        if (typeof id !== 'string' || id === '') throw new Error(`${file} has no id.`);
+        if (!loadableId(id)) throw new Error(`${file} has no id the loader accepts; it gives ${JSON.stringify(id)}.`);
         if (folders.has(id)) throw new Error(`${sources}/${folders.get(id)}/ and ${sources}/${name}/ both have the id ${id}.`);
         folders.set(id, name);
     }
@@ -142,8 +154,8 @@ export async function describeExtensions({ dir, tag, base, names, label }) {
         if (size > maxPackageBytes) throw new Error(`${name} exceeds the extension package limit.`);
         const manifest = await readZipEntry(file, 'extension.json');
         const { id, version, soloApiVersion, soloClientVersion } = JSON.parse(manifest);
-        if (typeof id !== 'string' || id === '' || typeof version !== 'string' || version === '') {
-            throw new Error(`The extension.json in ${name} has to give an id and a version.`);
+        if (!loadableId(id) || !loadableVersion(version)) {
+            throw new Error(`The extension.json in ${name} has to give an id and a version the loader accepts; it gives ${JSON.stringify(id)} and ${JSON.stringify(version)}.`);
         }
         const expected = `solo-${id}-${version}${label ? `-${label}` : ''}.zip`;
         if (name !== expected) {
