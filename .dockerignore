@@ -1,14 +1,32 @@
+# The image is built from the project-reference closure of src/Solo.Api, plus
+# build/contract-package.props and Directory.Packages.props (see the
+# Dockerfile). Everything else is kept out of the build context, so that
+# `COPY src/ src/` does not carry the desktop shell's node_modules or the
+# native app into the build, and a change to either does not undo the cached
+# publish layer.
 **/bin/
 **/obj/
+**/node_modules/
 **/.vs/
 **/*.user
 .git/
 .github/
 .claude/
-docs/
-tests/
+.agents/
+.idea/
+artifacts/
 deploy/
+docs/
+extensions/
+Icons/
+samples/
+site/
+templates/
+tests/
+src/Solo.Desktop/
+src/Solo.iOS/
 README.md
+CHANGELOG.md
 LICENSE
 Dockerfile
 .dockerignore
