@@ -152,7 +152,7 @@ rm -f "$archive"
 # when the answer is no, because an upload step looks for it by name.
 if ! dotnet run --project "$root/tests/Solo.Extension.PackageCheck" -c Release -- "$archive"; then
     rm -f "$archive"
-    echo "error: $(basename "$archive") was not kept: it is not a package a server would install." >&2
+    echo "error: $(basename "$archive") was not kept: it is not a package a server could install." >&2
     exit 1
 fi
 
