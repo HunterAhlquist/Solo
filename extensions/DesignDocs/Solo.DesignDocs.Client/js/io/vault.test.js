@@ -1,6 +1,16 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {unzipSync,zipSync} from 'fflate';import * as Y from 'yjs';
 import { inspectZip,batches,markdownFromState,exportSketch,exportArt,zipNames,createTransfer } from './vault.js';import { resolvePath } from '../media/vault-paths.js';import {encode} from '../sync/protocol.js';
 const utf8=new TextEncoder();
+test('an oversized path or folder chain is skipped without losing valid notes', () => {
+    const valid = 'f/'.repeat(64) + 'Note.md';
+    const plan = inspectZip(zipSync({
+        [valid]: utf8.encode('kept'),
+        ['f/' + valid]: utf8.encode('too deep'),
+        [('x'.repeat(200) + '/').repeat(6) + 'Note.md']: utf8.encode('too long'),
+    }));
+    assert.deepEqual(plan.notes, [{ path: valid, markdown: 'kept' }]);
+    assert.equal(plan.skipped.length, 2);
+});
 test('import keeps BOM, CRLF, front matter and dataview text unchanged',()=>{
     const original='\uFEFF---\r\ntitle: Café\r\n---\r\n# Note\r\n```dataview\r\nLIST\r\n```\r\n';
     const plan=inspectZip(zipSync({'Note.md':utf8.encode(original),'.obsidian/config.json':utf8.encode('{}'),'Board.canvas':utf8.encode('{}'),'Drawing.excalidraw.md':utf8.encode('drawing')}));

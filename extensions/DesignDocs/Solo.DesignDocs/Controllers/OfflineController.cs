@@ -22,7 +22,7 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
     private async Task<Vault?> Lock(Guid projectId,Guid vaultId,CancellationToken ct)
     {
         await db.Database.BeginTransactionAsync(ct);
-        return (await db.Vaults.FromSqlInterpolated($"SELECT *, xmin FROM ext_design_docs.\"Vaults\" WHERE \"Id\"={vaultId} AND \"ProjectId\"={projectId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault();
+        return await db.LockVaultAsync(projectId,vaultId,ct);
     }
     private async Task<Vault?> ReadVault(Guid projectId,Guid vaultId,CancellationToken ct)
     {
@@ -118,7 +118,7 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
         if(r.Action=="create"&&r.Entity is "note" or "sketch")await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({"design-docs:document:"+r.TargetId},0))",ct);
         var receipt=await db.OfflineReceipts.FindAsync([caller.UserId,r.Id],ct);
         if(receipt is not null)return receipt.ProjectId==projectId&&receipt.VaultId==vaultId&&receipt.Hash==hash?Content(receipt.Result,"application/json"):Conflict(new{title="Command ID already used"});
-        var vault=(await db.Vaults.FromSqlInterpolated($"SELECT *, xmin FROM ext_design_docs.\"Vaults\" WHERE \"Id\"={vaultId} AND \"ProjectId\"={projectId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault();
+        var vault=await db.LockVaultAsync(projectId,vaultId,ct);
         if(r.Entity=="vault"){if(!VaultsController.CanManage(caller))return Forbid();if(r.TargetId!=vaultId)return BadRequest();}
         else{if(!await CanWrite(ct))return Forbid();if(vault is null)return NotFound();if(vault.IsClosed)return Conflict(new{title="Design doc is closed"});}
         if(r.Action=="delete"&&r.BaseVersions is not null&&!await DeletionUnchanged(vaultId,r,ct))return Conflict(new{title="Content changed elsewhere. Review it before deleting."});
@@ -143,7 +143,7 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
                     if(r.Action=="delete"){deletedDocs=await DocumentIds(vaultId,ct,f.Id);db.Remove(f);}
                     else{
                         var parents=await db.Folders.Where(x=>x.VaultId==vaultId).ToDictionaryAsync(x=>x.Id,x=>x.ParentId,ct);
-                        for(var p=r.ParentId;p.HasValue;p=parents[p.Value])if(p==f.Id)return Conflict(new{title="A folder cannot contain itself"});
+                        if(FolderTree.WouldCreateCycle(parents,f.Id,r.ParentId))return Conflict(new{title="A folder cannot contain itself"});
                         f.Name=r.Name!.Trim();f.ParentId=r.ParentId;
                     }
                 }
@@ -168,7 +168,7 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
             }else{
                 if(s is null)return NotFound();if(s.Version!=r.Version)return Conflict(new{title="Sketch changed elsewhere"});
                 if(r.Action=="delete"){db.Remove(s);deletedDocs.Add(s.Id);}
-                else{if(r.PageSize is not("A3" or "A4" or "A5" or "Letter")||r.Orientation is not("portrait" or "landscape")||r.Pattern is not("empty" or "grid" or "notebook" or "dots"))return BadRequest();s.Name=r.Name!.Trim();s.PageSize=r.PageSize;s.Orientation=r.Orientation;s.Pattern=r.Pattern;}
+                else{if(!SketchFormat.IsValid(r.PageSize,r.Orientation,r.Pattern))return BadRequest();s.Name=r.Name!.Trim();s.PageSize=r.PageSize!;s.Orientation=r.Orientation!;s.Pattern=r.Pattern!;}
             }
             changedSketch=s;await db.SaveChangesAsync(ct);if(r.Action!="delete")result=Dto(s);
         }else{
@@ -181,7 +181,7 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
                     path=AttachmentPaths.ForNote(owner,r.Name!);
                 }else{
                     if(!VaultsController.CanManage(caller))return Forbid();
-                    if(string.IsNullOrWhiteSpace(r.Name)||r.Name.Length>1024||r.Name.StartsWith('/')||r.Name.Contains('\\')||r.Name.Split('/').Any(p=>p is "" or "." or ".."||p.Any(char.IsControl)))return BadRequest();
+                    if(!VaultPaths.IsStorable(r.Name))return BadRequest();
                     path=r.Name;
                 }
                 image=new(){Id=r.TargetId,VaultId=vaultId,Path=path};
@@ -216,8 +216,7 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
             foreach(var f in folders)versions[f.Id]=f.Version;
             foreach(var image in await db.Images.Where(i=>i.VaultId==vaultId).Select(i=>new{i.Id,i.Version}).ToListAsync(ct))versions[image.Id]=image.Version;
         }else if(command.Entity=="folder"){
-            ids.Add(command.TargetId);bool grew;
-            do{grew=false;foreach(var f in folders)if(f.ParentId is {} p&&ids.Contains(p))grew|=ids.Add(f.Id);}while(grew);
+            ids=FolderTree.CollectDescendants(folders.Select(f=>(f.Id,f.ParentId)),command.TargetId);
             foreach(var f in folders.Where(f=>ids.Contains(f.Id)))versions[f.Id]=f.Version;
         }
         foreach(var n in notes.Where(n=>command.Entity=="vault"||command.Entity=="folder"&&n.FolderId is {} p&&ids.Contains(p)||command.Entity=="note"&&n.Id==command.TargetId))versions[n.Id]=n.Version;
@@ -233,8 +232,7 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
         var notes=db.Notes.Where(n=>n.VaultId==vaultId);
         if(folderId is {} root){
             var folders=await db.Folders.Where(f=>f.VaultId==vaultId).Select(f=>new{f.Id,f.ParentId}).ToListAsync(ct);
-            var ids=new HashSet<Guid>{root};bool grew;
-            do{grew=false;foreach(var f in folders)if(f.ParentId is {} parent&&ids.Contains(parent))grew|=ids.Add(f.Id);}while(grew);
+            var ids=FolderTree.CollectDescendants(folders.Select(f=>(f.Id,f.ParentId)),root);
             notes=notes.Where(n=>n.FolderId.HasValue&&ids.Contains(n.FolderId.Value));
         }
         var noteIds=notes.Select(n=>n.Id);

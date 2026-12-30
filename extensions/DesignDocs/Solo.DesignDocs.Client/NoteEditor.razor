@@ -258,8 +258,14 @@
         var images=await Api.GetAsync<List<ImageDto>>(ImageRoot);
         var exact=images.FirstOrDefault(i=>i.Path==path)??images.FirstOrDefault(i=>PendingAttachment(path,i.Id));if(exact is not null)return exact;
         var tree=await Api.GetAsync<TreeDto>($"api/ext/design-docs/projects/{ProjectId}/vaults/{Note.VaultId}");
-        var parts=new List<string>{Note.Name+".md"};
-        for(var parent=Note.FolderId;parent.HasValue;){var folder=tree.Folders.Single(f=>f.Id==parent);parts.Insert(0,folder.Name);parent=folder.ParentId;}
+        var parts = new List<string> { Note.Name + ".md" };
+        var parent = Note.FolderId;
+        while (parent.HasValue)
+        {
+            var folder = tree.Folders.Single(f => f.Id == parent);
+            parts.Insert(0, folder.Name);
+            parent = folder.ParentId;
+        }
         var resolved=VaultPaths.ResolveImage(images.Select(i=>i.Path).ToArray(),path,string.Join('/',parts));
         return images.SingleOrDefault(i=>i.Path==resolved)??throw new InvalidOperationException("Image not found or ambiguous.");
     }

@@ -30,7 +30,8 @@ public static partial class NoteText
     {
         var found = new List<TextHeadingDto>();
         string? fence = null;
-        for (var start = 0; start < markdown.Length;)
+        var start = 0;
+        while (start < markdown.Length)
         {
             var end = markdown.IndexOf('\n', start);
             if (end < 0) end = markdown.Length;

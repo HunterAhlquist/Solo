@@ -24,12 +24,14 @@ export class OfflineSession {
     }
     async request(method,path,body=null,bytes=null){
         if(!this.active)throw new Error("Offline session ended.");
+        const maxRetries = 6;
         let response;
-        for(let attempt=0;;attempt++){
-            response=await this.transport(method,path,body,bytes);
-            if(response.status!==429||attempt>=6||!this.active)break;
-            this.message='The server is busy. Pending changes remain on this device.';await this.notify();
-            await new Promise(resolve=>setTimeout(resolve,Math.min(30000,response.retryAfter??1000)));
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+            response = await this.transport(method, path, body, bytes);
+            if (response.status !== 429 || attempt === maxRetries || !this.active) break;
+            this.message = 'The server is busy. Pending changes remain on this device.';
+            await this.notify();
+            await new Promise(resolve => setTimeout(resolve, Math.min(30000, response.retryAfter ?? 1000)));
         }
         if(!this.active)throw new Error('Offline session ended.');
         if([0,502,503,504].includes(response.status)){this.network=false;throw Object.assign(new Error('The server is unavailable. Changes remain on this device.'),response);}

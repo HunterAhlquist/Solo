@@ -70,6 +70,51 @@ public sealed class AssistantNoticeTests : IDisposable
     public void Another_address_is_asked_about_again(string before, string after, bool again) =>
         Assert.Equal(again, NoticeAt(before) != NoticeAt(after));
 
+    [Theory]
+    [InlineData("169.254.169.254", true)]
+    [InlineData("::ffff:169.254.169.254", true)]
+    [InlineData("64:ff9b::169.254.169.254", true)]
+    [InlineData("fe80::1", true)]
+    [InlineData("fd00:ec2::254", true)]
+    [InlineData("127.0.0.1", false)]
+    [InlineData("10.0.0.5", false)]
+    [InlineData("64:ff9b::10.0.0.5", false)]
+    [InlineData("8.8.8.8", false)]
+    public void LinkLocal_and_metadata_addresses_are_blocked_including_nat64(string address, bool expected)
+    {
+        var models = _package.GetType("Solo.AI.Assistant.ModelClients", true)!;
+        var blocked = (bool)models.GetMethod("IsLinkLocal")!.Invoke(null, [IPAddress.Parse(address)])!;
+        Assert.Equal(expected, blocked);
+    }
+
+    [Fact]
+    public async Task ModelsAsync_rejects_oversized_response_bodies()
+    {
+        var models = _package.GetType("Solo.AI.Assistant.ModelClients", true)!;
+        var keys = _package.GetType("Solo.AI.Assistant.AssistantKey", true)!;
+        var settings = Settings("Compatible", Guid.Empty, address: "http://model.example/v1");
+        var configured = new ConfigurationBuilder().Build();
+        var clients = Activator.CreateInstance(models, Activator.CreateInstance(keys, new EphemeralDataProtectionProvider(), configured));
+        var oversized = new byte[(4 * 1024 * 1024) + 1];
+        Array.Fill(oversized, (byte)' ');
+        using var client = new HttpClient(new OversizedHandler(oversized));
+
+        var task = (Task)models.GetMethod("ModelsAsync", [settings.GetType(), typeof(HttpClient), typeof(CancellationToken)])!
+            .Invoke(clients, [settings, client, CancellationToken.None])!;
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => task);
+        Assert.Contains("size limit", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed class OversizedHandler(byte[] body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new MemoryStream(body)),
+            });
+    }
+
     private string NoticeAt(string address) => ((dynamic)Notice("For", Settings("Compatible", Guid.Empty, address: address), Someone)!).Id;
 
     private string? Person(string provider, Guid key, Guid user) => (string?)Notice("PersonOf", Settings(provider, key), user);

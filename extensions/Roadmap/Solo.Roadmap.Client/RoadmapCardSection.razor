@@ -1,30 +1,46 @@
 @attribute [ProjectCardSection("Roadmaps")]
-@inherits RoadmapListComponent
+@implements IAsyncDisposable
+@inject ISoloClientApi Client
+@inject ISoloLiveTopics Live
+@inject IJSRuntime JS
 
-@*
-    A project's roadmaps on its card on All projects, in the surface core draws
-    below the card's boards: one link each, like the boards above.
-*@
-
-@if (Roadmaps is null && Error is null)
+@if (_state is null || (_state.Roadmaps is null && _state.Error is null))
 {
     <MudSkeleton SkeletonType="SkeletonType.Text" Width="50%" />
 }
-else if (Error is not null)
+else if (_state.Error is not null)
 {
-    <MudText Typo="Typo.caption" Color="Color.Error" Class="px-1">@Error</MudText>
+    <MudText Typo="Typo.caption" Color="Color.Error" Class="px-1">@_state.Error</MudText>
 }
-else if (Roadmaps!.Count == 0)
+else if (_state.Roadmaps!.Count == 0)
 {
     <MudText Typo="Typo.caption" Color="Color.Secondary" Class="px-1">No roadmaps.</MudText>
 }
 else
 {
-    @foreach (var roadmap in Roadmaps!)
+    @foreach (var roadmap in _state.Roadmaps!)
     {
-        <a class="roadmap-card-link" href="@Href(roadmap)">
+        <a class="roadmap-card-link" href="@_state.Href(roadmap)">
             <MudIcon Icon="@Icons.Material.Filled.Timeline" Size="Size.Small" Color="Color.Primary" />
             <span class="text-truncate">@roadmap.Title</span>
         </a>
     }
+}
+
+@code {
+    private RoadmapListState? _state;
+
+    [Parameter, EditorRequired]
+    public ProjectSummaryDto Project { get; set; } = null!;
+
+    [Parameter]
+    public bool CanWrite { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _state = new RoadmapListState(Client, Live, JS, Project, offersCreate: false, () => InvokeAsync(StateHasChanged));
+        await _state.InitializeAsync();
+    }
+
+    public ValueTask DisposeAsync() => _state?.DisposeAsync() ?? ValueTask.CompletedTask;
 }

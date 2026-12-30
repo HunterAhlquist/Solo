@@ -1,32 +1,32 @@
 @attribute [ProjectNavSection("Roadmaps", Order = 10)]
-@inherits RoadmapListComponent
+@implements IAsyncDisposable
+@inject ISoloClientApi Client
+@inject ISoloLiveTopics Live
+@inject IJSRuntime JS
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
 
-@*
-    A project's roadmaps, under the Roadmaps header core draws in the sidebar.
-    Rendered only once the project's group is expanded — the same moment its
-    boards load — so the list is fetched then, not at sign-in.
-*@
-
-@if (Roadmaps is null && Error is null)
+@if (_state is null || (_state.Roadmaps is null && _state.Error is null))
 {
     <div class="px-4 py-2">
         <MudProgressCircular Size="Size.Small" Indeterminate="true" />
     </div>
 }
-else if (Error is not null)
+else if (_state.Error is not null)
 {
-    <MudText Typo="Typo.caption" Color="Color.Error" Class="px-4 py-1 d-block">@Error</MudText>
+    <MudText Typo="Typo.caption" Color="Color.Error" Class="px-4 py-1 d-block">@_state.Error</MudText>
 }
 else
 {
-    @foreach (var roadmap in Roadmaps!)
+    @foreach (var roadmap in _state.Roadmaps!)
     {
-        <MudNavLink Href="@Href(roadmap)" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Timeline">
+        <MudNavLink Href="@_state.Href(roadmap)" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Timeline">
             @roadmap.Title
         </MudNavLink>
     }
 
-    @if (Roadmaps!.Count == 0)
+    @if (_state.Roadmaps!.Count == 0)
     {
         <MudText Typo="Typo.caption" Color="Color.Secondary" Class="px-4 py-1 d-block">
             No roadmaps.
@@ -34,7 +34,7 @@ else
     }
 }
 
-@if (CanCreate)
+@if (_state?.CanCreate == true)
 {
     <MudNavLink Icon="@Icons.Material.Filled.Add" Class="roadmap-nav__add" OnClick="@CreateAsync">
         Add roadmap
@@ -42,5 +42,21 @@ else
 }
 
 @code {
-    protected override bool OffersCreate => true;
+    private RoadmapListState? _state;
+
+    [Parameter, EditorRequired]
+    public ProjectSummaryDto Project { get; set; } = null!;
+
+    [Parameter]
+    public bool CanWrite { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _state = new RoadmapListState(Client, Live, JS, Project, offersCreate: true, () => InvokeAsync(StateHasChanged));
+        await _state.InitializeAsync();
+    }
+
+    private Task CreateAsync() => _state!.CreateAsync(Dialogs, Snackbar, Navigation);
+
+    public ValueTask DisposeAsync() => _state?.DisposeAsync() ?? ValueTask.CompletedTask;
 }

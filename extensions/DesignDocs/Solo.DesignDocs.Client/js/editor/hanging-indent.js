@@ -10,8 +10,11 @@ const leadingSpace = text => /^[ \t]*/.exec(text)[0].length;
 export function hangingStart(state, line) {
     const tree = syntaxTree(state);
     let start = line.from + leadingSpace(line.text);
-    for (let node; start < line.to && (node = tree.resolveInner(start, 1)).from === start && /^(QuoteMark|ListMark)$/.test(node.name);) {
-        const rest = state.doc.sliceString(node.to, line.to), box = node.name === 'ListMark' && taskBox(rest);
+    while (start < line.to) {
+        const node = tree.resolveInner(start, 1);
+        if (node.from !== start || !/^(QuoteMark|ListMark)$/.test(node.name)) break;
+        const rest = state.doc.sliceString(node.to, line.to);
+        const box = node.name === 'ListMark' && taskBox(rest);
         const skipped = box && !inCode(tree, node.to + box.from) ? box.to : 0;
         start = node.to + skipped + leadingSpace(rest.slice(skipped));
     }
@@ -41,12 +44,16 @@ export const hangingIndent = ViewPlugin.fromClass(class {
         }
     }
     read(view) {
-        const { state } = view, widths = [];
-        for (let pos = view.viewport.from; pos <= view.viewport.to;) {
-            const line = state.doc.lineAt(pos), start = hangingStart(state, line);
+        const { state } = view;
+        const widths = [];
+        let pos = view.viewport.from;
+        while (pos <= view.viewport.to) {
+            const line = state.doc.lineAt(pos);
+            const start = hangingStart(state, line);
             pos = line.to + 1;
             if (start === line.from) continue;
-            const first = view.coordsAtPos(line.from, 1), text = view.coordsAtPos(start, 1);
+            const first = view.coordsAtPos(line.from, 1);
+            const text = view.coordsAtPos(start, 1);
             // A pane too narrow for the indentation wraps inside it; leave that line alone.
             if (!first || !text || text.top >= first.bottom) continue;
             const width = Math.round(text.left - first.left);

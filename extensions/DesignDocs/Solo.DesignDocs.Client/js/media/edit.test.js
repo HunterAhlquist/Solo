@@ -180,3 +180,14 @@ test('an id this device gave is swapped for the one the instance did',async t=>{
     const d=desk(t);await d.edits.edit(PLACE,d.art);dispatchEvent(new CustomEvent('solo-docs-art-sent',{detail:{ids:[['v1','real'],['art','real art']]}}));
     await until(()=>d.tag('edit-1').basis==='real');assert.equal(d.tag('edit-1').artId,'real art');
 });
+
+test('the desktop editor never opens an incomplete or oversized download', async t => {
+    const d = desk(t);
+    for (const content of ['short', 'more than the file size']) {
+        d.edits.open = async () => new Response(content);
+        await d.edits.edit(PLACE, d.art);
+        assert.equal(d.files.size, 0);
+        assert.equal(d.told.at(-1)[0], 'EditProblem');
+    }
+    assert.deepEqual(d.opened, []);
+});
