@@ -10,15 +10,15 @@
        access and nothing else. If this project ever needs something the
        contract does not offer, that is a finding about the contract.
 
-       Versioned independently of the app — build/pack-ai-extension.sh stamps
-       this version into extension.json and into the package filename. -->
+       Versioned independently of the app, in extension.json alone:
+       extensions/Directory.Build.props stamps that version on this assembly,
+       and build/pack-extension.sh puts it in the package filename. -->
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <Version>1.10.0</Version>
     <!-- Into bin/, so the tests can stage what the package carries. -->
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <!-- OpenAI's Responses API is marked experimental in its library, and is the one it says to use. -->
@@ -27,7 +27,8 @@
 
   <ItemGroup>
     <!-- The package, not a ProjectReference into src/, resolved through
-         extensions/nuget.config. The version must be the contract version
+         extensions/nuget.config. Its version is in
+         extensions/Directory.Packages.props and must be the contract version
          build/pack-contract.sh packs, which checks it: that feed is the one
          source the config allows for it, and holds no other version.
 
@@ -35,7 +36,7 @@
          own Solo.Extensibility through Solo.Api — the copy this binds to at
          runtime. The src project and the package share an ID, and left to
          itself NuGet can settle on the package there instead. -->
-    <PackageReference Include="HunterAhlquist.Solo.Extensibility" Version="1.19.0" PrivateAssets="all" />
+    <PackageReference Include="HunterAhlquist.Solo.Extensibility" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
@@ -52,19 +53,19 @@
 
   <ItemGroup>
     <!-- The Assistant's providers, all three behind IChatClient. None of these is in the host, so the
-         package carries them (see stage_private_assemblies in build/pack-ai-extension.sh).
+         package carries them (see stage_private_assemblies in build/pack-extension.sh).
 
          Microsoft.Extensions.AI stays at 10.x: 11.x wants newer Microsoft.Extensions.* libraries than a
          .NET 10 host has, and a library the host has is always the host's. -->
-    <PackageReference Include="Anthropic" Version="13.25.0" />
-    <PackageReference Include="Microsoft.Extensions.AI" Version="10.11.1" />
-    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.11.1" />
+    <PackageReference Include="Anthropic" />
+    <PackageReference Include="Microsoft.Extensions.AI" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- Migrations are scaffolded at build time by the extension author, exactly
          as core's are; the host only applies them. -->
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>

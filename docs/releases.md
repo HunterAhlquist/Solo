@@ -51,13 +51,28 @@ from, over the inputs that can actually change it:
 
 | Component | Rebuilt when these changed |
 |---|---|
-| Server image | `Dockerfile`, `.dockerignore`, and the project-reference closure `Solo.Api` publishes |
-| Desktop installers | `src/Solo.Desktop`, `src/Solo.Client`, `src/Solo.Shared`, `Icons/`, the desktop workflow |
-| Each extension package | that extension's two projects, its pack script, `extensions/nuget.config`, and the contract (`src/Solo.Extensibility`, `src/Solo.Shared`) |
+| Server image | `Dockerfile`, `.dockerignore`, `Directory.Packages.props`, and the project-reference closure `Solo.Api` publishes |
+| Desktop installers | `src/Solo.Desktop`, `src/Solo.Client`, `src/Solo.Shared`, `Directory.Packages.props`, `Icons/`, the desktop workflow |
+| Each extension package | that extension's two projects, `build/pack-extension.sh`, the three files every extension builds with (`extensions/nuget.config`, `extensions/Directory.Packages.props`, `extensions/Directory.Build.props`), `Directory.Packages.props`, and the contract (`src/Solo.Extensibility`, `src/Solo.Shared`) |
 
 A component whose inputs are untouched is not built and not attached. A
 test-only or docs-only commit therefore releases nothing but notes; an extension
 that didn't change does not get a second identical zip on a new release.
+
+[build/release-inputs.sh](../build/release-inputs.sh) decides this for the
+image and the extensions, and [its test](../build/test-release-inputs.sh) pins
+each row above. The extensions are found rather than listed: every
+`extensions/<Name>/` holding `Solo.<Name>/extension.json` is one, so a new
+extension is diffed, tested, packed and attached with no change to the
+workflow.
+
+`Directory.Packages.props` holds the version of every package the product is
+built with, so changing it rebuilds all three kinds of component. The packages
+only tests use are in `tests/TestPackages.props`, which is an input to nothing:
+updating a test library releases nothing. `extensions/Directory.Packages.props`
+is shared, so updating a library one extension uses rebuilds the others' packages
+too, at the versions they already had; that is a second zip with the same
+contents, and nothing is offered it as an update.
 
 The first `v*` tag has no earlier one to measure against, so it builds and
 attaches everything. That is also what establishes the complete manifest every

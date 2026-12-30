@@ -78,13 +78,14 @@ jobs:
 
           # Everything that ends up inside an installer: the shell itself, the
           # Blazor client it serves (plus the shared contracts that client
-          # compiles against), and the icon source. Deliberately excludes
-          # src/Solo.Api, src/Solo.Data, the Dockerfile, and docs — none of
-          # them are packaged.
+          # compiles against, and the versions of the packages it is built
+          # with), and the icon source. Deliberately excludes src/Solo.Api,
+          # src/Solo.Data, the Dockerfile, and docs — none of them are packaged.
           PATHS=(
             src/Solo.Desktop
             src/Solo.Client
             src/Solo.Shared
+            Directory.Packages.props
             Icons
             .github/workflows/release-desktop.yml
           )

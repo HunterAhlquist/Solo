@@ -5,18 +5,17 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
-    <Version>1.9.0</Version>
     <!-- The extension serves its own content outside Static Web Assets. -->
     <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
   </PropertyGroup>
 
   <ItemGroup>
     <SupportedPlatform Include="browser" />
-    <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.16" />
-    <PackageReference Include="Microsoft.AspNetCore.Components.Authorization" Version="10.0.16" />
-    <PackageReference Include="MudBlazor" Version="9.17.0" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.Web" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.Authorization" />
+    <PackageReference Include="MudBlazor" />
     <!-- Keep the contract package out of host tests, which must bind to the host's assembly. -->
-    <PackageReference Include="HunterAhlquist.Solo.Shared" Version="1.19.0" PrivateAssets="all" />
+    <PackageReference Include="HunterAhlquist.Solo.Shared" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,0 +1,22 @@
+<Project>
+
+  <!-- Versions of the packages only test projects reference, core's and the
+       extensions' alike. Imported by Directory.Packages.props at the root. Kept
+       apart from it because that file is an input to every released component
+       and this one is an input to none. -->
+
+  <ItemGroup>
+    <PackageVersion Include="bunit" Version="2.16.3" />
+    <PackageVersion Include="coverlet.collector" Version="10.1.1" />
+    <!-- These two move with ASP.NET Core and EF Core: the version is the root file's. -->
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
+    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
+    <PackageVersion Include="Xunit.SkippableFact" Version="1.5.85" />
+  </ItemGroup>
+
+</Project>

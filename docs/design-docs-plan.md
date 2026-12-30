@@ -316,7 +316,7 @@ extensions/DesignDocs/
   Solo.DesignDocs.Client/js/    JS sources, package.json, package-lock.json, esbuild config, node --test tests
   Solo.DesignDocs.Data.Tests/   Testcontainers tests against the schema, no host
   Solo.DesignDocs.Tests/        host tests (references src/ to load the package, like Solo.Roadmap.Tests)
-build/pack-design-docs-extension.sh
+build/pack-extension.sh DesignDocs
 ```
 
 `extension.json`:
@@ -684,7 +684,7 @@ Solo repository at `d6357e1`:
 `src/Solo.Client/Extensions/ContributedSections.cs`,
 `src/Solo.Api/SecurityHeaders.cs`, `src/Solo.Api/Program.cs`,
 `src/Solo.Desktop/main/server.js`,
-`build/contract-package.props`, `build/pack-contract.sh`, `build/pack-roadmap-extension.sh`,
+`build/contract-package.props`, `build/pack-contract.sh`, `build/pack-extension.sh`,
 `extensions/Roadmap/` (as the model extension).
 
 Design record: [Design Docs extension: feasibility review](https://claude.ai/artifact/RxZ5kdcCkJZN7LZunHY1CL) and its comment threads (2026-10-22).

@@ -6,7 +6,7 @@ The recipe for building one. For *why* the system is shaped this way — the tru
 >
 > The test is removability: uninstall the package and the instance loses that feature and nothing else. The bundled extensions live under `extensions/`, each its own solution outside `Solo.slnx`, so deleting one's folder leaves core building and its tests passing — no core project knows it exists.
 
-**`extensions/AI` (`Solo.AI` + `Solo.AI.Client`) is the worked reference.** A complete extension: own schema and migrations, namespaced endpoints, its own authentication scheme, a client page with static content, packaged by `build/pack-ai-extension.sh` and released by CI. Read it alongside this guide — its csproj comments explain each constraint where it bites.
+**`extensions/AI` (`Solo.AI` + `Solo.AI.Client`) is the worked reference.** A complete extension: own schema and migrations, namespaced endpoints, its own authentication scheme, a client page with static content, packaged by `build/pack-extension.sh AI` and released by CI. Read it alongside this guide — its csproj comments explain each constraint where it bites.
 
 An extension can add four things, in any combination:
 
@@ -48,7 +48,7 @@ A folder beside the solution, its own repository, or alongside core under `src/`
 
 The contract ships on nuget.org as two packages: `HunterAhlquist.Solo.Extensibility` for the server half, and `HunterAhlquist.Solo.Shared` for the client half (§9). The package version is the contract version. Compile against the newest one and declare the lowest you actually use in the manifest (§2). [`samples/HelloExtension`](../samples/HelloExtension) is the smallest complete extension built from the packages alone.
 
-The bundled extensions under `extensions/` reference the same packages, but not from nuget.org: `extensions/nuget.config` names what `build/pack-contract.sh` packs into `artifacts/nuget` as their one source, so they build against the contract in this checkout rather than a published one — run the script before building one, and again after changing the contract. Only their test projects reference `src/`, for the host they load the package into.
+The bundled extensions under `extensions/` reference the same packages, but not from nuget.org: `extensions/nuget.config` names what `build/pack-contract.sh` packs into `artifacts/nuget` as their one source, so they build against the contract in this checkout rather than a published one — run the script before building one, and again after changing the contract. Their projects also leave out two things an extension outside this repository writes: package versions, which are in `extensions/Directory.Packages.props`, and the `<Version>`, which `extensions/Directory.Build.props` reads from the manifest. Only their test projects reference `src/`, for the host they load the package into.
 
 To start outside this repository without typing any of this, `dotnet new install HunterAhlquist.Solo.Templates` adds a **Solo Extension** template to `dotnet new`, Visual Studio and Rider. It generates both projects, the manifest and a `pack.proj` that builds the package, with options for a schema of its own, a hook and an event handler. Its source is [`templates/`](../templates); `build/pack-templates.sh` packs it and builds an extension from each combination of options.
 
@@ -324,7 +324,7 @@ roadmap.zip
 └── content/                  optional static assets
 ```
 
-**"Private dependencies" means yours alone.** The instance supplies `Solo.Shared`, `Solo.Extensibility`, MudBlazor, ASP.NET Core, EF Core and Npgsql, and a package's own copy of any of them is never the one that runs. A build's output folder contains all of them, so copy out your own assemblies rather than zipping the folder — `build/pack-ai-extension.sh` filters the same list.
+**"Private dependencies" means yours alone.** The instance supplies `Solo.Shared`, `Solo.Extensibility`, MudBlazor, ASP.NET Core, EF Core and Npgsql, and a package's own copy of any of them is never the one that runs. A build's output folder contains all of them, so copy out your own assemblies rather than zipping the folder — `build/pack-extension.sh` filters the same list.
 
 The instance decides for whole families of names, `System.*` and `Microsoft.Extensions.*` among them. From contract 1.19, a library in one of those that the instance *doesn't* have, `Microsoft.Extensions.AI` for example, is taken from the package. The instance goes by name alone: if it has the library at any version, that is the one you get, and a package built against a newer one fails to load. So check the version of everything your library brings with it against what the instance ships.
 
