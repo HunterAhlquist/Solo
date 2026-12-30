@@ -16,9 +16,6 @@ on:
 permissions:
   contents: read
 
-env:
-  TAG_PREFIX: v
-
 jobs:
   # Gate for the whole run. A tag that changes nothing the installers are built
   # from would package identical apps on two runners for several hundred MB
@@ -46,13 +43,7 @@ jobs:
       # Stable tags must have landed on main; prereleases can test an unmerged branch.
       - name: Verify tagged commit is on main
         if: github.event_name == 'push' && steps.channel.outputs.prerelease != 'true'
-        run: |
-          if git merge-base --is-ancestor HEAD origin/main; then
-            echo "Tag ${GITHUB_REF_NAME} is on main."
-          else
-            echo "::error::Tag ${GITHUB_REF_NAME} points at a commit that is not on main; refusing to build."
-            exit 1
-          fi
+        run: bash build/verify-on-main.sh "$GITHUB_REF_NAME"
 
       - name: Diff against the previous release
         id: diff
@@ -61,49 +52,24 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Nearest earlier stable tag in this series that HEAD descends from.
-          # The --exclude keeps the tag being pushed from matching itself; when a
-          # second tag sits on the same commit the diff is correctly empty.
-          # Resolved before the short-circuits below because the release job
-          # needs it either way: it is where the updater feed and the desktop's
-          # manifest entry are carried forward from when nothing was rebuilt.
-          PREVIOUS=$(git describe --tags --abbrev=0 --match "${TAG_PREFIX}*" \
-            --exclude "${GITHUB_REF_NAME}" --exclude "${TAG_PREFIX}*-*" HEAD 2>/dev/null || true)
+          # The stable release this one is measured against. Resolved whatever
+          # is decided below, because the release job needs it either way: it
+          # is where the updater feed and the desktop's manifest entry are
+          # carried forward from when nothing was rebuilt.
+          PREVIOUS=$(bash build/previous-release.sh "$GITHUB_REF_NAME")
           echo "previous=${PREVIOUS}" >> "$GITHUB_OUTPUT"
 
+          # A manual run and a prerelease always package. A stable tag is
+          # diffed against PREVIOUS over everything that ends up inside an
+          # installer (build/release-inputs.sh lists it, beside the image's and
+          # the extensions' inputs that ci.yml reads), and packages only when
+          # some of it changed. With no earlier tag it packages.
           if [ "${GITHUB_EVENT_NAME}" != "push" ] || [ "$IS_PRERELEASE" = "true" ]; then
-            echo "build=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # Everything that ends up inside an installer: the shell itself, the
-          # Blazor client it serves (plus the shared contracts that client
-          # compiles against, and the versions of the packages it is built
-          # with), and the icon source. Deliberately excludes src/Solo.Api,
-          # src/Solo.Data, the Dockerfile, and docs — none of them are packaged.
-          PATHS=(
-            src/Solo.Desktop
-            src/Solo.Client
-            src/Solo.Shared
-            Directory.Packages.props
-            Icons
-            .github/workflows/release-desktop.yml
-          )
-
-          if [ -z "${PREVIOUS}" ]; then
-            echo "No earlier ${TAG_PREFIX}* tag in this history — building."
-            echo "build=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if git diff --quiet "${PREVIOUS}" HEAD -- "${PATHS[@]}"; then
-            echo "::notice::Nothing the installers are built from changed since ${PREVIOUS}; skipping the packaging run."
-            echo "build=false" >> "$GITHUB_OUTPUT"
+            inputs=$(bash build/release-inputs.sh --all)
           else
-            echo "Changed since ${PREVIOUS}:"
-            git diff --name-only "${PREVIOUS}" HEAD -- "${PATHS[@]}"
-            echo "build=true" >> "$GITHUB_OUTPUT"
+            inputs=$(bash build/release-inputs.sh "${PREVIOUS}")
           fi
+          sed -n 's/^desktop=/build=/p' <<< "$inputs" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build (${{ matrix.os }})
@@ -148,17 +114,10 @@ jobs:
         run: npm version "$RELEASE_VERSION" --no-git-tag-version --allow-same-version
         shell: bash
 
+      # Every check that needs no window (scripts/run-checks.mjs), which is
+      # what desktop.yml runs on a pull request that touches the shell.
       - name: Verify desktop isolation
-        run: |
-          npm run test:app-identity
-          npm run test:host-guard
-          npm run test:mac-network-identity
-          npm run test:desktop-auth
-          npm run test:instance-extensions
-          npm run test:rotation-gesture
-          npm run test:edit-files
-          npm run test:updater
-          npm run test:update-progress
+        run: npm test
 
       - name: Publish Blazor client into shell
         run: npm run build:client
@@ -234,10 +193,7 @@ jobs:
       # one toolchain builds every copy of the app that leaves here.
       - name: Select Xcode 27
         if: steps.gate.outputs.build == 'true'
-        run: |
-          set -euo pipefail
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | grep -v -i beta | sort -V | tail -1)"
-          xcodebuild -version
+        uses: ./.github/actions/select-xcode
 
       # Which app the build is made as, by the rule the installers go by
       # (main/app-identity.js): a version with a prerelease suffix is the

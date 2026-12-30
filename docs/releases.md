@@ -12,7 +12,8 @@ git tag -a v1.18.0 -m "Solo 1.18.0"
 git push origin v1.18.0
 ```
 
-A stable tag has to be on `main`; both workflows refuse one that isn't.
+A stable tag has to be on `main`; every release workflow refuses one that
+isn't ([build/verify-on-main.sh](../build/verify-on-main.sh)).
 `preview-v<version>` is the same train published as a prerelease and may sit on
 an unmerged branch — see [prereleases.md](prereleases.md).
 
@@ -59,9 +60,10 @@ A component whose inputs are untouched is not built and not attached. A
 test-only or docs-only commit therefore releases nothing but notes; an extension
 that didn't change does not get a second identical zip on a new release.
 
-[build/release-inputs.sh](../build/release-inputs.sh) decides this for the
-image and the extensions, and [its test](../build/test-release-inputs.sh) pins
-each row above. The extensions are found rather than listed: every
+[build/release-inputs.sh](../build/release-inputs.sh) decides this for all
+three, in both workflows, and [its test](../build/test-release-inputs.sh) pins
+each row above. The tag it measures from comes from
+[build/previous-release.sh](../build/previous-release.sh). The extensions are found rather than listed: every
 `extensions/<Name>/` holding `Solo.<Name>/extension.json` is one, so a new
 extension is diffed, tested, packed and attached with no change to the
 workflow.

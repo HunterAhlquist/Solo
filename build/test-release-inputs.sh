@@ -18,7 +18,8 @@ touch_file() { mkdir -p "$(dirname "$1")"; echo "$RANDOM$RANDOM" >> "$1"; }
 for file in Dockerfile .dockerignore Directory.Packages.props README.md docs/releases.md \
             tests/TestPackages.props tests/Solo.Api.Tests/A.cs build/pack-extension.sh \
             src/Solo.Api/Program.cs src/Solo.Api/Properties/launchSettings.json src/Solo.Shared/Dto.cs \
-            src/Solo.Desktop/main.js \
+            src/Solo.Desktop/main.js src/Solo.Client/App.razor Icons/Solo.icon/icon.json \
+            .github/workflows/release-desktop.yml .github/workflows/ci.yml \
             extensions/nuget.config extensions/Directory.Packages.props extensions/Directory.Build.props \
             extensions/README.md \
             extensions/AI/Solo.AI/extension.json extensions/AI/Solo.AI/A.cs extensions/AI/Solo.AI/README.md \
@@ -36,15 +37,15 @@ git tag v1.0.0
 
 # The case under test is one commit on top of the tag, then put back.
 expect() {
-    local description="$1" server="$2" changed="$3"
-    shift 3
+    local description="$1" server="$2" desktop="$3" changed="$4"
+    shift 4
     local file
     for file in "$@"; do touch_file "$file"; done
     git add -A
     git commit -qm "$description" --allow-empty
     local actual wanted
     actual=$(bash "$script" v1.0.0 2>/dev/null)
-    wanted=$'extensions=["AI","Roadmap"]\nserver='"$server"$'\nchanged_extensions='"$changed"
+    wanted=$'extensions=["AI","Roadmap"]\nserver='"$server"$'\ndesktop='"$desktop"$'\nchanged_extensions='"$changed"
     if [ "$actual" != "$wanted" ]; then
         echo "$description:" >&2
         echo "  expected: ${wanted//$'\n'/ | }" >&2
@@ -54,39 +55,66 @@ expect() {
     git reset -q --hard v1.0.0
 }
 
-expect "nothing changed" false '[]'
-expect "docs, tests and the desktop shell release nothing here" false '[]' \
-    README.md docs/releases.md tests/Solo.Api.Tests/A.cs src/Solo.Desktop/main.js extensions/README.md
-expect "a test library's version is an input to nothing" false '[]' tests/TestPackages.props
-expect "an extension's tests are not in its package" false '[]' \
+expect "nothing changed" false false '[]'
+expect "docs, tests and the other workflows release nothing" false false '[]' \
+    README.md docs/releases.md tests/Solo.Api.Tests/A.cs extensions/README.md .github/workflows/ci.yml
+expect "a test library's version is an input to nothing" false false '[]' tests/TestPackages.props
+expect "an extension's tests are not in its package" false false '[]' \
     extensions/AI/Solo.AI.Tests/T.cs extensions/Roadmap/Solo.Roadmap.Data.Tests/T.cs
-expect "nor its READMEs, script tests or sandbox" false '[]' \
+expect "nor its READMEs, script tests or sandbox" false false '[]' \
     extensions/AI/Solo.AI/README.md extensions/AI/Solo.AI.Client/js/test/face.test.js \
     extensions/AI/Solo.AI.Client/js/sandbox/index.html
-expect "local launch settings are not in the image" false '[]' src/Solo.Api/Properties/launchSettings.json
+expect "local launch settings are not in the image" false false '[]' src/Solo.Api/Properties/launchSettings.json
 
-expect "the API rebuilds the image alone" true '[]' src/Solo.Api/Program.cs
-expect "the Dockerfile rebuilds the image alone" true '[]' Dockerfile
-expect "one extension's server half" false '["AI"]' extensions/AI/Solo.AI/A.cs
-expect "one extension's manifest" false '["Roadmap"]' extensions/Roadmap/Solo.Roadmap/extension.json
-expect "one extension's client scripts" false '["AI"]' extensions/AI/Solo.AI.Client/js/face.js
-expect "two extensions" false '["AI","Roadmap"]' \
+expect "the API rebuilds the image alone" true false '[]' src/Solo.Api/Program.cs
+expect "the Dockerfile rebuilds the image alone" true false '[]' Dockerfile
+expect "the shell rebuilds the installers alone" false true '[]' src/Solo.Desktop/main.js
+expect "so do the icons" false true '[]' Icons/Solo.icon/icon.json
+expect "and the workflow that packages them" false true '[]' .github/workflows/release-desktop.yml
+expect "the web client is in the image and the installers" true true '[]' src/Solo.Client/App.razor
+expect "one extension's server half" false false '["AI"]' extensions/AI/Solo.AI/A.cs
+expect "one extension's manifest" false false '["Roadmap"]' extensions/Roadmap/Solo.Roadmap/extension.json
+expect "one extension's client scripts" false false '["AI"]' extensions/AI/Solo.AI.Client/js/face.js
+expect "two extensions" false false '["AI","Roadmap"]' \
     extensions/AI/Solo.AI.Client/Page.razor extensions/Roadmap/Solo.Roadmap.Client/Page.razor
 
-expect "the contract rebuilds everything" true '["AI","Roadmap"]' src/Solo.Shared/Dto.cs
-expect "the package versions rebuild everything" true '["AI","Roadmap"]' Directory.Packages.props
-expect "the extensions' package versions rebuild every extension" false '["AI","Roadmap"]' \
+expect "the contract rebuilds everything" true true '["AI","Roadmap"]' src/Solo.Shared/Dto.cs
+expect "the package versions rebuild everything" true true '["AI","Roadmap"]' Directory.Packages.props
+expect "the extensions' package versions rebuild every extension" false false '["AI","Roadmap"]' \
     extensions/Directory.Packages.props
-expect "so does what stamps their versions" false '["AI","Roadmap"]' extensions/Directory.Build.props
-expect "and their feed" false '["AI","Roadmap"]' extensions/nuget.config
-expect "and the pack script" false '["AI","Roadmap"]' build/pack-extension.sh
+expect "so does what stamps their versions" false false '["AI","Roadmap"]' extensions/Directory.Build.props
+expect "and their feed" false false '["AI","Roadmap"]' extensions/nuget.config
+expect "and the pack script" false false '["AI","Roadmap"]' build/pack-extension.sh
 
-everything=$'extensions=["AI","Roadmap"]\nserver=true\nchanged_extensions=["AI","Roadmap"]'
+everything=$'extensions=["AI","Roadmap"]\nserver=true\ndesktop=true\nchanged_extensions=["AI","Roadmap"]'
 test "$(bash "$script" --all v1.0.0 2>/dev/null)" = "$everything"
 test "$(bash "$script" --all 2>/dev/null)" = "$everything"
 # No earlier release: the first one builds everything.
 test "$(bash "$script" 2>/dev/null)" = "$everything"
 test "$(bash "$script" "" 2>/dev/null)" = "$everything"
+
+# What a tag is measured against (build/previous-release.sh): the nearest
+# earlier stable tag, never a prerelease and never the tag itself.
+previous() { bash "$root/build/previous-release.sh" "$@"; }
+git commit -qm "more work" --allow-empty
+git tag v1.1.0-rc.1
+test "$(previous v1.1.0-rc.1)" = v1.0.0
+git commit -qm "more work" --allow-empty
+git tag v1.1.0
+test "$(previous v1.1.0)" = v1.0.0
+git tag v1.1.1
+# A second tag on the same commit measures against the first, and finds nothing changed.
+test "$(previous v1.1.1)" = v1.1.0
+git tag -d v1.1.1 >/dev/null
+# A pull request's ref names no tag.
+test "$(previous 12/merge)" = v1.1.0
+test "$(previous)" = v1.1.0
+git tag -d v1.1.0 >/dev/null
+released=$(git symbolic-ref --short HEAD)
+git checkout -q --orphan elsewhere
+git commit -qm "no release yet" --allow-empty
+test -z "$(previous v9.0.0)"
+git checkout -q "$released"
 
 # A folder without Solo.<Name>/extension.json is not an extension; with none at
 # all the script refuses rather than reporting that nothing changed.

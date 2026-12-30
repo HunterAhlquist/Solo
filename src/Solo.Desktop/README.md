@@ -241,6 +241,20 @@ from someone else. The types that may be opened are therefore a fixed list in
 the main process, and the app is only ever chosen in the shell's own dialog.
 `npm run test:edit-files` checks the rules without opening a window.
 
+## Checks
+
+`npm test` runs every `scripts/check-*.mjs` that needs no window, each in a
+process of its own. They load the main-process modules against stand-ins for
+Electron, so they need neither a display nor a packaged app, and they are what
+[desktop.yml](../../.github/workflows/desktop.yml) runs on Windows and Linux for
+a pull request that touches this folder, and what the release workflow runs
+before it packages. A new check is picked up by its file name.
+
+`npm run test:windowed` runs the three that start the real app and look at it;
+they need a display, and the glass ones a Mac, so they are a local run.
+`npm test -- updater` runs only the checks whose name contains the word, and
+each check still has its own `npm run test:<name>` script.
+
 ## MCP
 
 The shell no longer serves an MCP endpoint. It moved to the instance, where it

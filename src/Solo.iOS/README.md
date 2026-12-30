@@ -16,7 +16,7 @@ Choose the `Solo` scheme and an iPhone or iPad destination, or **My Mac**, and r
 
 On first launch the app asks for the instance's address, then signs in through the instance's own sign-in page in a system sheet. It keeps the session token in the Keychain and the instance in its settings, so later launches go straight in. More instances can be added beside the first — see [Several instances](#several-instances).
 
-The tests are in the `SoloTests` target (`⌘U`, or `xcodebuild test`), and run on a simulator or on the Mac. They cover the rules the app has to share with the server and the web client — dates, serial numbers, rank neighbours, the roadmap's sprint arithmetic, note addresses and heading slugs, the Design Docs sync batch format, the sketch rasterizer against values taken from the web one, and the About window's game against games played on the desktop shell's.
+The tests are in the `SoloTests` target (`⌘U`, or `xcodebuild test`), and run on a simulator or on the Mac. A pull request that changes this folder runs them on a Mac ([apple.yml](../../.github/workflows/apple.yml)). They cover the rules the app has to share with the server and the web client — dates, serial numbers, rank neighbours, the roadmap's sprint arithmetic, note addresses and heading slugs, the Design Docs sync batch format, the sketch rasterizer against values taken from the web one, and the About window's game against games played on the desktop shell's.
 
 ### The Mac download
 
