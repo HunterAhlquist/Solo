@@ -144,6 +144,10 @@ final class HostedPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
             Task { @MainActor in self?.took(title: view.title) }
         }
 
+        #if os(macOS)
+        FieldSpelling.follow(view)
+        #endif
+
         webView = view
         origin = instance
         target = url

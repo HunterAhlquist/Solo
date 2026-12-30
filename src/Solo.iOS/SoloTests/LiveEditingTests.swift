@@ -63,9 +63,13 @@ import Testing
         | [[Othre]] thn | [[Plce\\|ther]] |
         | [lnk](docs/pgge_(v2).md) `x | wrngg` | <kbdd>Kee</kbdd> ![altt](a.png) |
         | `c \\| dde` nxt | `[[` btween `]]` |
+        | `![[` amidd | thsi `]]` |
+        | ![pctre][refrnce] | [shwn][refrnce] |
+
+        [refrnce]: docs/imge.png
         """
-        let words = ["Nme", "Whre", "wrng", "labl", "aftr", "lst", "thn", "ther", "lnk", "wrngg", "Kee", "nxt", "btween"]
-        #expect(spelled(words + ["cde", "pge", "Arna", "tck", "exmaple", "Othre", "Plce", "pgge", "kbdd", "altt", "dde"], in: text) == words)
+        let words = ["Nme", "Whre", "wrng", "labl", "aftr", "lst", "thn", "ther", "lnk", "wrngg", "Kee", "nxt", "btween", "amidd", "thsi", "shwn"]
+        #expect(spelled(words + ["cde", "pge", "Arna", "tck", "exmaple", "Othre", "Plce", "pgge", "kbdd", "altt", "dde", "pctre", "imge"], in: text) == words)
     }
 
     @Test func anAddressWrittenOutIsNotSpelled() {
@@ -81,9 +85,16 @@ import Testing
         [TODOO]: fxi it
 
         > [quotd]: docs/pag.md
+
+        [spacd]: <docs/anothr one.md>
+
+        [belw]:
+          docs/undr.md
+
+        (https://a.com/x),www.exampel.com []( docs/emty.md)[](docs/nothng.md)
         """
-        let words = ["See", "wrte", "tday", "refrnce", "twoo", "sso", "Thsi", "fxi", "quotd"]
-        #expect(spelled(words + ["exmaple", "pth_", "thng", "exmpl.", "sombody", "exmale", "othr", "pge", "exmplo", "pag"], in: text) == words)
+        let words = ["See", "wrte", "tday", "refrnce", "twoo", "sso", "Thsi", "fxi", "quotd", "spacd", "belw"]
+        #expect(spelled(words + ["exmaple", "pth_", "thng", "exmpl.", "sombody", "exmale", "othr", "pge", "exmplo", "pag", "anothr", "undr", "exampel", "nothng"], in: text) == words)
     }
 
     /// What opens a link in a piece of code opens none, and doesn't take what follows with it.
@@ -94,12 +105,51 @@ import Testing
     }
 
     /// It is asked with every few keys, about notes anybody in the project can have written.
-    @Test(arguments: ["`", "``a", "](", "[a]", "a@", "aaaa", "www.", "a:", "|`a", "http://", "[[", "[[a|", "![[", "![[a]]", "`b` ![[a]] ", " ==a", "==a== ", "[a]: b "])
+    @Test(arguments: ["`", "``a", "](", "[a]", "a@", "aaaa", "www.", "a:", "|`a", "http://", "[[", "[[a|", "![[", "![[a]]", "`b` ![[a]] ", " ==a", "==a== ", "[a]: b ",
+                      "[a](b) ", "![a](b) ", "www.a)", "http://(a"])
     func whatIsNotSpelledIsFoundQuickly(_ piece: String) {
-        let text = "| a |\n|---|\n| " + String(repeating: piece, count: 20_000) + " |\n\n" + String(repeating: piece, count: 20_000)
+        let many = String(repeating: piece, count: 10_000)
+        // With and without a letter that is more than one byte, where places are counted differently.
+        for text in ["| a |\n|---|\n| é " + many + " |\n\n" + many, "é " + many] {
+            let started = ContinuousClock.now
+            let live = LiveMarkdown(text)
+            _ = live.unspelled()
+            // As it is shown while nobody writes in it, when a line of embeds is a row of pictures.
+            _ = live.spans(selection: nil)
+            #expect(ContinuousClock.now - started < .seconds(4), "\(piece)")
+        }
+    }
+
+    @Test func spaceAfterAReferenceIsPassedQuickly() {
         let started = ContinuousClock.now
-        _ = LiveMarkdown(text).unspelled()
-        #expect(ContinuousClock.now - started < .seconds(2), "\(piece)")
+        _ = LiveMarkdown("[a]: b" + String(repeating: " ", count: 30_000) + "c").unspelled()
+        #expect(ContinuousClock.now - started < .seconds(1))
+    }
+
+    @Test func manyTablesAndReferencesAreReadQuickly() {
+        let text = String(repeating: "| a |\n|---|\n| `cde` |\n\n", count: 2_000) + (0..<2_000).map { "[r\($0)]: docs/pge.md\n" }.joined()
+        let live = LiveMarkdown(text), started = ContinuousClock.now
+        _ = live.unspelled()
+        #expect(ContinuousClock.now - started < .seconds(1))
+    }
+
+    /// Deeper than anybody writes, and deep enough to have run out of stack.
+    @MainActor @Test func aLineOfQuoteMarksIsRead() {
+        let live = LiveMarkdown(String(repeating: "> ", count: 1_500) + "a")
+        #expect(!live.spans(selection: nil).isEmpty)
+        #expect(!live.isCode(at: 3_000))
+    }
+
+    @Test func placesAreRightAfterLongLinesOfOtherLetters() {
+        let text = String(repeating: "é🙂日 ", count: 100) + "**bold** `cde` [lnk](pge.md)"
+        #expect(has(spans(text), .strong, "**bold**", in: text))
+        #expect(has(spans(text), .code, "`cde`", in: text))
+        #expect(spelled(["bold", "cde", "lnk", "pge"], in: text) == ["bold", "lnk"])
+    }
+
+    @Test func anAccentWrittenDifferentlyIsAnotherText() {
+        #expect("\u{e9}" == "e\u{301}")
+        #expect(!LiveMarkdown("\u{e9}").isOf("e\u{301}") && LiveMarkdown("\u{e9}").isOf("\u{e9}"))
     }
 
     @Test func aLongTableIsReadQuickly() {
