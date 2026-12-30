@@ -2,7 +2,6 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Solo.Api.Auth;
 using Solo.Data;
-using Solo.Data.Domain;
 using Solo.Shared.Hubs;
 
 namespace Solo.Api.Realtime;
@@ -40,8 +39,7 @@ public sealed class LiveAccess(
 
         foreach (var projectId in boards.Select(b => b.ProjectId).Concat(held.Select(t => t.ProjectId)).Distinct())
         {
-            var membership = await db.ProjectMembers.AsNoTracking()
-                .SingleOrDefaultAsync(m => m.ProjectId == projectId && m.UserId == userId, ct);
+            var membership = await ProjectMembership.For(db, userId, projectId).SingleOrDefaultAsync(ct);
             if (membership is not null)
             {
                 topics.RefreshRole(userId, projectId, membership.Role, membership.IsOwner);

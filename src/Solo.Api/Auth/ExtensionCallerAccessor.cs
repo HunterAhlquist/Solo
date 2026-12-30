@@ -1,21 +1,12 @@
+using Microsoft.EntityFrameworkCore;
+using Solo.Data;
 using Solo.Extensibility;
 using Solo.Extensions;
 
 namespace Solo.Api.Auth;
 
-/// <summary>
-/// Tells the extension host who the caller is and what project the request is
-/// scoped to.
-/// </summary>
-/// <remarks>
-/// The seam exists because Solo.Extensions cannot reference Solo.Api — the
-/// dependency runs the other way — but the identity lives here, in
-/// <see cref="CurrentUserAccessor"/>. The project id is whatever
-/// <see cref="ProjectAccessHandler"/> already resolved and cached for this
-/// request, so a hook is told the same project the authorization decision was
-/// made against rather than a second, possibly different, resolution.
-/// </remarks>
-public sealed class ExtensionCallerAccessor(CurrentUserAccessor currentUser, SoloDbContextRoleLookup roles)
+/// <summary>Gives hooks the caller and the project resolved during authorization.</summary>
+public sealed class ExtensionCallerAccessor(CurrentUserAccessor currentUser, SoloDbContext db)
     : IExtensionCallerAccessor
 {
     public async ValueTask<(ExtensionCaller Caller, Guid? ProjectId)> CurrentAsync(
@@ -31,12 +22,13 @@ public sealed class ExtensionCallerAccessor(CurrentUserAccessor currentUser, Sol
             return (new ExtensionCaller(Guid.Empty, null, null, false, null, false), projectId);
         }
 
-        var (role, isOwner) = projectId is null
-            ? (null, false)
-            : await roles.ForAsync(user.Id, projectId.Value, ct);
+        var membership = projectId is null
+            ? null
+            : await ProjectMembership.For(db, user.Id, projectId.Value).FirstOrDefaultAsync(ct);
 
         return (
-            new ExtensionCaller(user.Id, user.Email, user.DisplayName, currentUser.IsSuperAdmin, role, isOwner),
+            new ExtensionCaller(user.Id, user.Email, user.DisplayName, currentUser.IsSuperAdmin,
+                membership?.Role, membership?.IsOwner ?? false),
             projectId);
     }
 }

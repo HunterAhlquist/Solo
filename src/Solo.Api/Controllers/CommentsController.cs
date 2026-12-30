@@ -137,7 +137,7 @@ public sealed class CommentsController(
 
         if (comment.AuthorId != currentUser.User!.Id)
         {
-            var isOwner = await ProjectAccessHandler.AllowsAsync(
+            var isOwner = await ProjectMembership.AllowsAsync(
                 db, currentUser.User.Id, currentUser.IsSuperAdmin, ProjectId(),
                 ProjectAccessLevel.Owner, ct);
             if (!isOwner)
