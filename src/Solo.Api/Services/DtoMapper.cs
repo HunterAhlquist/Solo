@@ -52,6 +52,25 @@ public static class DtoMapper
     public static LabelDto ToDto(this Label l) =>
         new(l.Id, l.ProjectId, l.BoardId, l.Kind, l.Name, l.Color, l.Icon, l.ImageId, l.Version);
 
+    public static Label ToEntity(this CreateLabelRequest request, Guid projectId, Guid? boardId) => new()
+    {
+        ProjectId = projectId,
+        BoardId = boardId,
+        Kind = request.Kind,
+        Name = request.Name,
+        Color = request.Color,
+        Icon = request.Icon,
+        ImageId = request.ImageId,
+    };
+
+    public static void Apply(this Label label, UpdateLabelRequest request)
+    {
+        label.Name = request.Name;
+        label.Color = request.Color;
+        label.Icon = request.Icon;
+        label.ImageId = request.ImageId;
+    }
+
     public static CommentDto ToDto(this Comment c) =>
         new(c.Id, c.AuthorId, c.Author?.DisplayName, c.Author?.AvatarUrl, c.Body, c.CreatedAt,
             c.EpicId, c.TaskId, c.Version);

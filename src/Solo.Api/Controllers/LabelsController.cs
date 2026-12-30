@@ -32,16 +32,7 @@ public sealed class LabelsController(SoloDbContext db) : ApiControllerBase
     public async Task<ActionResult<LabelDto>> Create(
         Guid projectId, CreateLabelRequest request, CancellationToken ct)
     {
-        var label = new Label
-        {
-            ProjectId = projectId,
-            BoardId = null,
-            Kind = request.Kind,
-            Name = request.Name,
-            Color = request.Color,
-            Icon = request.Icon,
-            ImageId = request.ImageId,
-        };
+        var label = request.ToEntity(projectId, boardId: null);
         db.Labels.Add(label);
         await db.SaveChangesAsync(ct);
         return CreatedAtAction(nameof(List), new { projectId }, label.ToDto());
@@ -58,10 +49,7 @@ public sealed class LabelsController(SoloDbContext db) : ApiControllerBase
             return NotFound();
         }
 
-        label.Name = request.Name;
-        label.Color = request.Color;
-        label.Icon = request.Icon;
-        label.ImageId = request.ImageId;
+        label.Apply(request);
         UseClientVersion(db, label, request.Version);
         var conflict = await SaveOrConflictAsync(db, ct);
         if (conflict is not null)

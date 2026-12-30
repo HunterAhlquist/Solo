@@ -40,13 +40,7 @@ using (var startupLogging = LoggerFactory.Create(logging => logging.AddConsole()
         "Solo server {Version}, extension contract {Contract}.", SoloVersion.Server, ContractVersion.Current);
 }
 
-// ---------------------------------------------------------------------------
-// Extensions. First, because MVC application parts and filters cannot be added
-// after Build(): an extension's controllers and hooks have to be registered
-// before the container is built. Nothing here throws — a package that fails to
-// load is recorded and skipped, and the instance starts without it, the same
-// way a bad theme package is reported rather than fatal.
-// ---------------------------------------------------------------------------
+// Load extensions before Build() so their MVC parts, filters, and hooks are registered.
 var extensions = builder.AddSoloExtensions();
 
 // ---------------------------------------------------------------------------
@@ -62,14 +56,7 @@ builder.Services.AddDbContext<SoloDbContext>((sp, options) =>
         sp.GetRequiredService<ExtensionAuditInterceptor>());
 });
 
-// ---------------------------------------------------------------------------
-// Authentication. The default "Bearer" scheme validates OIDC ID tokens, but
-// forwards solo_ tokens to the session scheme — long-lived sessions minted by
-// POST api/auth/sessions for clients that can't renew provider tokens
-// silently (the desktop app) — and hub tickets and extensions' background
-// tokens to theirs. Plus the setup-only static-credential scheme used until
-// first-run handoff.
-// ---------------------------------------------------------------------------
+// Default scheme validates OIDC JWTs and forwards solo_* tokens to their handlers.
 var authority = builder.Configuration["Auth:Authority"];
 var clientId = builder.Configuration["Auth:ClientId"];
 
@@ -135,12 +122,7 @@ builder.Services.AddScoped<IExtensionCallerAccessor, ExtensionCallerAccessor>();
 builder.Services.AddScoped<IAuthorizationHandler, ProjectAccessHandler>();
 builder.Services.AddScoped<IAuthorizationHandler, SuperAdminHandler>();
 builder.Services.AddScoped<IAuthorizationHandler, SoloUserHandler>();
-// "Signed in" means a provisioned Solo user, not a valid token: any Google
-// account can get one of those from the sign-in page (see SoloUserRequirement).
-// It has to be both policies. A bare [Authorize] uses the default, and an
-// endpoint with no attribute at all uses the fallback — setting only one left
-// the other open to identities nobody invited. CurrentUserMiddleware runs
-// before UseAuthorization, so the user is resolved by the time this is checked.
+// Both default and fallback policies require a provisioned Solo user (a valid OIDC token alone is insufficient).
 var soloUser = new AuthorizationPolicyBuilder()
     .RequireAuthenticatedUser()
     .AddRequirements(new SoloUserRequirement())
@@ -251,21 +233,8 @@ builder.Services.AddSingleton<DeadlineReminderService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<DeadlineReminderService>());
 builder.Services.AddHealthChecks().AddDbContextCheck<SoloDbContext>();
 
-// ---------------------------------------------------------------------------
-// Rate limiting. Production sits behind Nginx Proxy Manager, so per-IP
-// partitions need X-Forwarded-For applied first. Limits are config-overridable
-// mainly so tests can tighten them.
-//
-// X-Forwarded-For is only honoured from a peer we expect to be a reverse proxy:
-// loopback, or a private/link-local address (the container network the proxy
-// and the app share). A caller that reaches the app from a public address gets
-// its header ignored and is metered on the connection address instead —
-// otherwise anyone on the internet could rotate the header and hand themselves
-// an unlimited number of rate-limit partitions, which is the difference between
-// "10 setup-password guesses a minute" and "as many as you like". Deployments
-// whose proxy sits on a public address can name it in
-// ForwardedHeaders:KnownProxies (comma-separated).
-// ---------------------------------------------------------------------------
+// Honor X-Forwarded-For only from loopback/private proxies (or ForwardedHeaders:KnownProxies)
+// so internet callers cannot spoof rate-limit partitions.
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
@@ -438,15 +407,7 @@ app.UseAuthorization();
 app.MapControllers();
 app.MapHub<BoardHub>(BoardHubConstants.Path);
 app.MapHealthChecks("/healthz").AllowAnonymous();
-// Whether this process is serving: true once startup has finished, and 503
-// false while it installs extension updates (see UpdateActivity) and from the
-// moment it begins to stop. The client polls it while the instance restarts
-// after an extension update, and reloads on the first true. Kestrel only
-// listens once the migrations and extension loading above are done, so an
-// answer at all means startup is over; the rest is what keeps the process on
-// its way out from passing for the one coming back.
-// Deliberately not /healthz, which queries the database on every call, and
-// under /api so the desktop shell proxies it to the instance.
+// Lightweight liveness probe polled during extension-update restarts (returns 503 while updating/stopping).
 app.MapGet("/api/ready", (IHostApplicationLifetime lifetime, UpdateActivity updates, HttpResponse response) =>
 {
     response.Headers.CacheControl = "no-store";

@@ -10,13 +10,7 @@ using Solo.Shared.Dtos;
 
 namespace Solo.Api.Controllers;
 
-/// <summary>
-/// Long-lived API sessions, so a sign-in outlives the provider token that
-/// proved it (a Google ID token lasts an hour and can't be refreshed). A fresh
-/// OIDC ID token buys a <c>solo_</c> session whose expiry slides on use (see
-/// SessionAuthenticationHandler): the desktop app holds it as a bearer token,
-/// the web app as an HttpOnly cookie. Signing out revokes it.
-/// </summary>
+/// <summary>Manages sliding <c>solo_</c> API sessions (bearer token or HttpOnly cookie) and short-lived hosted sessions.</summary>
 [Route("api/auth/sessions")]
 [Authorize]
 public sealed class SessionsController : ApiControllerBase
@@ -51,16 +45,7 @@ public sealed class SessionsController : ApiControllerBase
         return new SessionDto(token, session.ExpiresAt, user.ToDto());
     }
 
-    /// <summary>
-    /// A short-lived stand-in for the caller's session, for an app to hand the
-    /// web client it shows in a web view of its own (<see cref="HostedSessions"/>).
-    /// </summary>
-    /// <remarks>
-    /// Only a session buys one: the app's own, in its header. Not a provider
-    /// sign-in, which has no session for it to stand for, and not another of
-    /// these, or a page could go on renewing what it was handed. Limited as
-    /// the other endpoints that issue credentials are.
-    /// </remarks>
+    /// <summary>Mints a short-lived stand-in session for embedded web views (<see cref="HostedSessions"/>).</summary>
     [HttpPost("hosted")]
     [EnableRateLimiting(RateLimitPolicies.Auth)]
     public ActionResult<HostedSessionDto> CreateHosted([FromServices] HostedSessions hosted)
@@ -74,12 +59,7 @@ public sealed class SessionsController : ApiControllerBase
         return new HostedSessionDto(token, expiresAt);
     }
 
-    /// <summary>
-    /// The web app's exchange: the same session, set as a cookie the page's
-    /// scripts can't read (see <see cref="SessionCookie"/>), and only the
-    /// profile in the body. <paramref name="persistent"/> is "stay signed in":
-    /// without it the cookie goes when the browser closes.
-    /// </summary>
+    /// <summary>Exchanges a provider credential for an HttpOnly session cookie. Set <paramref name="persistent"/> to survive browser restart.</summary>
     [HttpPost("cookie")]
     [EnableRateLimiting(RateLimitPolicies.Auth)]
     public async Task<ActionResult<UserDto>> CreateCookie(
@@ -187,16 +167,7 @@ public sealed class SessionsController : ApiControllerBase
         return NoContent();
     }
 
-    /// <summary>
-    /// Sign-out: revokes the session that authenticated this request and clears
-    /// the web app's cookie.
-    /// </summary>
-    /// <remarks>
-    /// Anonymous, so a browser whose session already died (revoked from another
-    /// device, idle past its lifetime) can still drop the dead cookie. An
-    /// anonymous caller revokes nothing: the session to revoke is the one that
-    /// authenticated the request.
-    /// </remarks>
+    /// <summary>Revokes the current session and clears the session cookie (anonymous so expired cookies can still be cleared).</summary>
     [HttpDelete("current")]
     [AllowAnonymous]
     public async Task<IActionResult> RevokeCurrent(
