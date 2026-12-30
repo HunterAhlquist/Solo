@@ -27,21 +27,30 @@ nonisolated enum Keychain {
             return testStore.withLock { $0[account] }
         }
 
-        if let token = readItem(account: account, service: service) {
+        #if os(macOS)
+        let (status, token) = copyItem(account: account, service: service, useDataProtection: true, allowInteraction: true)
+        if status == errSecMissingEntitlement {
+            return copyItem(account: account, service: service, useDataProtection: false, allowInteraction: true).token
+        }
+        if let token {
             return token
         }
 
-        #if os(macOS)
-        // One-time silent migration from the legacy shared login-keychain service.
-        // interactionNotAllowed prevents macOS from prompting if another build owns the ACL.
-        if service != legacyService,
-           let token = readLegacySilently(account: account, service: legacyService) {
-            write(token, account: account)
-            return token
+        // One-time silent upgrade for the store app moving from the login keychain to Data Protection.
+        // interactionNotAllowed prevents prompting if another build owns the legacy ACL, and preview/dev
+        // builds stay isolated under their own bundle-scoped service name.
+        if status == errSecItemNotFound, service == legacyService,
+           let legacyToken = readLegacySilently(account: account, service: legacyService) {
+            if writeItem(Data(legacyToken.utf8), account: account, service: service, useDataProtection: true) == errSecSuccess {
+                SecItemDelete(query(account: account, service: legacyService, useDataProtection: false) as CFDictionary)
+            }
+            return legacyToken
         }
-        #endif
 
         return nil
+        #else
+        return copyItem(account: account, service: service, useDataProtection: true, allowInteraction: true).token
+        #endif
     }
 
     static func write(_ value: String, account: String) {
@@ -88,18 +97,6 @@ nonisolated enum Keychain {
         }
         #endif
         return result
-    }
-
-    private static func readItem(account: String, service: String) -> String? {
-        #if os(macOS)
-        let (status, token) = copyItem(account: account, service: service, useDataProtection: true, allowInteraction: true)
-        if status == errSecMissingEntitlement {
-            return copyItem(account: account, service: service, useDataProtection: false, allowInteraction: true).token
-        }
-        return token
-        #else
-        return copyItem(account: account, service: service, useDataProtection: true, allowInteraction: true).token
-        #endif
     }
 
     #if os(macOS)
