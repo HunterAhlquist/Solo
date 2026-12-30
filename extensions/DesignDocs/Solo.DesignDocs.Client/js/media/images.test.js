@@ -136,9 +136,7 @@ test('the spinner follows the theme colour and holds still for reduced motion',(
     const moving=decodeURIComponent(loadingPreview('#ff0000')),still=decodeURIComponent(loadingPreview('#ff0000',true));
     assert.match(moving,/stroke="#ff0000"/);assert.match(moving,/@keyframes/);
     assert.match(still,/stroke="#ff0000"/);assert.doesNotMatch(still,/animation/);
-    const untrusted=decodeURIComponent(loadingPreview('red"/><script>alert(1)</script>'));
-    assert.match(untrusted,/stroke="#594ae2"/);
-    assert.doesNotMatch(untrusted,/<script>/);
+    assert.equal(loadingPreview('red"/><script>alert(1)</script>'),loadingPreview());
 });
 
 test('attachment display names and downloads exclude the owning note path',()=>{
