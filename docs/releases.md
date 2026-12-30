@@ -12,7 +12,8 @@ git tag -a v1.18.0 -m "Solo 1.18.0"
 git push origin v1.18.0
 ```
 
-A stable tag has to be on `main`; both workflows refuse one that isn't.
+A stable tag has to be on `main`; every release workflow refuses one that
+isn't ([build/verify-on-main.sh](../build/verify-on-main.sh)).
 `preview-v<version>` is the same train published as a prerelease and may sit on
 an unmerged branch — see [prereleases.md](prereleases.md).
 
@@ -59,14 +60,15 @@ A component whose inputs are untouched is not built and not attached. A
 test-only or docs-only commit therefore releases nothing but notes; an extension
 that didn't change does not get a second identical zip on a new release.
 
-[build/release-inputs.sh](../build/release-inputs.sh) decides this for the
-image and the extensions, and [its test](../build/test-release-inputs.sh) pins
-each row above. The extensions are found rather than listed: every folder
-under `extensions/` is one, with its manifest at `Solo.<Name>/extension.json`,
-so a new extension is diffed, tested, packed and attached with no change to the
-workflow. A folder there without that manifest fails the run. Passed over, the
-extension would be neither tested nor packaged, and the release would carry its
-previous package forward.
+[build/release-inputs.sh](../build/release-inputs.sh) decides this for all
+three, in both workflows, and [its test](../build/test-release-inputs.sh) pins
+each row above. The tag it measures from comes from
+[build/previous-release.sh](../build/previous-release.sh). The extensions are
+found rather than listed: every folder under `extensions/` is one, with its
+manifest at `Solo.<Name>/extension.json`, so a new extension is diffed, tested,
+packed and attached with no change to the workflow. A folder there without that
+manifest fails the run. Passed over, the extension would be neither tested nor
+packaged, and the release would carry its previous package forward.
 
 A package is named `solo-<id>-<version>.zip` from its manifest, so two
 extensions that would make the same name fail the run too: one package would
@@ -356,6 +358,12 @@ per line.
   whole feed forward: a feed naming a platform whose installer is missing is
   worse than an unchanged one. Its hand-off artifacts are kept so a re-run can
   recover the installers that did build.
+- A rebuilt extension whose package does not reach the release job fails the
+  release ([build/expect-extension-packages.sh](../build/expect-extension-packages.sh)).
+  Each extension is packed in a job of its own and collected by a name pattern,
+  which is satisfied by fewer artifacts than there should be; without the
+  check the manifest would carry the extension's previous entry forward and
+  the release would look whole while offering the old version.
 - **Nothing is published unless every step that produces it succeeded.** The
   steps from resolving the baseline through the release upload carry no `if:` at
   all, so GitHub's default gating applies and any failure among them stops the

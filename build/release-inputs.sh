@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Decides what a release has to rebuild: the server image, and which of the
-# extension packages under extensions/. Each is diffed against the previous
-# release over the inputs that can actually change it, so a component nothing
-# touched is neither rebuilt nor attached a second time. docs/releases.md has
-# the reasoning; the desktop installers are decided the same way in
-# release-desktop.yml.
+# Decides what a release has to rebuild: the server image, the desktop
+# installers, and which of the extension packages under extensions/. Each is
+# diffed against the previous release over the inputs that can actually change
+# it, so a component nothing touched is neither rebuilt nor attached a second
+# time. docs/releases.md has the reasoning. ci.yml reads the image's and the
+# extensions' answers, and release-desktop.yml the installers'.
 #
 # The extensions are found, not listed: every folder under extensions/ is one,
 # its manifest is Solo.<Name>/extension.json, and its inputs follow from its
@@ -14,8 +14,9 @@
 #
 # Usage: build/release-inputs.sh [--all] [<previous-tag>]
 #
-#   <previous-tag>  the release to measure against. Empty or absent means there
-#                   is none, and everything is built: the first release of a
+#   <previous-tag>  the release to measure against, from
+#                   build/previous-release.sh. Empty or absent means there is
+#                   none, and everything is built: the first release of a
 #                   series is what establishes the complete manifest.
 #   --all           build everything whatever changed. Pull requests and
 #                   prereleases do.
@@ -23,6 +24,7 @@
 # Prints, for $GITHUB_OUTPUT:
 #
 #   server=true|false
+#   desktop=true|false
 #   extensions=["AI","DesignDocs","Roadmap"]     every extension, to test
 #   changed_extensions=["AI"]                     the ones to package and attach
 #
@@ -53,6 +55,20 @@ server_paths=(
     src/Solo.Extensions
     src/Solo.Shared
     ":(exclude)src/Solo.Api/Properties/launchSettings.json"
+)
+
+# Everything that ends up inside an installer: the shell itself, the Blazor
+# client it serves (plus the shared contracts that client compiles against, and
+# the versions of the packages it is built with), the icon source, and the
+# workflow that packages them. Deliberately excludes src/Solo.Api,
+# src/Solo.Data, the Dockerfile, and docs — none of them are packaged.
+desktop_paths=(
+    src/Solo.Desktop
+    src/Solo.Client
+    src/Solo.Shared
+    Directory.Packages.props
+    Icons
+    .github/workflows/release-desktop.yml
 )
 
 # Source and packaging inputs that can change an installable extension package.
@@ -222,6 +238,7 @@ if [ "$all" = true ] || [ -z "$previous" ]; then
         echo "No earlier release in this history — building everything." >&2
     fi
     echo "server=true"
+    echo "desktop=true"
     echo "changed_extensions=$(json_list "${extensions[@]}")"
     exit 0
 fi
@@ -230,6 +247,12 @@ if changed "Server image" "${server_paths[@]}"; then
     echo "server=true"
 else
     echo "server=false"
+fi
+
+if changed "Desktop installer" "${desktop_paths[@]}"; then
+    echo "desktop=true"
+else
+    echo "desktop=false"
 fi
 
 rebuilt=()
