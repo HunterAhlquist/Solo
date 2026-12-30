@@ -38,8 +38,6 @@ public sealed class ExtensionRegistry(SoloDbContext db, ILogger<ExtensionRegistr
 
             row.SchemaName = package.Manifest.Schema;
             row.DisplayName = package.Manifest.Name;
-            row.LastSeenVersion = package.Manifest.Version;
-            row.LastLoadedAt = now;
 
             if (state.IsDisabled(package.Id, out var reason))
             {
@@ -48,6 +46,9 @@ public sealed class ExtensionRegistry(SoloDbContext db, ILogger<ExtensionRegistr
             }
             else
             {
+                // Recording a rejected version would let it pass the next startup's downgrade check.
+                row.LastSeenVersion = package.Manifest.Version;
+                row.LastLoadedAt = now;
                 row.State = ExtensionRegistrationState.Loaded;
                 row.FailureReason = null;
             }
