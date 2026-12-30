@@ -129,7 +129,7 @@ public sealed class ThemesController(ThemeCatalog catalog, SoloDbContext db) : A
         // <img> and CSS url() paths themes actually use.
         if (content.ContentType == "image/svg+xml")
         {
-            Response.Headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+            Response.Headers.ContentSecurityPolicy = SecurityHeaders.IsolationPolicy;
         }
 
         return File(content.Bytes, content.ContentType);

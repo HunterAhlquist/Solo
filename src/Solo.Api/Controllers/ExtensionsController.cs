@@ -108,6 +108,12 @@ public sealed class ExtensionsController(
             return NotFound();
         }
 
+        Response.Headers.XContentTypeOptions = "nosniff";
+        if (string.Equals(content.ContentType, "image/svg+xml", StringComparison.OrdinalIgnoreCase))
+        {
+            Response.Headers.ContentSecurityPolicy = SecurityHeaders.IsolationPolicy;
+        }
+
         return File(content.Bytes, content.ContentType);
     }
 

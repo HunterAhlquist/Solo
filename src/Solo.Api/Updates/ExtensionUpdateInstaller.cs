@@ -365,16 +365,26 @@ public sealed class ExtensionUpdateInstaller(
     private static string SafeAssetName(ReleaseFeedExtension entry, string extensionId)
     {
         var asset = entry.Asset;
-        if (!string.IsNullOrWhiteSpace(asset) &&
-            asset.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
-            Path.GetFileName(asset) == asset &&
-            asset.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
+        if (IsSafeZipFileName(asset))
         {
-            return asset;
+            return asset!;
         }
 
-        return $"solo-{extensionId}-{entry.Version}.zip";
+        var fallback = $"solo-{extensionId}-{entry.Version}.zip";
+        if (!IsSafeZipFileName(fallback))
+        {
+            throw new InvalidOperationException($"Refusing unsafe package file name '{fallback}'.");
+        }
+
+        return fallback;
     }
+
+    private static bool IsSafeZipFileName(string? name) =>
+        !string.IsNullOrWhiteSpace(name) &&
+        name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
+        Path.GetFileName(name) == name &&
+        !name.Contains("..", StringComparison.Ordinal) &&
+        name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
 
     /// <summary>
     /// The one rollback slot for an extension. Not a <c>*.zip</c>, so the loader

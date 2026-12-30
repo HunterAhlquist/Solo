@@ -25,9 +25,16 @@ namespace Solo.Api;
 /// </remarks>
 internal static class PublicOnlyHttpHandler
 {
-    public static SocketsHttpHandler Create() => new()
+    public const int MaxRedirects = 5;
+
+    public static HttpMessageHandler Create() => new HttpsRedirectHandler(CreateSocketHandler());
+
+    internal static SocketsHttpHandler CreateSocketHandler() => new()
     {
-        MaxAutomaticRedirections = 5,
+        // Pooled outbound fetchers serve unrelated users/feeds and must not share cookies
+        // or silently follow https-to-http downgrade redirects.
+        UseCookies = false,
+        AllowAutoRedirect = false,
         ConnectCallback = async (context, ct) =>
         {
             var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, ct);
@@ -51,4 +58,104 @@ internal static class PublicOnlyHttpHandler
             }
         },
     };
+}
+
+/// <summary>
+/// Follows HTTPS-only redirects up to <see cref="PublicOnlyHttpHandler.MaxRedirects"/>
+/// hops, refusing plaintext downgrades and stripping <c>Authorization</c> across origins.
+/// </summary>
+internal sealed class HttpsRedirectHandler(HttpMessageHandler innerHandler) : DelegatingHandler(innerHandler)
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        EnsureHttps(request.RequestUri);
+
+        var current = request;
+        var ownedRequest = false;
+        try
+        {
+            var redirects = 0;
+            while (true)
+            {
+                var response = await base.SendAsync(current, ct);
+                if (!IsRedirect(response.StatusCode) || response.Headers.Location is not { } location)
+                {
+                    return response;
+                }
+
+                if (redirects >= PublicOnlyHttpHandler.MaxRedirects)
+                {
+                    response.Dispose();
+                    throw new HttpRequestException("Too many redirects.");
+                }
+
+                redirects++;
+
+                var nextUri = location.IsAbsoluteUri
+                    ? location
+                    : new Uri(current.RequestUri!, location);
+                if (!string.Equals(nextUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                {
+                    response.Dispose();
+                    throw new HttpRequestException("Refusing to follow a redirect to a non-HTTPS address.");
+                }
+
+                var nextMethod = response.StatusCode == HttpStatusCode.SeeOther && current.Method != HttpMethod.Head
+                    ? HttpMethod.Get
+                    : current.Method;
+                var next = CloneForRedirect(current, nextMethod, nextUri);
+                response.Dispose();
+
+                if (ownedRequest)
+                {
+                    current.Dispose();
+                }
+
+                current = next;
+                ownedRequest = true;
+            }
+        }
+        finally
+        {
+            if (ownedRequest)
+            {
+                current.Dispose();
+            }
+        }
+    }
+
+    private static void EnsureHttps(Uri? uri)
+    {
+        if (uri is null || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new HttpRequestException("Refusing to fetch a non-HTTPS address.");
+        }
+    }
+
+    private static bool IsRedirect(HttpStatusCode statusCode) => statusCode is
+        HttpStatusCode.MovedPermanently or
+        HttpStatusCode.Found or
+        HttpStatusCode.SeeOther or
+        HttpStatusCode.TemporaryRedirect or
+        HttpStatusCode.PermanentRedirect;
+
+    private static HttpRequestMessage CloneForRedirect(HttpRequestMessage source, HttpMethod method, Uri destination)
+    {
+        var clone = new HttpRequestMessage(method, destination);
+        var sameOrigin = source.RequestUri is not null &&
+            string.Equals(source.RequestUri.Host, destination.Host, StringComparison.OrdinalIgnoreCase) &&
+            source.RequestUri.Port == destination.Port;
+
+        foreach (var header in source.Headers)
+        {
+            if (!sameOrigin && string.Equals(header.Key, "Authorization", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            clone.Headers.TryAddWithoutValidation(header.Key, header.Value);
+        }
+
+        return clone;
+    }
 }

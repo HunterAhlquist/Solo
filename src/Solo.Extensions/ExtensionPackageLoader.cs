@@ -68,7 +68,7 @@ public static partial class ExtensionPackageLoader
                 $"Archive is {info.Length / 1024 / 1024} MB; the limit is {MaxArchiveBytes / 1024 / 1024} MB.");
         }
 
-        using var archive = ZipFile.OpenRead(path);
+        using var archive = OpenArchive(path);
         var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         long total = 0;
         var count = 0;
@@ -102,7 +102,7 @@ public static partial class ExtensionPackageLoader
                     $"Archive expands to more than {MaxTotalBytes / 1024 / 1024} MB.");
             }
 
-            files[relative] = ReadEntry(entry);
+            files[relative] = ReadEntry(entry, relative);
         }
 
         return Build(files, Path.GetFileName(path));
@@ -184,15 +184,18 @@ public static partial class ExtensionPackageLoader
 
     private static void Validate(ExtensionManifest manifest)
     {
-        if (!IdPattern().IsMatch(manifest.Id))
+        if (!IsValidId(manifest.Id))
         {
             throw new ExtensionPackageException(
                 $"\"id\" must be 1-64 characters of a-z, 0-9 and '-'; got '{manifest.Id}'.");
         }
 
-        if (string.IsNullOrWhiteSpace(manifest.Version))
+        if (string.IsNullOrWhiteSpace(manifest.Version)
+            || !VersionPattern().IsMatch(manifest.Version)
+            || manifest.Version.Contains("..", StringComparison.Ordinal))
         {
-            throw new ExtensionPackageException("\"version\" is required.");
+            throw new ExtensionPackageException(
+                $"\"version\" must be 1-64 characters of A-Z, a-z, 0-9, '.', '+' and '-' without '..'; got '{manifest.Version}'.");
         }
 
         if (manifest.Server is null && manifest.Client is null)
@@ -235,6 +238,10 @@ public static partial class ExtensionPackageLoader
         RequireRange(manifest.SoloApiVersion, "soloApiVersion", manifest.Server is not null);
         RequireRange(manifest.SoloClientVersion, "soloClientVersion", manifest.Client is not null);
     }
+
+    /// <summary>True when <paramref name="extensionId"/> matches the allowed extension id grammar.</summary>
+    public static bool IsValidId(string? extensionId) =>
+        !string.IsNullOrEmpty(extensionId) && IdPattern().IsMatch(extensionId);
 
     /// <summary>The only schema name an extension may own, derived from its id.</summary>
     public static string ExpectedSchema(string extensionId) =>
@@ -286,13 +293,38 @@ public static partial class ExtensionPackageLoader
             .ToDictionary(f => Path.GetFileNameWithoutExtension(f.Key), f => f.Value, StringComparer.OrdinalIgnoreCase);
     }
 
-    private static byte[] ReadEntry(ZipArchiveEntry entry)
+    private static ZipArchive OpenArchive(string path)
     {
-        // The declared length is the header's claim; the buffer bounds the read,
-        // so a lying header truncates rather than expands.
+        try
+        {
+            return ZipFile.OpenRead(path);
+        }
+        catch (InvalidDataException e)
+        {
+            throw new ExtensionPackageException($"Not a readable zip archive: {e.Message}");
+        }
+    }
+
+    private static byte[] ReadEntry(ZipArchiveEntry entry, string relative)
+    {
         var buffer = new byte[entry.Length];
-        using var stream = entry.Open();
-        stream.ReadExactly(buffer);
+        try
+        {
+            using var stream = entry.Open();
+            stream.ReadExactly(buffer);
+
+            // Trailing bytes past the declared length indicate a mismatched header
+            // (zip bomb) that would bypass the archive size ceilings above.
+            if (stream.ReadByte() != -1)
+            {
+                throw new ExtensionPackageException($"'{relative}' is larger than its zip entry declares.");
+            }
+        }
+        catch (Exception e) when (e is EndOfStreamException or InvalidDataException)
+        {
+            throw new ExtensionPackageException($"'{relative}' could not be read from the archive: {e.Message}");
+        }
+
         return buffer;
     }
 
@@ -316,6 +348,9 @@ public static partial class ExtensionPackageLoader
 
     [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,63}$")]
     private static partial Regex IdPattern();
+
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$")]
+    private static partial Regex VersionPattern();
 
     [GeneratedRegex(@"^[A-Za-z0-9._/-]+$")]
     private static partial Regex SafePathCharacters();

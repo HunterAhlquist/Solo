@@ -116,13 +116,36 @@ public sealed class ExtensionPackageLoaderTests : IDisposable
         Assert.Equal("ext_my_thing", ExtensionPackageLoader.ExpectedSchema("my-thing"));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("../1.0.0")]
+    [InlineData("1.0.0/evil")]
+    [InlineData("1.0..0")]
+    [InlineData("1.0.0\n2.0.0")]
+    public void RejectsAnInvalidVersion(string version)
+    {
+        var path = Zip(("extension.json", Manifest(version: version)), ("server/Thing.dll", "MZ"u8.ToArray()));
+
+        Assert.Throws<ExtensionPackageException>(() => ExtensionPackageLoader.LoadZip(path));
+    }
+
+    [Fact]
+    public void RejectsACorruptZipArchive()
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "corrupt.zip");
+        File.WriteAllText(path, "not a zip file");
+
+        Assert.Throws<ExtensionPackageException>(() => ExtensionPackageLoader.LoadZip(path));
+    }
+
     private static byte[] Manifest(
-        string id = "roadmap", string? schema = "ext_roadmap", string hooks = "") =>
+        string id = "roadmap", string? schema = "ext_roadmap", string hooks = "", string version = "1.0.0") =>
         Encoding.UTF8.GetBytes($$"""
         {
           "id": "{{id}}",
           "name": "Roadmap",
-          "version": "1.0.0",
+          "version": "{{version}}",
           "soloApiVersion": ">=1.0 <2.0",
           "server": "server/Thing.dll",
           "schema": "{{schema}}",

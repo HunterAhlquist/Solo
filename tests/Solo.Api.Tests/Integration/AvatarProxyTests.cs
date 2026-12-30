@@ -93,9 +93,23 @@ public sealed class AvatarProxyTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
+    [SkippableFact]
+    public async Task A_raster_header_with_non_raster_bytes_is_refused()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        _upstream.ContentType = "image/png";
+        _upstream.OverrideBody = "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>"u8.ToArray();
+
+        using var anon = _factory.CreateClient();
+        var response = await anon.GetAsync($"/api/users/{_userId}/avatar");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
     private sealed class UpstreamPicture
     {
         public string ContentType { get; set; } = "image/png";
+        public byte[]? OverrideBody { get; set; }
     }
 
     /// <summary>
@@ -106,9 +120,15 @@ public sealed class AvatarProxyTests(PostgresFixture postgres) : IAsyncLifetime
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
-            var body = picture.ContentType == "image/svg+xml"
-                ? "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>"u8.ToArray()
-                : [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+            var body = picture.OverrideBody ?? picture.ContentType switch
+            {
+                "image/png" => [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3],
+                "image/jpeg" => [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3],
+                "image/webp" => [(byte)'R', (byte)'I', (byte)'F', (byte)'F', 4, 0, 0, 0, (byte)'W', (byte)'E', (byte)'B', (byte)'P'],
+                "image/gif" => [(byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a', 1, 2, 3],
+                "image/svg+xml" => "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>"u8.ToArray(),
+                _ => [1, 2, 3],
+            };
             var content = new ByteArrayContent(body);
             content.Headers.ContentType = new MediaTypeHeaderValue(picture.ContentType);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });

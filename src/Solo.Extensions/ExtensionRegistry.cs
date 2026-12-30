@@ -109,6 +109,12 @@ public sealed class ExtensionRegistry(SoloDbContext db, ILogger<ExtensionRegistr
     {
         if (!string.IsNullOrWhiteSpace(registration.SchemaName))
         {
+            if (!ExtensionPackageLoader.IsValidId(registration.ExtensionId))
+            {
+                throw new InvalidOperationException(
+                    $"Registered extension id '{registration.ExtensionId}' is invalid. Refusing to drop its schema.");
+            }
+
             // Re-derive and compare the schema so a stored value cannot target
             // core or another extension.
             var schema = ExtensionPackageLoader.ExpectedSchema(registration.ExtensionId);

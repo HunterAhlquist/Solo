@@ -133,6 +133,7 @@ public sealed class ImagesController(SoloDbContext db, CurrentUserAccessor curre
         {
             "image/png" => bytes.StartsWith(PngSignature),
             "image/jpeg" => bytes.StartsWith(JpegSignature),
+            "image/gif" => bytes.StartsWith("GIF87a"u8) || bytes.StartsWith("GIF89a"u8),
             // A RIFF container whose form is WEBP. Not an icon type; the backgrounds take it.
             "image/webp" => bytes.Length >= 12 && bytes.StartsWith("RIFF"u8) && bytes[8..12].SequenceEqual("WEBP"u8),
             "image/svg+xml" => IsXml(bytes),

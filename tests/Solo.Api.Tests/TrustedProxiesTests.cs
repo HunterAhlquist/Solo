@@ -34,6 +34,19 @@ public class TrustedProxiesTests
     [InlineData("224.0.0.1")]
     [InlineData("255.255.255.255")]
     [InlineData("ff02::1")]
+    [InlineData("192.0.2.1")]
+    [InlineData("198.51.100.1")]
+    [InlineData("203.0.113.1")]
+    [InlineData("::127.0.0.1")]
+    [InlineData("::ffff:0:127.0.0.1")]
+    [InlineData("64:ff9b::127.0.0.1")]
+    [InlineData("64:ff9b::169.254.169.254")]
+    [InlineData("64:ff9b::10.0.0.1")]
+    [InlineData("64:ff9b:1::1")]
+    [InlineData("100::1")]
+    [InlineData("2001::1")]
+    [InlineData("2001:db8::1")]
+    [InlineData("2002:7f00:1::1")]
     public void Internal_addresses_are_recognised(string address)
     {
         Assert.True(TrustedProxies.IsPrivate(IPAddress.Parse(address)));
@@ -51,6 +64,7 @@ public class TrustedProxiesTests
     [InlineData("192.0.1.1")]
     [InlineData("198.17.255.255")]
     [InlineData("2606:4700::1111")]
+    [InlineData("64:ff9b::8.8.8.8")]
     public void Public_addresses_are_not(string address)
     {
         Assert.False(TrustedProxies.IsPrivate(IPAddress.Parse(address)));
