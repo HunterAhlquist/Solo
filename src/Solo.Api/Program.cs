@@ -131,7 +131,6 @@ builder.Services.AddSingleton(services => new ProviderDiscovery(string.IsNullOrE
 builder.Services.AddScoped<ProviderPictures>();
 // Desktop shell browser sign-in: pending PKCE loopback flows (see DesktopAuthController).
 builder.Services.AddSingleton<DesktopSignInFlows>();
-builder.Services.AddScoped<SoloDbContextRoleLookup>();
 builder.Services.AddScoped<IExtensionCallerAccessor, ExtensionCallerAccessor>();
 builder.Services.AddScoped<IAuthorizationHandler, ProjectAccessHandler>();
 builder.Services.AddScoped<IAuthorizationHandler, SuperAdminHandler>();

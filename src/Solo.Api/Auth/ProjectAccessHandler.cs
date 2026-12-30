@@ -41,20 +41,11 @@ public sealed class ProjectAccessHandler(
 
         httpContext.Items[ProjectIdItem] = projectId.Value;
 
-        if (await AllowsAsync(db, currentUser.User.Id, currentUser.IsSuperAdmin,
+        if (await ProjectMembership.AllowsAsync(db, currentUser.User.Id, currentUser.IsSuperAdmin,
                 projectId.Value, requirement.Level, httpContext.RequestAborted))
         {
             context.Succeed(requirement);
         }
-    }
-
-    public static async Task<bool> AllowsAsync(
-        SoloDbContext db, Guid userId, bool isSuperAdmin, Guid projectId,
-        ProjectAccessLevel level, CancellationToken ct)
-    {
-        var membership = await db.ProjectMembers.AsNoTracking()
-            .FirstOrDefaultAsync(m => m.ProjectId == projectId && m.UserId == userId, ct);
-        return AccessPolicy.Allows(membership?.Role, membership?.IsOwner ?? false, isSuperAdmin, level);
     }
 
     private async Task<Guid?> ResolveProjectIdFromRouteAsync(HttpContext httpContext)
