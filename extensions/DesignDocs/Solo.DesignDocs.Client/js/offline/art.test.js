@@ -196,3 +196,16 @@ test('saves from an app replace each other here until one is on its way, and sta
     const sent=server.calls.filter(([method,path])=>method==='POST'&&path.endsWith('/versions')).map(call=>call[2]);
     assert.deepEqual(sent.map(body=>[body.baseVersionId,body.again]),[[opened,false],[conflict.id,true]]);
 });
+
+test('resumed art must start at the saved offset and keep its original size', async () => {
+    const store = new ArtStore(id());
+    const file = id(), vaultId = id(), offset = 8 * MB;
+    await store.put('files', { id: file, storage: file, vaultId, size: offset + 3, held: 1, done: false });
+    for (const range of [`bytes 0-2/${offset + 3}`, `bytes ${offset}-${offset + 2}/${offset + 4}`,
+                         `bytes ${offset}-${offset + 3}/${offset + 4}`]) {
+        const files = { open: async () => new Response('bad', { status: 206, headers: { 'Content-Range': range } }) };
+        await assert.rejects(store.fetch(vaultId, file, { files }), RangeError);
+        assert.equal(await store.blob(file), null);
+        assert.equal((await store.get('files', file)).held, 1);
+    }
+});

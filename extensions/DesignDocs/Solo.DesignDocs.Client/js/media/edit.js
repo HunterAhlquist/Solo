@@ -1,3 +1,4 @@
+import { downloadPieces } from './download.js';
 import { artPanel,artPreview,artRow,fileSize } from './art.js';
 import { ELSEWHERE,artFiles,artId,openArt } from '../offline/art.js';
 
@@ -44,11 +45,15 @@ export class ArtEdits {
                 ui=artRow(art.fileName);ui.bar.value=0;ui.cancel.onclick=()=>stop.abort();ui.state.textContent='Getting the file…';
                 const size=art.current.size;
                 made=await this.native.begin({name:art.fileName,size,tag:JSON.stringify({userId:this.userId,...place,artId:art.id,title:art.title,basis:art.current.id})});
-                const response=await this.open(art.current.fileId,{signal:stop.signal}),reader=response.body.getReader();
-                let chunks=[],held=0,sent=0;
-                const pass=async()=>{if(!held)return;const bytes=new Uint8Array(await new Blob(chunks).arrayBuffer());chunks=[];sent+=held;held=0;await this.native.add(made,bytes);ui.bar.value=sent/size;ui.state.textContent=`${fileSize(sent)} of ${fileSize(size)}`;};
-                for(;;){const {done,value}=await reader.read();stop.signal.throwIfAborted();if(done)break;chunks.push(value);held+=value.length;if(held>=CHUNK/2)await pass();}
-                await pass();ui.row.remove();
+                const response = await this.open(art.current.fileId, { signal: stop.signal });
+                let sent = 0;
+                for await (const piece of downloadPieces(response.body, { size, pieceSize: CHUNK, signal: stop.signal })) {
+                    await this.native.add(made, new Uint8Array(await piece.arrayBuffer()));
+                    sent += piece.size;
+                    ui.bar.value = sent / size;
+                    ui.state.textContent = `${fileSize(sent)} of ${fileSize(size)}`;
+                }
+                ui.row.remove();
             }
             if(await this.native.open(edit?.id??made,choose))made=null;
         }catch(error){if(!stop.signal.aborted)await this.bridge.invokeMethodAsync('EditProblem',readable(error));}
