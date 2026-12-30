@@ -18,21 +18,7 @@ public sealed class ExtensionsController(
     ExtensionRegistry registry,
     ILogger<ExtensionsController> logger) : ApiControllerBase
 {
-    /// <summary>
-    /// What the client needs to boot extensions: nav entries and which assembly
-    /// to fetch. Only enabled extensions appear — an extension disabled by a
-    /// failed migration must not contribute a nav entry pointing at a route its
-    /// assembly will never register.
-    /// </summary>
-    /// <remarks>
-    /// Authenticated, on the fallback policy. The inventory names every
-    /// extension an instance runs, with its version and its routes, and a
-    /// signed-out visitor has no use for it: <see cref="ExtensionAccess"/> is
-    /// <c>Read | Write | Owner</c>, all levels of <em>project</em> access, so no
-    /// manifest can declare a page that renders before sign-in. The client
-    /// fetches this once the user is authenticated and re-renders the router
-    /// then — see <c>App.razor</c>.
-    /// </remarks>
+    /// <summary>Lists enabled client extensions and their navigation entries.</summary>
     [HttpGet]
     public ActionResult<IReadOnlyList<ClientExtensionDto>> List() =>
         state.Enabled
@@ -48,20 +34,7 @@ public sealed class ExtensionsController(
                     .ToList()))
             .ToList();
 
-    /// <summary>
-    /// The extension's client assembly, fetched by the client once the user has
-    /// signed in and loaded into the browser's runtime.
-    /// </summary>
-    /// <remarks>
-    /// <para>Authenticated for the same reason the inventory is, and more so: a
-    /// .NET assembly decompiles, so serving one anonymously publishes the
-    /// extension's client source to anybody who asks.</para>
-    ///
-    /// <para>Under <c>/api/</c> deliberately: the Electron shell proxies that
-    /// prefix to the configured instance, so the desktop app picks up extensions
-    /// from the server it is pointed at with no shell change. Same-origin either
-    /// way, so <c>connect-src 'self'</c> already covers the fetch.</para>
-    /// </remarks>
+    /// <summary>Downloads an enabled extension's client assembly or dependency DLL.</summary>
     [HttpGet("{extensionId}/client/{fileName}")]
     public IActionResult GetClientAssembly(string extensionId, string fileName)
     {
@@ -82,21 +55,8 @@ public sealed class ExtensionsController(
         return bytes is null ? NotFound() : File(bytes, "application/octet-stream");
     }
 
-    /// <summary>Static assets from the package's <c>content/</c> folder.</summary>
-    /// <remarks>
-    /// The one extension endpoint that stays anonymous, and the reason is
-    /// structural rather than historical: <c>content/</c> is what a page links
-    /// as a browser subresource (<c>&lt;link rel="stylesheet"&gt;</c>, an
-    /// <c>&lt;img&gt;</c>), and a subresource fetch carries no Authorization
-    /// header. Solo authenticates with a bearer ID token and no cookie, so there
-    /// is nothing for the browser to send. Same constraint, and the same answer,
-    /// as a theme's background image.
-    ///
-    /// What that costs is bounded: these are static files shipped inside the
-    /// package, byte-for-byte what anyone with the package already has. The
-    /// inventory that would tell an anonymous caller which ids and paths exist
-    /// is not public — see <see cref="List"/>.
-    /// </remarks>
+    /// <summary>Serves static assets from the package's <c>content/</c> folder.</summary>
+    /// <remarks>Anonymous because browser subresource fetches (CSS/images) cannot send Authorization headers.</remarks>
     [HttpGet("{extensionId}/content/{**path}")]
     [AllowAnonymous]
     public IActionResult GetContent(string extensionId, string path)
@@ -151,20 +111,7 @@ public sealed class ExtensionsController(
             state.Failures.Select(f => new ExtensionFailureDto(f.Source, f.Reason)).ToList());
     }
 
-    /// <summary>
-    /// Drops an extension's schema and strips its keys from every core field
-    /// bag. Irreversible.
-    /// </summary>
-    /// <remarks>
-    /// <para>Guarded three ways: super admin only, the caller retypes the
-    /// extension id, and the extension must not be loaded this boot. The last is
-    /// what keeps the drop safe without locking — remove the package (or let a
-    /// failed load disable it), restart, then purge.</para>
-    ///
-    /// <para>Audited explicitly. A schema drop is raw DDL that
-    /// <c>AuditSaveChangesInterceptor</c> never observes, so the most
-    /// destructive action in the admin UI would otherwise leave no trace.</para>
-    /// </remarks>
+    /// <summary>Irreversibly drops an unloaded extension's schema and removes its keys from core field bags.</summary>
     [HttpDelete("{extensionId}/data")]
     [Authorize(Policy = AuthConstants.SuperAdminPolicy)]
     public async Task<IActionResult> Purge(

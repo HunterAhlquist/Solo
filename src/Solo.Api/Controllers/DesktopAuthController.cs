@@ -13,45 +13,17 @@ using Solo.Shared.Dtos;
 namespace Solo.Api.Controllers;
 
 /// <summary>
-/// Browser sign-in for the desktop shell. Electron cannot
-/// host Google's sign-in pages, so the shell opens <c>/desktop-auth</c> — a
-/// page on this instance's own, provider-registered origin — in the user's
-/// real browser. A loopback callback and PKCE bind the result to the desktop
-/// process that opened the flow:
-/// <list type="number">
-/// <item><c>POST start</c> (shell, anonymous) — opens a flow with the shell's
-/// loopback port and PKCE challenge.</item>
-/// <item><c>GET /desktop-auth?state=…</c> (browser) — the sign-in page; runs
-/// the ordinary provider flow and calls complete.</item>
-/// <item><c>POST /desktop-auth</c> (browser, from Google) — only with
-/// <c>Auth:DesktopRedirect</c>: where Google's sign-in returns the ID token
-/// and state, so the page then calls complete itself.</item>
-/// <item><c>POST complete</c> (browser, provider credential) — pins the
-/// verified user to the flow and returns a one-time code to loopback.</item>
-/// <item><c>POST redeem</c> (shell, anonymous) — exchanges that code plus the
-/// PKCE verifier for a freshly minted <c>solo_</c> session, exactly once.</item>
-/// </list>
+/// Browser sign-in for desktop and native apps using PKCE and a one-time authorization code.
 /// </summary>
 [Route("api/auth/desktop")]
-// Each step is logged, without its state or credential: a desktop sign-in
-// crosses two processes and Google, and "it asked me twice" is otherwise
-// impossible to reconstruct.
 public sealed partial class DesktopAuthController(
     DesktopSignInFlows flows,
     IConfiguration config,
     ILogger<DesktopAuthController> logger) : ApiControllerBase
 {
-    /// <summary>
-    /// Google's sign-in button opens a popup window: in Safari — including the
-    /// macOS desktop app's sign-in sheet — a second window, after a click on a
-    /// page of ours. Redirect mode goes straight to Google's sign-in in the
-    /// same window instead, but Google only returns to an authorized redirect
-    /// URI, so an instance turns it on once its <c>/desktop-auth</c> address
-    /// is registered. The web app's own sign-in is unaffected either way.
-    /// </summary>
     private bool RedirectEnabled => config.GetValue<bool>("Auth:DesktopRedirect");
 
-    /// <summary>How the sign-in page should run Google's button.</summary>
+    /// <summary>Returns whether <c>/desktop-auth</c> uses redirect mode or popup mode.</summary>
     [HttpGet("options")]
     [AllowAnonymous]
     public ActionResult<DesktopAuthOptions> Options() => new DesktopAuthOptions(RedirectEnabled);
@@ -59,38 +31,21 @@ public sealed partial class DesktopAuthController(
     [HttpPost("start")]
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitPolicies.Auth)]
-    public ActionResult<DesktopAuthFlowDto> Start([FromBody] DesktopAuthStartRequest request)
-    {
-        // Key the per-client pending cap on the caller's IP. UseForwardedHeaders
-        // has already resolved the real client address from a trusted proxy, so
-        // this matches how the rate limiter partitions callers.
-        var clientKey = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        if (flows.Start(
-                request.Description,
-                request.CodeChallenge,
-                request.LoopbackPort,
-                clientKey) is not { } flow)
-        {
-            return Problem(
-                statusCode: StatusCodes.Status429TooManyRequests,
-                title: "Too many pending sign-ins",
-                detail: "Try again in a few minutes.");
-        }
+    public ActionResult<DesktopAuthFlowDto> Start([FromBody] DesktopAuthStartRequest request) =>
+        StartFlow(request.Description, request.CodeChallenge, request.LoopbackPort);
 
-        return flow;
-    }
-
-    /// <summary>
-    /// As <see cref="Start"/>, for the iPad app: the sign-in page returns to
-    /// <see cref="DesktopSignInFlows.AppCallbackUri"/> instead of a loopback port.
-    /// </summary>
+    /// <summary>Starts a sign-in flow returning to <see cref="DesktopSignInFlows.AppCallbackUri"/>.</summary>
     [HttpPost("start-app")]
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitPolicies.Auth)]
-    public ActionResult<DesktopAuthFlowDto> StartApp([FromBody] AppAuthStartRequest request)
+    public ActionResult<DesktopAuthFlowDto> StartApp([FromBody] AppAuthStartRequest request) =>
+        StartFlow(request.Description, request.CodeChallenge, loopbackPort: null);
+
+    private ActionResult<DesktopAuthFlowDto> StartFlow(string? description, string codeChallenge, int? loopbackPort)
     {
+        // UseForwardedHeaders has already resolved the real client IP from trusted proxies.
         var clientKey = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        if (flows.Start(request.Description, request.CodeChallenge, loopbackPort: null, clientKey) is not { } flow)
+        if (flows.Start(description, codeChallenge, loopbackPort, clientKey) is not { } flow)
         {
             return Problem(
                 statusCode: StatusCodes.Status429TooManyRequests,
@@ -101,10 +56,7 @@ public sealed partial class DesktopAuthController(
         return flow;
     }
 
-    /// <summary>
-    /// The page the shell opens in the system browser. Served only while its
-    /// flow is live, so a stale link says so instead of dead-ending in Google.
-    /// </summary>
+    /// <summary>Serves the sign-in page for an active flow.</summary>
     [HttpGet("/desktop-auth")]
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitPolicies.Auth)]
@@ -121,18 +73,7 @@ public sealed partial class DesktopAuthController(
         return File("desktop-auth.html", "text/html; charset=utf-8");
     }
 
-    /// <summary>
-    /// With redirect mode the sign-in page sends the browser straight to
-    /// Google's OpenID Connect sign-in, which posts the ID token and the flow's
-    /// state back here, to the page's own address. The page comes back with
-    /// both attached and finishes through <see cref="Complete"/>.
-    /// </summary>
-    /// <remarks>
-    /// Nothing here trusts what was posted: complete validates the token like
-    /// any bearer token and requires its nonce to be the flow's state, so a
-    /// token posted here from anywhere else cannot finish a sign-in. Only
-    /// values shaped like a token, a state and an error code are echoed back.
-    /// </remarks>
+    /// <summary>Receives the provider redirect POST and returns the sign-in page with validated meta tags.</summary>
     [HttpPost("/desktop-auth")]
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitPolicies.Auth)]
@@ -201,10 +142,7 @@ public sealed partial class DesktopAuthController(
     [GeneratedRegex(@"^[a-z_]{1,64}$")]
     private static partial Regex ErrorCodeShape();
 
-    /// <summary>
-    /// Called by the sign-in page with the provider credential as its bearer
-    /// token — the same validation path as any API call proves who signed in.
-    /// </summary>
+    /// <summary>Completes an active sign-in flow using a provider bearer token matching the flow state nonce.</summary>
     [HttpPost("complete")]
     [Authorize]
     [EnableRateLimiting(RateLimitPolicies.Auth)]

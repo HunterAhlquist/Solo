@@ -46,16 +46,7 @@ public sealed class BoardLabelsController(SoloDbContext db, IBoardNotifier notif
             return NotFound();
         }
 
-        var label = new Label
-        {
-            ProjectId = projectId,
-            BoardId = boardId,
-            Kind = request.Kind,
-            Name = request.Name,
-            Color = request.Color,
-            Icon = request.Icon,
-            ImageId = request.ImageId,
-        };
+        var label = request.ToEntity(projectId, boardId);
         db.Labels.Add(label);
         await db.SaveChangesAsync(ct);
         await notifier.BoardEntityChanged(boardId, EntityTypes.Label, label.Id, ChangeKind.Created);
@@ -73,10 +64,7 @@ public sealed class BoardLabelsController(SoloDbContext db, IBoardNotifier notif
             return NotFound();
         }
 
-        label.Name = request.Name;
-        label.Color = request.Color;
-        label.Icon = request.Icon;
-        label.ImageId = request.ImageId;
+        label.Apply(request);
         UseClientVersion(db, label, request.Version);
         var conflict = await SaveOrConflictAsync(db, ct);
         if (conflict is not null)
