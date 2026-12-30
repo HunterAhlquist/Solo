@@ -14,9 +14,10 @@ git config user.email test@example.invalid
 git config user.name test
 
 touch_file() { mkdir -p "$(dirname "$1")"; echo "$RANDOM$RANDOM" >> "$1"; }
-# An extension's manifest, as far as the script reads it: the id. A line added
-# after it, which is how a case below changes a file, leaves the id readable.
-manifest() { mkdir -p "$(dirname "$1")"; printf '{\n  "id": "%s",\n  "version": "1.0.0"\n}\n' "$2" > "$1"; }
+# An extension's manifest, as far as the script reads it: the id and the
+# version. A line added after them, which is how a case below changes a file,
+# leaves both readable.
+manifest() { mkdir -p "$(dirname "$1")"; printf '{\n  "id": "%s",\n  "version": "%s"\n}\n' "$2" "${3-1.0.0}" > "$1"; }
 
 # The folder is not the id: extensions/AI is mcp here as it is in the repository.
 manifest extensions/AI/Solo.AI/extension.json mcp
@@ -153,8 +154,36 @@ for wrong in 'Roadmap' 'road map' '' '-roadmap'; do
     manifest extensions/Roadmap/Solo.Roadmap/extension.json "$wrong"
     refuses "the id \"$wrong\"" "extensions/Roadmap/Solo.Roadmap/extension.json"
 done
+for wrong in '' '-1.0' '1.0 beta' '1.0/2'; do
+    manifest extensions/Roadmap/Solo.Roadmap/extension.json roadmap "$wrong"
+    refuses "the version \"$wrong\"" "extensions/Roadmap/Solo.Roadmap/extension.json"
+done
 echo '{ "version": "1.0.0" }' > extensions/Roadmap/Solo.Roadmap/extension.json
 refuses "a manifest with no id" "extensions/Roadmap/Solo.Roadmap/extension.json"
+echo '{ "id": 7, "version": "1.0.0" }' > extensions/Roadmap/Solo.Roadmap/extension.json
+refuses "an id that is no string" "extensions/Roadmap/Solo.Roadmap/extension.json"
+# Two ids in one manifest: which of them names the package would depend on who reads it.
+echo '{ "id": "roadmap", "version": "1.0.0", "nav": { "id": "mcp" } }' > extensions/Roadmap/Solo.Roadmap/extension.json
+refuses "a manifest with two ids" "extensions/Roadmap/Solo.Roadmap/extension.json"
+printf '{\n  "id": "roadmap",\n  "version": "1.0.0",\n  "version": "2.0.0"\n}\n' > extensions/Roadmap/Solo.Roadmap/extension.json
+refuses "a manifest with two versions" "extensions/Roadmap/Solo.Roadmap/extension.json"
+# Read with the case minded: "ID" is not the id.
+echo '{ "ID": "roadmap", "version": "1.0.0" }' > extensions/Roadmap/Solo.Roadmap/extension.json
+refuses "a manifest whose id is spelled ID" "extensions/Roadmap/Solo.Roadmap/extension.json"
+
+# Two ids, one package name: a hyphen may be the id's or the version's. And a
+# name that differs only in case is one name to a disk that does not mind case.
+manifest extensions/AI/Solo.AI/extension.json tool kit-1.0
+manifest extensions/Roadmap/Solo.Roadmap/extension.json tool-kit 1.0
+refuses "two ids that make one package name" "solo-tool-kit-1.0.zip"
+manifest extensions/AI/Solo.AI/extension.json tool Kit-1.0
+manifest extensions/Roadmap/Solo.Roadmap/extension.json tool-kit 1.0
+refuses "package names that differ only in case" "solo-tool-kit-1.0.zip"
+# Different names, nothing refused.
+manifest extensions/AI/Solo.AI/extension.json tool kit-1.0
+manifest extensions/Roadmap/Solo.Roadmap/extension.json tool-kit 1.1
+test "$(bash "$script" --all v1.0.0 2>/dev/null)" = "$everything"
+git reset -q --hard v1.0.0
 
 # Deleted but not committed is still gone from the build.
 rm extensions/AI/Solo.AI/extension.json
