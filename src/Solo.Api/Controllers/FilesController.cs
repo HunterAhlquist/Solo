@@ -302,7 +302,7 @@ public sealed class FilesController(
     private async Task<StoredFile?> FindFileAsync(Guid id, Guid userId, CancellationToken ct) =>
         await db.StoredFiles.AsNoTracking().FirstOrDefaultAsync(f => f.Id == id, ct) is { } file
         // Reading never depends on being a super admin (AccessPolicy), so there is nothing to pass.
-        && await ProjectAccessHandler.AllowsAsync(db, userId, false, file.ProjectId, ProjectAccessLevel.Read, ct)
+        && await ProjectMembership.AllowsAsync(db, userId, false, file.ProjectId, ProjectAccessLevel.Read, ct)
             ? file
             : null;
 
@@ -338,7 +338,7 @@ public sealed class FilesController(
     }
 
     private Task<bool> AllowsAsync(Guid projectId, ProjectAccessLevel level, CancellationToken ct) =>
-        ProjectAccessHandler.AllowsAsync(db, UserId, currentUser.IsSuperAdmin, projectId, level, ct);
+        ProjectMembership.AllowsAsync(db, UserId, currentUser.IsSuperAdmin, projectId, level, ct);
 
     private FileUploadDto ToDto(FileUpload upload)
     {

@@ -76,8 +76,8 @@ public sealed class BoardHub(
     {
         RequireTopic(topic);
         var user = await RequireUserAsync();
-        var membership = await db.ProjectMembers.AsNoTracking().SingleOrDefaultAsync(
-            m => m.ProjectId == projectId && m.UserId == user.Id, Context.ConnectionAborted);
+        var membership = await ProjectMembership.For(db, user.Id, projectId)
+            .SingleOrDefaultAsync(Context.ConnectionAborted);
         if (membership is null) throw new HubException("Not a member of this project.");
         if (!topics.Subscribe(Context.ConnectionId, projectId, topic, user.Id, user.DisplayName ?? user.Email,
                 membership.Role, membership.IsOwner))
@@ -194,7 +194,7 @@ public sealed class BoardHub(
     {
         var user = await RequireUserAsync();
 
-        var allowed = await ProjectAccessHandler.AllowsAsync(
+        var allowed = await ProjectMembership.AllowsAsync(
             db, user.Id, user.IsSuperAdmin, projectId, ProjectAccessLevel.Read, Context.ConnectionAborted);
         return allowed ? user : throw new HubException("Not a member of this project.");
     }

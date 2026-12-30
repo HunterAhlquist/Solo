@@ -15,9 +15,7 @@ namespace Solo.Extensions;
 /// <para>Extensions cannot access <c>SoloDbContext</c>. Each method applies core
 /// authorization before returning data.</para>
 ///
-/// <para>Projections stay local because the extension host cannot reference
-/// Solo.Api. Project lists match <c>GET /api/projects</c> and require membership;
-/// entity reads also apply the super-admin path from <see cref="AccessPolicy"/>.</para>
+/// <para>Project and entity reads require membership, even for super admins.</para>
 ///
 /// <para>The caller is the request's, unless background work set one on
 /// <see cref="ExtensionCallerOverride"/> for its scope. The override wins even
@@ -203,9 +201,7 @@ public sealed class SoloQuery(
             return false;
         }
 
-        var membership = await db.ProjectMembers.AsNoTracking()
-            .FirstOrDefaultAsync(m => m.ProjectId == projectId && m.UserId == user.UserId, ct);
-        return AccessPolicy.Allows(membership?.Role, membership?.IsOwner ?? false, user.IsSuperAdmin, level);
+        return await ProjectMembership.AllowsAsync(db, user.UserId, user.IsSuperAdmin, projectId, level, ct);
     }
 
     public async Task<ExtensionCaller> CallerAsync(CancellationToken ct = default)
