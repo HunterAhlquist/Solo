@@ -15,6 +15,8 @@
     private bool _available;
     private bool _asked;
     private AssistantNoticeDto? _notice;
+    /// <summary>How often it was asked, and which of those the answer in hand is to. An older one may come after a newer one.</summary>
+    private int _asks, _answered;
 
     protected override async Task OnInitializedAsync()
     {
@@ -25,9 +27,16 @@
 
     private async Task AskAsync()
     {
+        var ask = ++_asks;
         try
         {
             var status = await new AssistantApi(Client).StatusAsync();
+            if (ask < _answered)
+            {
+                return;
+            }
+
+            _answered = ask;
             var before = _notice;
             (_available, _notice) = (status.Available, status.Notice);
             if (before is { Accepted: true } && before.Id == _notice?.Id)
@@ -49,6 +58,12 @@
     {
         if (_notice?.Id == known.Id)
         {
+            if (_notice.Reminder != known.Reminder)
+            {
+                // From the answer itself, so it is newer than whatever is still being asked.
+                _answered = ++_asks;
+            }
+
             _notice = known;
         }
     }

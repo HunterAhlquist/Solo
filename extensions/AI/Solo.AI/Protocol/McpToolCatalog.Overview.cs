@@ -33,7 +33,7 @@ public sealed partial class McpToolCatalog
     // REST-only shapes, for the same reason as the epic groups': an older host answers without the newer
     // members, and a shape of its own reads that as absent instead of failing to load.
     private sealed record OverviewProject(Guid Id, string Name, string Alias, List<OverviewMember>? Members);
-    private sealed record OverviewMember(Guid? UserId, string Email, string? DisplayName);
+    private sealed record OverviewMember(Guid? UserId, string? DisplayName);
     private sealed record OverviewBoardEntry(Guid Id, string Name, bool IsOpen);
     private sealed record OverviewNamed(Guid Id, string Name, decimal Rank);
     private sealed record OverviewEpic(Guid Id, string Name, string? Description, decimal Rank, Guid? GroupId);
@@ -45,6 +45,16 @@ public sealed partial class McpToolCatalog
     private sealed record OverviewBoard(Guid Id, string Name, string Alias, List<OverviewEpic>? Epics,
         List<OverviewTask>? Tasks, List<OverviewLabel>? Labels, List<OverviewNamed>? Groups);
 
+    [GeneratedRegex(@"\S@\S")]
+    private static partial Regex Address();
+
+    /// <summary>
+    /// What to call someone. Null when they have no name, and when it is an email address, as some sign-in
+    /// providers give for those: this goes among other text, where nobody who withholds those would find it.
+    /// </summary>
+    internal static string? NameOf(string? displayName) =>
+        string.IsNullOrWhiteSpace(displayName) || Address().IsMatch(displayName) ? null : displayName;
+
     private static async Task<JsonNode?> ReadOverviewAsync(SoloRestClient rest, Guid projectId, CancellationToken ct)
     {
         var project = await rest.SendAsync<OverviewProject>(HttpMethod.Get, $"api/projects/{projectId}", null, ct)
@@ -52,7 +62,7 @@ public sealed partial class McpToolCatalog
         var entries = await rest.SendAsync<List<OverviewBoardEntry>>(
             HttpMethod.Get, $"api/projects/{projectId}/boards", null, ct) ?? [];
         var people = (project.Members ?? []).Where(m => m.UserId is not null)
-            .ToDictionary(m => m.UserId!.Value, m => m.DisplayName ?? m.Email);
+            .ToDictionary(m => m.UserId!.Value, m => NameOf(m.DisplayName) ?? $"a member without a name (userId {m.UserId})");
 
         var boards = new JsonArray();
         foreach (var entry in entries.Where(b => b.IsOpen))

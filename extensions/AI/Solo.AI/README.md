@@ -82,7 +82,8 @@ whoever asked, so it reads what they can read. An MCP token can't use it.
   person's misuse isn't the whole instance's. It is a hash made with `AssistantSettings.IdKey`, and another one
   for each provider. A server of one's own gets none.
 - **People go by their names.** Email addresses, avatars and who is a super admin are taken out of what the model
-  is sent. An MCP client still gets them.
+  is sent. An MCP client still gets them. Where a name would be shown, an address never stands in for one that is
+  missing: `get_project_overview` gives the user id then, which `list_members` has too.
 - **Excluded projects are refused before a call is made**, not by asking the model to leave them alone.
 - Conversations are kept as the provider's own messages, in `json` columns: `jsonb` would reorder the properties
   that say what kind of content follows.

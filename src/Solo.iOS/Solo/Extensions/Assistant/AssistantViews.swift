@@ -474,7 +474,7 @@ private struct AssistantToAccept: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let problem = chat.noticeProblem { AssistantNote(text: problem, bad: true) }
-            Button { Task { await chat.accept() } } label: {
+            Button { Task { await chat.accept(notice) } } label: {
                 Text("Accept").onAccent()
             }
             .buttonStyle(.glassProminent)
@@ -483,7 +483,10 @@ private struct AssistantToAccept: View {
         }
         .foregroundStyle(theme.textPrimary)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onAppear { if chat.isOpen { spoken = true } }
+        // It may have come while the chat was away, or behind the history.
+        .onChange(of: chat.isOpen && !chat.remembering, initial: true) { _, inView in
+            if inView { spoken = true }
+        }
     }
 }
 

@@ -172,6 +172,8 @@
     private const int Longest = 20_000;
 
     private string? _pastProblem, _greeting, _lastGreeting, _refusal, _heard, _noticeProblem;
+    /// <summary>The notice that the problem is with, if it is with one. That it was changed is true of every later one too.</summary>
+    private string? _unsaved;
     private string _draft = "";
     private Guid? _conversation;
     /// <summary>The earlier chat that was last chosen to be opened.</summary>
@@ -215,7 +217,7 @@
         {
             <p class="assistant__note--bad" role="alert">@_noticeProblem</p>
         }
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_accepting" OnClick="AcceptAsync">Accept</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_accepting" OnClick="@(() => AcceptAsync(notice))">Accept</MudButton>
     </div>;
 
     protected override void OnParametersSet()
@@ -229,6 +231,11 @@
     private void TakeNotice()
     {
         _notice = Notice;
+        if (!Due || (_unsaved is not null && _unsaved != _notice!.Id))
+        {
+            _noticeProblem = _unsaved = null;
+        }
+
         if (Due)
         {
             // What is to be done about it is said by the notice. The greeting waits until it may be answered.
@@ -463,14 +470,15 @@
 
     // --- what is accepted first
 
-    private async Task AcceptAsync()
+    /// <param name="shown">The one that was read. Another may have taken its place since the button was drawn.</param>
+    private async Task AcceptAsync(AssistantNoticeDto shown)
     {
-        if (_notice is not { Accepted: false } shown || _accepting)
+        if (!Due || _notice!.Id != shown.Id || _accepting)
         {
             return;
         }
 
-        (_accepting, _noticeProblem) = (true, null);
+        (_accepting, _noticeProblem, _unsaved) = (true, null, null);
         try
         {
             await Api.AcceptAsync(shown.Id);
@@ -488,21 +496,22 @@
         }
         catch (Exception e) when (e is SoloApiException or HttpRequestException)
         {
-            _noticeProblem = "That couldn't be saved. Try again in a moment.";
+            (_noticeProblem, _unsaved) = ("That couldn't be saved. Try again in a moment.", shown.Id);
         }
         finally
         {
             _accepting = false;
         }
 
-        if (Due || !_open || _remembering)
+        if (!_open || _remembering)
         {
             return;
         }
 
+        // To the box, or back to the notice: the button lost it while it couldn't be pressed.
         StateHasChanged();
         await FaceAsync("write");
-        if (_turns.Count == 0)
+        if (!Due && _turns.Count == 0)
         {
             await GreetAsync();
         }
