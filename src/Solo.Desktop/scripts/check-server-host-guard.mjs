@@ -56,9 +56,19 @@ try {
     // ...and one carrying a foreign name is dropped without being proxied.
     assert.equal(await upgrade('/hubs/board', foreignHost), 'closed');
     assert.equal(await upgrade('/api/ext/anything', foreignHost), 'closed');
+    assert.equal((await get('/', 'localhost:1')).status, 403);
+    assert.equal(await upgrade('/hubs/board', '127.0.0.1:1'), 'closed');
+    for (const origin of ['https://other.example', 'null', 'http://localhost:1']) {
+        assert.equal((await get('/api/users/me', ownHost, origin)).status, 403);
+        assert.equal(await upgrade('/hubs/board', ownHost, origin), 'closed');
+    }
     assert.deepEqual(reached.splice(0), []);
 
-    console.log('Desktop server refused the foreign Host on the request path and the upgrade path.');
+    const ownOrigin = `http://${ownHost}`;
+    assert.equal((await get('/api/users/me', ownHost, ownOrigin)).status, 200);
+    assert.equal(await upgrade('/hubs/board', ownHost, ownOrigin), 'answered');
+    assert.deepEqual(reached.splice(0), ['http /api/users/me', 'ws /hubs/board']);
+    console.log('Desktop server checked Host and Origin on HTTP and WebSocket requests.');
 } finally {
     desktop.closeAllConnections();
     await close(desktop);
@@ -67,9 +77,11 @@ try {
     rmSync(sandbox, { recursive: true, force: true });
 }
 
-function get(target, host) {
+function get(target, host, origin) {
     return new Promise((resolve, reject) => {
-        http.get({ host: '127.0.0.1', port, path: target, headers: { Host: host } }, res => {
+        const headers = { Host: host };
+        if (origin) headers.Origin = origin;
+        http.get({ host: '127.0.0.1', port, path: target, headers }, res => {
             res.resume();
             res.on('end', () => resolve({ status: res.statusCode }));
         }).on('error', reject);
@@ -78,12 +90,13 @@ function get(target, host) {
 
 // A raw upgrade request: 'answered' when a response came back (the upstream's
 // refusal, proxied through), 'closed' when the socket ended with nothing.
-function upgrade(target, host) {
+function upgrade(target, host, origin) {
     return new Promise((resolve, reject) => {
         const socket = net.connect(port, '127.0.0.1');
         let received = '';
         socket.on('connect', () => socket.write(
             `GET ${target} HTTP/1.1\r\nHost: ${host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n` +
+            (origin ? `Origin: ${origin}\r\n` : '') +
             'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n'));
         socket.on('data', chunk => received += chunk);
         socket.on('close', () => resolve(received.length > 0 ? 'answered' : 'closed'));

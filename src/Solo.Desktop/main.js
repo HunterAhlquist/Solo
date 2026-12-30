@@ -660,6 +660,11 @@ function createInstanceWindow(instance) {
             openExternally(url);
         }
     });
+    win.webContents.on('will-redirect', (event, url) => {
+        if (!isLocalUrl(url, windows.get(win).instance)) {
+            event.preventDefault();
+        }
+    });
 
     // Fullscreen takes the traffic lights away, so the app bar must stop
     // reserving room for them. A reload asks for the state instead (below).
@@ -750,10 +755,8 @@ function hostnameOf(url) {
 // a window showing that instance is ever allowed to be showing.
 function isLocalUrl(url, instance) {
     try {
-        const { protocol, hostname, port } = new URL(url);
-        return protocol === 'http:' &&
-            (hostname === 'localhost' || hostname === '127.0.0.1') &&
-            port === String(instance.port);
+        const target = new URL(url);
+        return target.protocol === 'http:' && target.origin === localOrigin(instance);
     } catch {
         return false;
     }
@@ -1084,6 +1087,11 @@ async function removeInstance(instance) {
     refreshInstanceViews();
 }
 
+function fromMainFrame(event, win) {
+    return win && event.sender === win.webContents && event.senderFrame != null &&
+        event.senderFrame === win.webContents.mainFrame;
+}
+
 function registerIpc() {
     registerAboutIpc();
 
@@ -1091,16 +1099,20 @@ function registerIpc() {
     // signed in to, so they answer the settings window and nothing else — an
     // instance window renders other people's markdown.
     const handleSettings = (channel, handler) => ipcMain.handle(channel, (event, ...args) => {
-        if (!settingsWindow || event.sender !== settingsWindow.webContents) {
+        if (!fromMainFrame(event, settingsWindow)) {
             throw new Error(`${channel} is only available to the settings window.`);
         }
         return handler(...args);
     });
 
-    // The window an instance page's message came from, if it is one.
+    // A window can switch instances while the previous page still has IPC queued.
     const instanceWindowOf = event => {
         const win = BrowserWindow.fromWebContents(event.sender);
-        return win && windows.has(win) ? win : null;
+        const instance = windows.get(win)?.instance;
+        if (!instance || !fromMainFrame(event, win) || !isLocalUrl(event.senderFrame.url, instance)) {
+            return null;
+        }
+        return win;
     };
     const instanceOf = event => windows.get(instanceWindowOf(event))?.instance ?? null;
 
@@ -1122,7 +1134,7 @@ function registerIpc() {
     // Nothing is stored until it is let go (below); closing the window puts
     // the saved value back (see openSettingsWindow).
     ipcMain.on('settings:preview-background-alpha', (event, alpha) => {
-        if (settingsWindow && event.sender === settingsWindow.webContents) {
+        if (fromMainFrame(event, settingsWindow)) {
             sendBackgroundAlpha(settingsStore.normalizeBackgroundAlpha(alpha));
         }
     });
