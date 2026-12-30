@@ -37,6 +37,12 @@
 # written twice is a workflow that could not be read, every scalar is its
 # text, and a merge key, which Actions does not read either, is refused.
 #
+# Letter case is taken out before anything is compared. Actions does not go by
+# it for a key, a trigger, a matrix property or a runner's label, so `Runs-On:`
+# beside `runs-on:` is the same key twice, and an include row that sets `OS`
+# sets the `os` the job runs on. Read with the case kept, each of those was a
+# free runner and a second line the lint never looked at.
+#
 #   test-workflow-runners.sh             lints .github/workflows, then shows
 #                                        that the lint notices the rule broken
 set -euo pipefail
@@ -52,13 +58,14 @@ fi
 lint() {
     ruby -ryaml -e '
         FREE = %w[ubuntu-latest ubuntu-24.04 ubuntu-22.04 windows-latest windows-2025 windows-2022].freeze
-        MATRIX = /\A\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}\z/
+        MATRIX = /\A\$\{\{\s*matrix\.([a-z0-9_-]+)\s*\}\}\z/
 
         class Unreadable < StandardError; end
 
         # The tree as text, lists and maps: no value is turned into a number or
         # a boolean, an empty or null scalar is nil, and a map says so when a
-        # key is written twice.
+        # key is written twice. Keys are held in lower case, so that twice
+        # means twice as Actions would count it.
         def plain(node, anchors)
           value =
             case node
@@ -73,8 +80,9 @@ lint() {
               node.children.each_slice(2).each_with_object({}) do |(key, child), map|
                 raise Unreadable, "a key that is not text" unless key.is_a?(Psych::Nodes::Scalar)
                 raise Unreadable, "a merge key (<<)" if key.value == "<<"
-                raise Unreadable, "the key #{key.value} written twice" if map.key?(key.value)
-                map[key.value] = plain(child, anchors)
+                name = key.value.downcase
+                raise Unreadable, "the key #{key.value} written twice" if map.key?(name)
+                map[name] = plain(child, anchors)
               end
             else
               raise Unreadable, "something that is not a value"
@@ -93,8 +101,8 @@ lint() {
         def unasked(on)
           triggers =
             case on
-            when String then { on => nil }
-            when Array then on.map { |name| [name, nil] }.to_h
+            when String then { on.downcase => nil }
+            when Array then on.map { |name| [name.is_a?(String) ? name.downcase : name, nil] }.to_h
             when Hash then on
             else {}
             end
@@ -126,8 +134,8 @@ lint() {
           return ["#{name}: no runs-on"] if labels.empty?
           labels.flat_map do |label|
             next ["#{name}: a label that is not text"] unless label.is_a?(String)
-            next [] if FREE.include?(label)
-            key = label[MATRIX, 1]
+            next [] if FREE.include?(label.downcase)
+            key = label.downcase[MATRIX, 1]
             next ["#{name}: #{label}"] unless key
             matrix = job["strategy"].is_a?(Hash) ? job["strategy"]["matrix"] : nil
             next ["#{name}: #{label}, from a matrix that is not written out"] unless matrix.is_a?(Hash)
@@ -142,7 +150,7 @@ lint() {
                                    .map { |row| row.is_a?(Hash) ? row[key] : :unreadable }
             values = Array(listed) + given
             next ["#{name}: #{label}, which the matrix gives no value"] if values.empty?
-            values.reject { |value| FREE.include?(value) }
+            values.reject { |value| value.is_a?(String) && FREE.include?(value.downcase) }
                   .map { |value| "#{name}: #{value.is_a?(String) ? value : "a matrix value that is not text"}" }
           end
         end
@@ -268,7 +276,6 @@ workflow "$pr" $'    steps:\n      - run: "true"';                     refused "
 
 workflow "$pr" "    runs-on: ubuntu-99$steps";                         refused "a label that only looks like a standard Linux one"
 workflow "$pr" "    runs-on: windows-11$steps";                        refused "a label that only looks like a standard Windows one"
-workflow "$pr" "    runs-on: Ubuntu-Latest$steps";                     refused "a standard label in another case, which is not on the list"
 workflow "$pr" "$(matrix os $'        os: ubuntu-latest')";            refused "a matrix value that is not a list"
 
 # A push is a release only when it names tags, and names some.
@@ -288,6 +295,26 @@ workflow "$pr" "$(matrix os $'        os: [xcode-27]\n        os: [ubuntu-latest
 workflow $'on:\n  pull_request:\nshared: &mac\n  runs-on: xcode-27' $'    <<: *mac'"$steps"; refused "a runner that arrives by a merge key"
 workflow 'on: {}' "$mac";                                              refused "a workflow with no triggers at all"
 
+# Letter case, which Actions does not go by. Each of these has a free runner
+# written the usual way and a Mac in a second line that differs only in case.
+workflow "$pr" "$(matrix os $'        os: [ubuntu-latest]\n        include:\n          - OS: xcode-27')"
+refused "an include row that sets OS for a job that runs on matrix.os"
+workflow "$pr" "$(matrix os $'        os: [ubuntu-latest]\n        OS: [xcode-27]')";      refused "a matrix with os and OS"
+workflow "$pr" $'    runs-on: ${{ MATRIX.OS }}\n    strategy:\n      matrix:\n        os: [xcode-27]'"$steps"
+refused "a Mac runner reached through MATRIX.OS"
+workflow "$pr" $'    runs-on: ubuntu-latest\n    Runs-On: xcode-27'"$steps";             refused "runs-on and Runs-On"
+workflow "$pr" $'    Runs-On: xcode-27'"$steps";                                         refused "a Mac runner under Runs-On alone"
+workflow "$pr" "    runs-on: XCODE-27$steps";                                            refused "a Mac runner in capitals"
+workflow $'On: pull_request\non: workflow_dispatch' "$mac";                              refused "On and on"
+workflow $'On:\n  Pull_Request:' "$mac";                                                 refused "a pull request trigger in capitals"
+workflow $'on:\n  workflow_dispatch:\n  Pull_Request:' "$mac";                           refused "a second trigger in capitals"
+workflow 'on: [workflow_dispatch, Pull_Request]' "$mac";                                 refused "a trigger in capitals in a list"
+workflow $'on:\n  push:\n    tags: ["v*"]\n    Branches: [main]' "$mac";                 refused "tags, and Branches in capitals"
+workflow "$pr" "$free"$'\nJobs:\n  two:\n'"$mac";                                        refused "jobs and Jobs"
+workflow "$pr" $'    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n    Strategy:\n      matrix:\n        os: [xcode-27]'"$steps"
+refused "strategy and Strategy"
+workflow "$pr" $'    runs-on: ubuntu-latest\n    Uses: ./.github/workflows/other.yml';    refused "a job that runs another workflow under Uses"
+
 # A second job is read as well as the first.
 workflow "$pr" "$free"$'\n  two:\n'"$mac";                             refused "a Mac runner in a second job"
 
@@ -300,6 +327,8 @@ workflow "$pr" "$free";                                                allowed "
 workflow "$pr" "    runs-on: [ubuntu-24.04]$steps";                    allowed "a free runner as a list of one"
 workflow $'on:\n  pull_request:\nshared: &free ubuntu-latest' "    runs-on: *free$steps"; allowed "a free runner named through an alias"
 workflow $'on:\n  push:\n    tags-ignore: ["preview-*"]' "$mac";       allowed "a Mac runner for every tag but some"
+workflow "$pr" "    runs-on: Ubuntu-Latest$steps";                     allowed "a free runner in another case, which is the same runner"
+workflow $'On:\n  Workflow_Dispatch:' $'    Runs-On: xcode-27'"$steps"; allowed "a Mac runner started by hand, all of it in capitals"
 workflow "$pr" "$(matrix os $'        os: [windows-latest, ubuntu-latest, ubuntu-24.04]')"; allowed "free runners in a matrix"
 workflow "$pr" "$(matrix os $'        os: [ubuntu-latest]\n        include:\n          - os: windows-2025\n          - name: extra')"
 allowed "free runners in a matrix and its include"
