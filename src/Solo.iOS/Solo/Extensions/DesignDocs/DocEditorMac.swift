@@ -272,7 +272,7 @@ struct SyncedTextEditor: NSViewRepresentable {
         /// The last text parsed, so moving the caret doesn't parse it again.
         private var parsed: (text: String, markdown: LiveMarkdown)?
         /// What isn't words in the last text checked, which is asked for a paragraph at a time.
-        private var unspelled: (text: String, places: IndexSet)?
+        private var unspelled: (markdown: LiveMarkdown, places: IndexSet)?
         private var mediaHosts: [String: NSHostingController<AnyView>] = [:]
         private var headerHost: NSHostingController<AnyView>?
         private var caretViews: [UInt64: PeerCaretView] = [:]
@@ -566,7 +566,7 @@ struct SyncedTextEditor: NSViewRepresentable {
             restyling = true
             defer { restyling = false }
             let text = storage.string
-            if parsed?.text != text {
+            if parsed?.markdown.isOf(text) != true {
                 parsed = (text, LiveMarkdown(text))
             }
             guard let markdown = parsed?.markdown else { return }
@@ -734,9 +734,10 @@ struct SyncedTextEditor: NSViewRepresentable {
             // Which language it is taken to be in is always among them, and is no mistake found.
             guard results.contains(where: { $0.resultType != .orthography }) else { return results }
             let source = view.string
-            if unspelled?.text != source {
-                if parsed?.text != source { parsed = (source, LiveMarkdown(source)) }
-                unspelled = (source, parsed?.markdown.unspelled() ?? IndexSet())
+            if unspelled?.markdown.isOf(source) != true {
+                let markdown = parsed.flatMap { $0.markdown.isOf(source) ? $0.markdown : nil } ?? LiveMarkdown(source)
+                parsed = (source, markdown)
+                unspelled = (markdown, markdown.unspelled())
             }
             guard let places = unspelled?.places else { return results }
             // Counted from where the checking began, which is seldom the note's start.
@@ -762,7 +763,7 @@ struct SyncedTextEditor: NSViewRepresentable {
         private func carryOn(_ textView: NSTextView, from selection: NSRange) -> Bool {
             guard sync.canWrite, !textView.hasMarkedText() else { return false }
             let source = textView.string
-            if parsed?.text != source { parsed = (source, LiveMarkdown(source)) }
+            if parsed?.markdown.isOf(source) != true { parsed = (source, LiveMarkdown(source)) }
             guard let edit = NoteReturn.edit(in: source as NSString, selection: selection,
                                              inCode: parsed?.markdown.isCode(at: selection.location) ?? false) else { return false }
             carrying = true

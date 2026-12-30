@@ -57,6 +57,9 @@ nonisolated struct SourceMap {
     let text: NSString
     /// Each line's start and the end of its contents, before the line break.
     private(set) var lines: [(start: Int, end: Int, ascii: Bool)] = []
+    /// For a long line that isn't all ASCII, where each of its bytes is, by the line's start: counted
+    /// from there for everything on it, one with thousands of links stopped the editor.
+    private var bytes: [Int: [Int]] = [:]
 
     init(_ text: NSString) {
         self.text = text
@@ -76,6 +79,22 @@ nonisolated struct SourceMap {
             }
         }
         lines.append((start, length, ascii))
+        for line in lines where !line.ascii && line.end - line.start > 200 {
+            var places = [line.start], at = line.start
+            while at < line.end {
+                let next = step(at, before: line.end)
+                at = next.index
+                places.append(contentsOf: repeatElement(at, count: next.bytes))
+            }
+            bytes[line.start] = places
+        }
+    }
+
+    /// The character after the one at a place on a line, and how many bytes that one is.
+    private func step(_ index: Int, before end: Int) -> (index: Int, bytes: Int) {
+        let unit = text.character(at: index)
+        if UTF16.isLeadSurrogate(unit), index + 1 < end { return (index + 2, 4) }
+        return (index + 1, unit < 0x80 ? 1 : unit < 0x800 ? 2 : 3)
     }
 
     func offset(_ location: SourceLocation) -> Int {
@@ -84,16 +103,12 @@ nonisolated struct SourceMap {
         let line = lines[location.line - 1]
         let wanted = max(location.column - 1, 0)
         if line.ascii { return min(line.start + wanted, line.end) }
-        var bytes = 0, index = line.start
-        while index < line.end, bytes < wanted {
-            let unit = text.character(at: index)
-            if UTF16.isLeadSurrogate(unit), index + 1 < line.end {
-                bytes += 4
-                index += 2
-            } else {
-                bytes += unit < 0x80 ? 1 : unit < 0x800 ? 2 : 3
-                index += 1
-            }
+        if let places = bytes[line.start] { return wanted < places.count ? places[wanted] : line.end }
+        var passed = 0, index = line.start
+        while index < line.end, passed < wanted {
+            let next = step(index, before: line.end)
+            index = next.index
+            passed += next.bytes
         }
         return index
     }
@@ -199,6 +214,10 @@ nonisolated struct LiveMarkdown {
         document = Document(parsing: source, options: [])
     }
 
+    /// Whether it is this text it was read from, to the letter: two strings are equal in Swift where
+    /// an accent is written differently in each, and what follows it is in another place.
+    func isOf(_ text: String) -> Bool { source.isEqual(to: text) }
+
     private static func regex(_ pattern: String) -> NSRegularExpression {
         // The patterns are literals below; one that didn't compile would be a mistake in this file.
         (try? NSRegularExpression(pattern: pattern)) ?? NSRegularExpression()
@@ -217,28 +236,33 @@ nonisolated struct LiveMarkdown {
     /// A task item's marker: the list's own, then the box.
     nonisolated(unsafe) private static let task = regex(#"^(?:[-*+]|\d{1,9}[.)])[ \t]+(\[[ xX]\])(?=[ \t])"#)
 
-    /// An address written out, with nothing around it to make it a link.
+    /// How deep things are looked for in one another. Nobody writes that deep, but a line of nothing
+    /// but quote marks is, and ran the app out of stack. (Some thousands of them do so in the parser.)
+    private static let depth = 100
+
+    /// An address written out, with nothing around it to make it a link. What closes a bracket it
+    /// didn't open isn't part of it, as in `(www.a.com),so`.
     nonisolated(unsafe) private static let address = regex(
-        #"(?i)\b(?:[a-z][a-z0-9+.-]{0,30}://|www\.|mailto:)[^\s<>|]+|(?<![^\s<>()\[\]|,;:])[^\s<>()\[\]|,;:@]+@[^\s<>()\[\]|,;:@]+"#)
-    /// Where a `[reference]: ` leads, with nothing after it but a title: a line of words can begin
-    /// with brackets and a colon too, as a footnote's does.
+        #"(?i)\b(?:[a-z][a-z0-9+.-]{0,30}://|www\.|mailto:)(?:[^\s<>|()\[\]]++|\([^\s<>|()\[\]]*+\)|\[[^\s<>|()\[\]]*+\])++|(?<![^\s<>()\[\]|,;:])[^\s<>()\[\]|,;:@]+@[^\s<>()\[\]|,;:@]+"#)
+    /// A `[reference]: ` and where it leads, with nothing after it but a title: a line of words can
+    /// begin with brackets and a colon too, as a footnote's does.
     nonisolated(unsafe) private static let reference = regex(
-        #"(?m)^[ \t>]*\[(?!\^)[^\]\n]+\]:[ \t]*(\S+)[ \t]*(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\))?[ \t]*$"#)
+        #"(?m)^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(\[(?!\^)[^\]\n]+\]:)[ \t]*(?:\n[ \t>]*)?(<[^<>\n]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$"#)
     /// What can hold something in a table's cell that isn't words.
     private static let cellSyntax = CharacterSet(charactersIn: "`<]")
 
     /// Whether a place in the note is in a block of code, where what is typed is not Markdown.
     func isCode(at offset: Int) -> Bool {
         var found = false
-        func walk(_ node: Markup) {
-            guard !found else { return }
+        func walk(_ node: Markup, level: Int) {
+            guard !found, level < Self.depth else { return }
             if node is CodeBlock || node is HTMLBlock {
                 if let range = map.range(node), range.location <= offset, offset <= NSMaxRange(range) { found = true }
                 return
             }
-            for child in node.children { walk(child) }
+            for child in node.children { walk(child, level: level + 1) }
         }
-        walk(document)
+        walk(document, level: 0)
         return found
     }
 
@@ -298,52 +322,41 @@ nonisolated struct LiveMarkdown {
     /// of embeds and of the notes linked to, and what else is only there as Markdown.
     func unspelled() -> IndexSet {
         // With all of it selected all its syntax is on show, and an embed is its text and not a row.
-        let (spans, code) = read(selection: NSRange(location: 0, length: source.length))
-        var out = code
-        var inCells = IndexSet()
-        for span in spans {
+        let full = NSRange(location: 0, length: source.length)
+        let (spans, code) = read(selection: full)
+        let references = Self.reference.matches(in: string, range: full)
+        let tables = spans.compactMap { span in
+            if case .table = span.kind { span.range } else { nil }
+        }
+        var out = code.union(cells(in: tables, references: references))
+        let inTables = tables.reduce(into: IndexSet()) { $0.insert($1) }
+        // What is found across a table's cells, or in code that is in one, was read by them already.
+        for span in spans where !inTables.touches(span.range) {
             switch span.kind {
             case .syntax, .embed: out.insert(span.range)
-            case .table: inCells.formUnion(cells(in: span.range))
+            case .destination(let address):
+                let text = source.substring(with: span.range)
+                if text.hasPrefix("[["), address.hasPrefix("wiki:") {
+                    // The note a link leads to goes by its name as it is, right or wrong: corrected,
+                    // it would lead nowhere. What the link is shown as instead is words.
+                    let pipe = source.range(of: "|", options: [], range: span.range)
+                    let end = pipe.location == NSNotFound ? NSMaxRange(span.range) : NSMaxRange(pipe)
+                    out.insert(NSRange(location: span.range.location, length: end - span.range.location))
+                } else if text.hasPrefix("[](") {
+                    out.insert(span.range)
+                }
             default: break
             }
         }
-        // The note a link leads to goes by its name as it is, right or wrong: corrected, it would
-        // lead nowhere. What the link is shown as instead is words.
-        for span in spans {
-            guard case .destination(let address) = span.kind, address.hasPrefix("wiki:"),
-                  source.substring(with: span.range).hasPrefix("[["), !inCells.contains(span.range.location) else { continue }
-            let pipe = source.range(of: "|", options: [], range: span.range)
-            let end = pipe.location == NSNotFound ? NSMaxRange(span.range) : NSMaxRange(pipe)
-            out.insert(NSRange(location: span.range.location, length: end - span.range.location))
-        }
-        out.formUnion(inCells)
-        let full = NSRange(location: 0, length: source.length)
-        for match in Self.address.matches(in: string, range: full) { out.insert(ended(match.range)) }
-        for match in Self.reference.matches(in: string, range: full) { out.insert(match.range(at: 1)) }
+        for match in Self.address.matches(in: string, range: full) { out.insert(match.range) }
+        for match in references { out.insert(match.range(at: 2)) }
         return out
     }
 
-    /// An address without what comes after the bracket that closes around it, as in `(www.a.com),so`.
-    private func ended(_ address: NSRange) -> NSRange {
-        var round = 0, square = 0
-        for at in address.location..<NSMaxRange(address) {
-            switch source.character(at: at) {
-            case 40: round += 1
-            case 41: round -= 1
-            case 91: square += 1
-            case 93: square -= 1
-            default: continue
-            }
-            if round < 0 || square < 0 { return NSRange(location: address.location, length: at - address.location) }
-        }
-        return address
-    }
-
-    /// What isn't words in a table. The tree says too little of where things are in a cell, so its
-    /// cells are read by themselves, each as a paragraph of one note: read one by one, a table
-    /// with thousands of them would be waited for.
-    private func cells(in table: NSRange) -> IndexSet {
+    /// What isn't words in the note's tables. The tree says too little of where things are in a cell,
+    /// so the cells are read by themselves, each as a paragraph of one note: read one by one, the
+    /// thousands of them there can be would be waited for.
+    private func cells(in tables: [NSRange], references: [NSTextCheckingResult]) -> IndexSet {
         var out = IndexSet()
         let text = NSMutableString()
         var cells: [(at: Int, range: NSRange)] = []
@@ -355,7 +368,7 @@ nonisolated struct LiveMarkdown {
             text.append(source.substring(with: range))
             text.append("\n\n")
         }
-        for line in map.lines(in: table) {
+        for line in tables.flatMap(map.lines(in:)) {
             var start = line.location
             for at in line.location..<NSMaxRange(line) where source.character(at: at) == 124 {
                 // One with a backslash is the cell's own, in code as well.
@@ -366,6 +379,10 @@ nonisolated struct LiveMarkdown {
             add(NSRange(location: start, length: NSMaxRange(line) - start))
         }
         guard !cells.isEmpty else { return out }
+        // After them what the note's references lead to, without which `[one][of them]` is only text.
+        for match in references {
+            text.append("\(source.substring(with: match.range(at: 1))) \(source.substring(with: match.range(at: 2)))\n\n")
+        }
         // Both in the order they are written in, and nothing found goes past the end of its paragraph.
         var next = 0
         for found in LiveMarkdown(text as String).unspelled().rangeView {
@@ -385,7 +402,6 @@ nonisolated struct LiveMarkdown {
         var out: [LiveSpan] = []
         var code = IndexSet()
         var embeds: [(range: NSRange, target: String)] = []
-        let full = NSRange(location: 0, length: source.length)
 
         func touches(_ range: NSRange) -> Bool {
             guard let selection else { return false }
@@ -417,7 +433,8 @@ nonisolated struct LiveMarkdown {
             marker(NSRange(location: NSMaxRange(range) - close, length: close), shown: shown)
         }
 
-        func walk(_ node: Markup, quoteDepth: Int) {
+        func walk(_ node: Markup, quoteDepth: Int, level: Int) {
+            guard level < Self.depth else { return }
             var depth = quoteDepth
             switch node {
             case let heading as Heading:
@@ -581,10 +598,10 @@ nonisolated struct LiveMarkdown {
             if node is Paragraph || node is Heading {
                 fix = SourceMap.InlineFix(node, quotes: depth)
             }
-            for child in node.children { walk(child, quoteDepth: depth) }
+            for child in node.children { walk(child, quoteDepth: depth, level: level + 1) }
             fix = outer
         }
-        walk(document, quoteDepth: 0)
+        walk(document, quoteDepth: 0, level: 0)
 
         // What a note adds to Markdown, outside code.
         for match in bracketed(embeds: true, code: code) where !code.touches(match.range) {

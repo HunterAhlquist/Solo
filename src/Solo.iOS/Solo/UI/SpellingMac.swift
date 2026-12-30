@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import WebKit
 
 /// Checks spelling as it is typed in every field of the app, as an iPhone does by itself.
 ///
@@ -10,8 +11,8 @@ import AppKit
 /// address or a code, SwiftUI turns off again itself.
 enum FieldSpelling {
     /// Whether spelling is checked, as last chosen in the Edit menu or a field's own, for the whole
-    /// app and from then on. By WebKit's name for it, so that it is the same choice for the fields
-    /// in the pages an extension shows from the web, which WebKit checks itself.
+    /// app and from then on. By WebKit's name for it, whose the fields are in the pages an extension
+    /// shows from the web. It reads this once, and keeps it when it is chosen there (`follow`).
     private static let choice = "WebContinuousSpellCheckingEnabled"
     static var isOn: Bool { UserDefaults.standard.bool(forKey: choice) }
 
@@ -19,6 +20,9 @@ enum FieldSpelling {
     /// the window's.
     private static let seen = NSMapTable<NSTextView, AnyObject>.weakToWeakObjects()
     private static let kept = NSMapTable<NSTextView, Kept>.weakToStrongObjects()
+
+    private static let pages = NSHashTable<WKWebView>.weakObjects()
+    private static let toggle = #selector(NSTextView.toggleContinuousSpellChecking(_:))
 
     private final class Kept {
         let checking, correcting: NSKeyValueObservation
@@ -37,9 +41,16 @@ enum FieldSpelling {
         NotificationCenter.default.addObserver(forName: NSMenu.willSendActionNotification, object: nil, queue: nil) { note in
             nonisolated(unsafe) let item = note.userInfo?["MenuItem"] as? NSMenuItem
             MainActor.assumeIsolated {
-                guard let action = item?.action, action == #selector(NSTextView.toggleContinuousSpellChecking(_:)),
-                      let view = NSApp.target(forAction: action, to: item?.target, from: item) as? NSTextView else { return }
+                guard item?.action == toggle, let view = NSApp.target(forAction: toggle, to: item?.target, from: item) as? NSTextView else { return }
                 choose(!view.isContinuousSpellCheckingEnabled, in: view)
+            }
+        }
+        // In a page it is WebKit that does it, and it is asked what came of it.
+        NotificationCenter.default.addObserver(forName: NSMenu.didSendActionNotification, object: nil, queue: nil) { note in
+            nonisolated(unsafe) let item = note.userInfo?["MenuItem"] as? NSMenuItem
+            MainActor.assumeIsolated {
+                guard item?.action == toggle, let page = NSApp.target(forAction: toggle, to: item?.target, from: item) as? WKWebView else { return }
+                choose(isChecked(page), in: page)
             }
         }
     }
@@ -50,11 +61,33 @@ enum FieldSpelling {
         view.isContinuousSpellCheckingEnabled = isOn
     }
 
-    private static func choose(_ on: Bool, in chosen: NSTextView) {
+    /// For a page an extension shows from the web, once it is made.
+    static func follow(_ page: WKWebView) {
+        pages.add(page)
+        if isChecked(page) != isOn { NSApp.sendAction(toggle, to: page, from: nil) }
+    }
+
+    private static func isChecked(_ page: WKWebView) -> Bool {
+        let item = NSMenuItem(title: "", action: toggle, keyEquivalent: "")
+        _ = page.validateUserInterfaceItem(item)
+        return item.state == .on
+    }
+
+    private static func choose(_ on: Bool, in chosen: NSView) {
         UserDefaults.standard.set(on, forKey: choice)
-        for case let view as NSTextView in seen.keyEnumerator() where view !== chosen {
-            // A window's shared one may be in a field that isn't checked. It is asked about at the next.
-            if !on || !view.isFieldEditor { view.isContinuousSpellCheckingEnabled = on }
+        for view in seen.keyEnumerator().allObjects.compactMap({ $0 as? NSTextView }) where view !== chosen {
+            if on, view.isFieldEditor {
+                // A window's shared one may be in a field that isn't checked, so it is begun with again.
+                seen.removeObject(forKey: view)
+            } else {
+                view.isContinuousSpellCheckingEnabled = on
+            }
+        }
+        for page in pages.allObjects where page !== chosen {
+            // WebKit has one answer for all pages, but tells it only to the one it is changed in: one
+            // that already gives it is asked twice.
+            if isChecked(page) == on { NSApp.sendAction(toggle, to: page, from: nil) }
+            NSApp.sendAction(toggle, to: page, from: nil)
         }
     }
 
