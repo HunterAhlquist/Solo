@@ -124,6 +124,7 @@ struct MainWindow: View {
             .task {
                 InstanceLibrary.shared.openWindow = { [openWindow] in openWindow(id: Self.scene, value: $0) }
                 model.onInstance = { address = $0.absoluteString }
+                guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
                 await model.launch()
             }
             .onChange(of: appearsActive, initial: true) { _, active in

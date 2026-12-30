@@ -1,38 +1,150 @@
 import Foundation
+import LocalAuthentication
 import Security
+import Synchronization
 
-/// The session token's home. Twenty lines over the Security framework rather
-/// than a dependency: one generic-password item per instance is all Solo keeps.
+/// Per-instance session token storage backed by the system keychain.
 nonisolated enum Keychain {
-    private static let service = "com.hunterahlquist.solo.session"
+    static let legacyService = "com.hunterahlquist.solo.session"
+
+    private static let testStore = Mutex<[String: String]>([:])
+
+    private static var isRunningTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    static func serviceName(forBundleId bundleId: String?) -> String {
+        guard let bundleId, !bundleId.isEmpty else { return legacyService }
+        return "\(bundleId).session"
+    }
+
+    private static var service: String {
+        serviceName(forBundleId: Bundle.main.bundleIdentifier)
+    }
 
     static func read(account: String) -> String? {
-        var query = base(account)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else {
-            return nil
+        if isRunningTests {
+            return testStore.withLock { $0[account] }
         }
-        return String(data: data, encoding: .utf8)
+
+        if let token = readItem(account: account, service: service) {
+            return token
+        }
+
+        #if os(macOS)
+        // One-time silent migration from the legacy shared login-keychain service.
+        // interactionNotAllowed prevents macOS from prompting if another build owns the ACL.
+        if service != legacyService,
+           let token = readLegacySilently(account: account, service: legacyService) {
+            write(token, account: account)
+            return token
+        }
+        #endif
+
+        return nil
     }
 
     static func write(_ value: String, account: String) {
-        delete(account: account)
-        var query = base(account)
-        query[kSecValueData as String] = Data(value.utf8)
-        // Readable after the first unlock, so a background refresh can still
-        // reach the instance, and never synced to another device: a session is
-        // this device's.
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(query as CFDictionary, nil)
+        if isRunningTests {
+            testStore.withLock { $0[account] = value }
+            return
+        }
+
+        let data = Data(value.utf8)
+        #if os(macOS)
+        if writeItem(data, account: account, service: service, useDataProtection: true) == errSecMissingEntitlement {
+            _ = writeItem(data, account: account, service: service, useDataProtection: false)
+        }
+        #else
+        _ = writeItem(data, account: account, service: service, useDataProtection: true)
+        #endif
     }
 
     static func delete(account: String) {
-        SecItemDelete(base(account) as CFDictionary)
+        if isRunningTests {
+            _ = testStore.withLock { $0.removeValue(forKey: account) }
+            return
+        }
+
+        #if os(macOS)
+        if SecItemDelete(query(account: account, service: service, useDataProtection: true) as CFDictionary)
+            == errSecMissingEntitlement {
+            SecItemDelete(query(account: account, service: service, useDataProtection: false) as CFDictionary)
+        }
+        #else
+        SecItemDelete(query(account: account, service: service, useDataProtection: true) as CFDictionary)
+        #endif
     }
 
-    private static func base(_ account: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    static func query(account: String, service: String, useDataProtection: Bool) -> [String: Any] {
+        var result: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        #if os(macOS)
+        if useDataProtection {
+            result[kSecUseDataProtectionKeychain as String] = true
+        }
+        #endif
+        return result
+    }
+
+    private static func readItem(account: String, service: String) -> String? {
+        #if os(macOS)
+        let (status, token) = copyItem(account: account, service: service, useDataProtection: true, allowInteraction: true)
+        if status == errSecMissingEntitlement {
+            return copyItem(account: account, service: service, useDataProtection: false, allowInteraction: true).token
+        }
+        return token
+        #else
+        return copyItem(account: account, service: service, useDataProtection: true, allowInteraction: true).token
+        #endif
+    }
+
+    #if os(macOS)
+    private static func readLegacySilently(account: String, service: String) -> String? {
+        copyItem(account: account, service: service, useDataProtection: false, allowInteraction: false).token
+    }
+    #endif
+
+    private static func copyItem(
+        account: String,
+        service: String,
+        useDataProtection: Bool,
+        allowInteraction: Bool
+    ) -> (status: OSStatus, token: String?) {
+        var request = query(account: account, service: service, useDataProtection: useDataProtection)
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        if !allowInteraction {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            request[kSecUseAuthenticationContext as String] = context
+        }
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else {
+            return (status, nil)
+        }
+        return (status, String(data: data, encoding: .utf8))
+    }
+
+    private static func writeItem(_ data: Data, account: String, service: String, useDataProtection: Bool) -> OSStatus {
+        let baseQuery = query(account: account, service: service, useDataProtection: useDataProtection)
+        // Update in place first so login-keychain ACLs ("Always Allow") survive token rotation.
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let updated = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
+        if updated != errSecItemNotFound {
+            return updated
+        }
+
+        var addQuery = baseQuery
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(addQuery as CFDictionary, nil)
     }
 }
