@@ -11,7 +11,7 @@ import test from 'node:test';
 
 const root = path.resolve(import.meta.dirname, '..');
 const { buildFeed } = await import(path.join(root, 'build/updater-feed.mjs'));
-const { merge, describeExtensions } = await import(path.join(root, 'build/release-manifest.mjs'));
+const { merge, describeExtensions, extensionIds, retire } = await import(path.join(root, 'build/release-manifest.mjs'));
 
 const BASE = 'https://github.com/owner/repo/releases/download/v1.18.0/';
 
@@ -198,6 +198,73 @@ test('merging carries unchanged components forward and replaces rebuilt ones', (
         { id: 'mcp', version: '1.6.1', release: 'v1.16.0' },
         { id: 'roadmap', version: '1.9.0', release: 'v1.18.0' },
     ]);
+});
+
+test('an extension that left the repository leaves the manifest, and only that one', async () => {
+    const cwd = await scratch();
+    const source = async (name, manifest) => {
+        await fs.mkdir(path.join(cwd, 'extensions', name, `Solo.${name}`), { recursive: true });
+        await fs.writeFile(path.join(cwd, 'extensions', name, `Solo.${name}`, 'extension.json'), manifest);
+    };
+    // The folder is not the id: extensions/AI is `mcp`.
+    await source('AI', JSON.stringify({ id: 'mcp', version: '1.6.1' }));
+    await source('Roadmap', JSON.stringify({ id: 'roadmap', version: '1.9.0' }));
+    const sources = path.join(cwd, 'extensions');
+
+    const ids = await extensionIds({ sources, names: '["AI","Roadmap"]' });
+    assert.deepEqual([...ids].sort(), ['mcp', 'roadmap']);
+
+    const baseline = {
+        server: { version: '1.16.8', release: 'v1.16.0' },
+        extensions: [
+            { id: 'design-docs', version: '1.7.2', release: 'v1.15.0' },
+            { id: 'mcp', version: '1.6.1', release: 'v1.16.0' },
+            { id: 'roadmap', version: '1.9.0', release: 'v1.18.0' },
+        ],
+    };
+    const { manifest, retired } = retire(baseline, ids, 'v1.18.0');
+    assert.deepEqual(manifest.extensions.map(entry => entry.id), ['mcp', 'roadmap']);
+    assert.deepEqual(manifest.server, baseline.server);
+    assert.deepEqual(retired, [{ id: 'design-docs', version: '1.7.2', release: 'v1.15.0' }]);
+    // Nothing gone, nothing taken; and a manifest with no extensions gains no empty list.
+    assert.deepEqual(retire(manifest, ids, 'v1.19.0'), { manifest, retired: [] });
+    assert.deepEqual(retire({ server: baseline.server }, ids, 'v1.19.0').manifest, { server: baseline.server });
+    // Packaged by this very release and yet not one of its extensions: the list is wrong, not the entry.
+    assert.throws(() => retire(baseline, ids, 'v1.15.0'), /design-docs/);
+
+    // A list that would take out entries by being short or unreadable is refused.
+    for (const names of ['', '[]', 'AI', '{"AI":1}', '[1]', '["../AI"]', '["AI",""]', '["AI"', '["Gone"]']) {
+        await assert.rejects(extensionIds({ sources, names }), `${names} was let through`);
+    }
+    await source('NoId', JSON.stringify({ version: '1.0.0' }));
+    await source('Cut', '{ "id": "cu');
+    await assert.rejects(extensionIds({ sources, names: '["AI","NoId"]' }), /no id/);
+    await assert.rejects(extensionIds({ sources, names: '["AI","Cut"]' }));
+
+    // The whole run: the entry leaves the file, the run says so, and the rest is as it was.
+    await fs.writeFile(path.join(cwd, 'previous.json'), JSON.stringify(baseline));
+    const assemble = (...args) => execFileSync(process.execPath, [
+        path.join(root, 'build/release-manifest.mjs'), '--out', 'manifest.json', '--tag', 'v1.19.0',
+        '--version', '1.19.0', '--base', BASE, '--baseline', 'previous.json', ...args,
+    ], { cwd, stdio: 'pipe' }).toString();
+    const written = async () => JSON.parse(await fs.readFile(path.join(cwd, 'manifest.json')));
+
+    const said = assemble('--sources', 'extensions', '--names', '["AI","Roadmap"]');
+    assert.match(said, /::notice::design-docs is no longer under extensions\/.*1\.7\.2.*v1\.15\.0/);
+    assert.deepEqual((await written()).extensions, baseline.extensions.slice(1));
+    assert.deepEqual((await written()).server, baseline.server);
+
+    // Not told what the repository holds, as the desktop's run is not: every entry stays.
+    assert.doesNotMatch(assemble(), /::notice::/);
+    assert.deepEqual((await written()).extensions, baseline.extensions);
+
+    // Half of the two, or a list it cannot use: no manifest is written over the last one.
+    await fs.rm(path.join(cwd, 'manifest.json'));
+    assert.throws(() => assemble('--sources', 'extensions'));
+    assert.throws(() => assemble('--names', '["AI","Roadmap"]'));
+    assert.throws(() => assemble('--sources', 'extensions', '--names', '[]'));
+    assert.throws(() => assemble('--sources', 'extensions', '--names', '["AI","Gone"]'));
+    await assert.rejects(fs.stat(path.join(cwd, 'manifest.json')), { code: 'ENOENT' });
 });
 
 test('an extension entry is read out of the package it describes', async () => {
