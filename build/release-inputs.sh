@@ -86,11 +86,18 @@ extension_paths() {
 #
 # The list is read into a variable first, so that git failing stops the script
 # here and does not read as a repository with fewer extensions.
-tracked=$(git ls-files -- extensions)
+#
+# git writes a path it finds unusual inside double quotes, with escapes. Other
+# than ASCII is not unusual with core.quotePath off, and for what stays quoted
+# (a quote, a backslash or a control character in a file's name) the opening
+# quote is dropped below. Only the folder's own name is read from the line, so
+# what a file deeper in is called cannot fail an extension that is in order.
+tracked=$(git -c core.quotePath=false ls-files -- extensions)
 extensions=()
 without_manifest=()
 latest=""
 while IFS= read -r path; do
+    path="${path#\"}"
     inside="${path#extensions/}"
     case "$inside" in
         */*) name="${inside%%/*}" ;;
