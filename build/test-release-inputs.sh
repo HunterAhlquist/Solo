@@ -27,8 +27,7 @@ for file in Dockerfile .dockerignore Directory.Packages.props README.md docs/rel
             extensions/AI/Solo.AI.Client/js/test/face.test.js extensions/AI/Solo.AI.Client/js/sandbox/index.html \
             extensions/AI/Solo.AI.Tests/T.cs \
             extensions/Roadmap/Solo.Roadmap/extension.json extensions/Roadmap/Solo.Roadmap.Client/Page.razor \
-            extensions/Roadmap/Solo.Roadmap.Data.Tests/T.cs \
-            extensions/NotOne/Something/extension.json; do
+            extensions/Roadmap/Solo.Roadmap.Data.Tests/T.cs; do
     touch_file "$file"
 done
 git add -A
@@ -93,6 +92,60 @@ test "$(bash "$script" --all 2>/dev/null)" = "$everything"
 test "$(bash "$script" 2>/dev/null)" = "$everything"
 test "$(bash "$script" "" 2>/dev/null)" = "$everything"
 
+# Every folder under extensions/ has to be an extension. One without
+# Solo.<Name>/extension.json is refused and named: passed over, it would be
+# neither tested nor packaged, and a release would carry its last package on.
+refuses() {
+    local description="$1" named="$2" output
+    if output=$(bash "$script" --all v1.0.0 2>&1); then
+        echo "$description: accepted." >&2
+        exit 1
+    fi
+    if [[ "$output" != *"$named"* ]]; then
+        echo "$description: refused without naming $named:" >&2
+        echo "  $output" >&2
+        exit 1
+    fi
+    git reset -q --hard v1.0.0
+    git clean -qfdx
+}
+
+git rm -q extensions/Roadmap/Solo.Roadmap/extension.json
+git commit -qm "an extension loses its manifest"
+refuses "an extension whose manifest is gone" "extensions/Roadmap/"
+
+git mv extensions/Roadmap/Solo.Roadmap/extension.json extensions/Roadmap/Solo.Roadmap.Client/extension.json
+git commit -qm "a manifest in the wrong folder"
+refuses "a manifest outside Solo.<Name>" "extensions/Roadmap/"
+
+touch_file extensions/NotOne/Something/extension.json
+git add -A
+git commit -qm "a folder that is not an extension"
+refuses "a folder that is no extension" "extensions/NotOne/"
+
+# Deleted but not committed is still gone from the build.
+rm extensions/AI/Solo.AI/extension.json
+refuses "a manifest deleted in the working tree" "extensions/AI/"
+
+# What git does not track is not a folder of the repository: build output an
+# extension left behind when it was removed changes nothing.
+mkdir -p extensions/Gone/Solo.Gone/bin
+echo stale > extensions/Gone/Solo.Gone/bin/Solo.Gone.dll
+test "$(bash "$script" --all v1.0.0 2>/dev/null)" = "$everything"
+rm -rf extensions/Gone
+
+# A git that cannot list the files is a failure, not a repository with fewer
+# extensions in it.
+real_git=$(command -v git)
+stubs=$(mktemp -d)
+printf '#!/bin/sh\nif [ "$1" = ls-files ]; then echo AI; exit 1; fi\nexec "%s" "$@"\n' "$real_git" > "$stubs/git"
+chmod +x "$stubs/git"
+if PATH="$stubs:$PATH" bash "$script" --all v1.0.0 >/dev/null 2>&1; then
+    echo "Went on although git could not list the files." >&2
+    exit 1
+fi
+rm -rf "$stubs"
+
 # What a tag is measured against (build/previous-release.sh): the nearest
 # earlier stable tag, never a prerelease and never the tag itself.
 previous() { bash "$root/build/previous-release.sh" "$@"; }
@@ -116,8 +169,7 @@ git commit -qm "no release yet" --allow-empty
 test -z "$(previous v9.0.0)"
 git checkout -q "$released"
 
-# A folder without Solo.<Name>/extension.json is not an extension; with none at
-# all the script refuses rather than reporting that nothing changed.
+# With none at all the script refuses rather than reporting that nothing changed.
 git rm -rq extensions/AI extensions/Roadmap
 git commit -qm "no extensions"
 if bash "$script" v1.0.0 >/dev/null 2>&1; then
