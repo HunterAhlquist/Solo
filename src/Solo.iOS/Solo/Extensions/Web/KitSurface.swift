@@ -487,7 +487,7 @@ final class KitSurfaceHost: NSObject, WKScriptMessageHandler, WKNavigationDelega
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url, let origin else { return .cancel }
         if action.targetFrame?.isMainFrame == false { return .allow }
-        return HostedWeb.address(of: url) == HostedWeb.address(of: origin) ? .allow : .cancel
+        return HostedWeb.isSameOrigin(url, as: origin) ? .allow : .cancel
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -520,10 +520,10 @@ extension Session {
     /// and otherwise a page of the web client's, shown inside the app.
     func openKitLink(_ path: String) {
         var path = path
-        if let url = URL(string: path), let scheme = url.scheme?.lowercased() {
-            guard ["http", "https"].contains(scheme), HostedWeb.address(of: url) == HostedWeb.address(of: api.baseURL) else {
+        if let url = URL(string: path), url.scheme != nil {
+            guard HostedWeb.isSameOrigin(url, as: api.baseURL) else {
                 // Somewhere off the instance is the browser's, as a link in a page of the web's would be.
-                if ["http", "https", "mailto"].contains(scheme) { Platform.open(url) }
+                if HostedWeb.isAllowedExternalScheme(url) { Platform.open(url) }
                 return
             }
             // The instance's own address written out in full: the same place as the path alone.

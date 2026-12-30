@@ -162,12 +162,28 @@ final class APIClient {
     func uploadFile<T: Decodable & Sendable>(_ path: String, method: String = "POST", field: String = "file", fileName: String,
                                              contentType: String, data file: Data, as type: T.Type = T.self) async throws -> T {
         let boundary = "solo-\(UUID().uuidString)"
+        let body = Self.multipartBody(boundary: boundary, field: field, fileName: fileName, contentType: contentType, data: file)
+        return try await upload(method, path, data: body, contentType: "multipart/form-data; boundary=\(boundary)")
+    }
+
+    static func multipartBody(boundary: String, field: String, fileName: String, contentType: String, data file: Data) -> Data {
+        let safeField = sanitizeHeaderValue(field, stripQuotes: true)
+        let safeName = sanitizeHeaderValue(fileName, stripQuotes: true)
+        let safeType = sanitizeHeaderValue(contentType, stripQuotes: false)
         var body = Data()
-        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(field)\"; filename=\"\(fileName)\"\r\n".data(using: .utf8)!)
-        body.append("Content-Type: \(contentType)\r\n\r\n".data(using: .utf8)!)
+        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(safeField)\"; filename=\"\(safeName)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: \(safeType)\r\n\r\n".data(using: .utf8)!)
         body.append(file)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
-        return try await upload(method, path, data: body, contentType: "multipart/form-data; boundary=\(boundary)")
+        return body
+    }
+
+    private static func sanitizeHeaderValue(_ value: String, stripQuotes: Bool) -> String {
+        String(value.unicodeScalars.filter { scalar in
+            if scalar.value < 0x20 || scalar.value == 0x7F { return false }
+            if stripQuotes && (scalar == "\"" || scalar == "\\") { return false }
+            return true
+        })
     }
 
     func clearCache() async {

@@ -315,7 +315,7 @@ final class HubClient {
     private func negotiate() async throws -> Negotiation {
         var request = api.request("POST", "hubs/board/negotiate?negotiateVersion=1")
         request.setValue("Bearer \(try await api.hubTicket())", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.shared.data(for: request, delegate: RedirectGuard())
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             throw APIError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, title: "Live updates are unavailable")
         }

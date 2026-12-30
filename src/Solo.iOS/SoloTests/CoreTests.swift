@@ -1612,3 +1612,48 @@ private func symbolExists(_ name: String) -> Bool {
     }
 }
 
+@Suite struct LoopbackCallbackParsingTests {
+    @Test func acceptsValidLocalGetCallback() {
+        let request = "GET /desktop-auth/callback?code=abc123&state=xyz789 HTTP/1.1\r\nHost: 127.0.0.1:49152\r\n\r\n"
+        let url = LoopbackListener.parseCallbackRequest(request, port: 49152)
+        #expect(url?.path == "/desktop-auth/callback")
+        #expect(url?.query == "code=abc123&state=xyz789")
+    }
+
+    @Test func rejectsWrongMethodHostPathOrMissingParameters() {
+        // Non-GET method
+        #expect(LoopbackListener.parseCallbackRequest(
+            "POST /desktop-auth/callback?code=a&state=b HTTP/1.1\r\nHost: 127.0.0.1:49152\r\n\r\n", port: 49152) == nil)
+        // Foreign Host (DNS rebinding)
+        #expect(LoopbackListener.parseCallbackRequest(
+            "GET /desktop-auth/callback?code=a&state=b HTTP/1.1\r\nHost: evil.example:49152\r\n\r\n", port: 49152) == nil)
+        // Wrong port in Host
+        #expect(LoopbackListener.parseCallbackRequest(
+            "GET /desktop-auth/callback?code=a&state=b HTTP/1.1\r\nHost: 127.0.0.1:49153\r\n\r\n", port: 49152) == nil)
+        // Prefix confusion on path
+        #expect(LoopbackListener.parseCallbackRequest(
+            "GET /desktop-auth/callback-evil?code=a&state=b HTTP/1.1\r\nHost: 127.0.0.1:49152\r\n\r\n", port: 49152) == nil)
+        // Missing code or state
+        #expect(LoopbackListener.parseCallbackRequest(
+            "GET /desktop-auth/callback?state=b HTTP/1.1\r\nHost: 127.0.0.1:49152\r\n\r\n", port: 49152) == nil)
+    }
+}
+
+@Suite struct MultipartUploadSanitizationTests {
+    @Test func stripsHeaderInjectionCharactersFromMultipartMetadata() {
+        let body = APIClient.multipartBody(
+            boundary: "test-boundary",
+            field: "file\"\r\nX-Injected: 1",
+            fileName: "a.png\"\r\nX-Evil: yes",
+            contentType: "image/png\r\nX-Other: bad",
+            data: Data([1, 2, 3]))
+        let text = String(decoding: body, as: UTF8.self)
+        let headerSection = text.components(separatedBy: "\r\n\r\n").first ?? ""
+        let headerLines = headerSection.components(separatedBy: "\r\n")
+        #expect(headerLines.count == 3)
+        #expect(headerLines[0] == "--test-boundary")
+        #expect(headerLines[1] == "Content-Disposition: form-data; name=\"fileX-Injected: 1\"; filename=\"a.pngX-Evil: yes\"")
+        #expect(headerLines[2] == "Content-Type: image/pngX-Other: bad")
+    }
+}
+
