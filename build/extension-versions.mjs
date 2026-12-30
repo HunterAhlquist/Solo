@@ -2,10 +2,11 @@
 // published, asked before anything is built.
 //
 //   node build/extension-versions.mjs <previous tag> '<extensions>'
-//       [--baseline <manifest> --tag <tag> --rebuilt '<extensions>']
+//       [--baseline <manifest> --tag <tag>]
 //
-// <previous tag> is the release a tag is measured against, as ci.yml works it
-// out; empty when there is none. <extensions> is the `extensions` list
+// build/extension-version-gate.sh is what a workflow runs; it finds the
+// arguments and calls this. <previous tag> is the release a tag is measured
+// against, empty when there is none. <extensions> is the `extensions` list
 // build/release-inputs.sh prints, a JSON array of folder names under
 // extensions/.
 //
@@ -28,9 +29,16 @@
 //     build/release-baseline.sh finds, which is the one the release job will
 //     find. This is the release job's own comparison (`progress` in
 //     build/release-manifest.mjs), made with the same function over the same
-//     file and the same extensions, the ones --rebuilt names. A tag gets both.
-//     The first is only as good as the tag agreeing with what was published
-//     from it; the second cannot pass what the release job would then refuse.
+//     file. A tag gets both. The first is only as good as the tag agreeing
+//     with what was published from it; the second cannot pass what the
+//     release job would then refuse.
+//
+// The release job compares only the packages it rebuilt. This compares every
+// extension, which asks no more of a repository whose sources agree with what
+// it published, and needs nobody to say which ones a release rebuilds: an
+// extension that is not rebuilt has the manifest it was published from. One
+// that sits below its published entry all the same would stop the release
+// that next rebuilt it, so it is said at this one.
 //
 // An extension the previous release did not have has nothing to be below. The
 // same version as before is not a fault and is not mentioned here: the release
@@ -118,14 +126,13 @@ export async function wentDown({ previous, names, cwd }) {
     return faults;
 }
 
-// The same, against the manifest a release would be merged over. `rebuilt` is
-// the folders this release packages, which may be none: an entry that is only
-// carried forward is not compared with itself. Each is asked on its own, so
-// that every fault is reported and not only the first `progress` throws at.
-export async function belowManifest({ baseline, tag, rebuilt, cwd }) {
+// The same, against the manifest a release would be merged over. Each
+// extension is asked on its own, so that every fault is reported and not only
+// the first `progress` throws at.
+export async function belowManifest({ baseline, tag, names, cwd }) {
     const manifest = JSON.parse(await fs.readFile(baseline, 'utf8'));
     const faults = [];
-    for (const name of folders(rebuilt)) {
+    for (const name of folders(names)) {
         const entry = await current(name, cwd);
         try {
             progress(manifest, [entry], tag);
@@ -140,17 +147,17 @@ export async function belowManifest({ baseline, tag, rebuilt, cwd }) {
 }
 
 function options(rest) {
-    const known = ['--baseline', '--tag', '--rebuilt'];
+    const known = ['--baseline', '--tag'];
     const found = {};
     for (let i = 0; i < rest.length; i += 2) {
         if (!known.includes(rest[i]) || rest[i + 1] === undefined) {
-            throw new Error(`Usage: extension-versions.mjs <previous tag> '<extensions>' [--baseline <manifest> --tag <tag> --rebuilt '<extensions>']`);
+            throw new Error(`Usage: extension-versions.mjs <previous tag> '<extensions>' [--baseline <manifest> --tag <tag>]`);
         }
         found[rest[i].slice(2)] = rest[i + 1];
     }
     const given = known.filter(name => found[name.slice(2)] !== undefined).length;
     if (given !== 0 && given !== known.length) {
-        throw new Error('--baseline, --tag and --rebuilt go together: the manifest, the tag being released, and the extensions it rebuilds');
+        throw new Error('--baseline and --tag go together: the manifest, and the tag being released over it');
     }
     return given === 0 ? null : found;
 }
@@ -161,13 +168,13 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
         const release = options(rest);
         const cwd = process.cwd();
         const faults = await wentDown({ previous, names, cwd });
-        if (release) faults.push(...await belowManifest({ ...release, cwd }));
+        if (release) faults.push(...await belowManifest({ ...release, names, cwd }));
         for (const fault of faults) console.error(`::error::${fault}.`);
         if (faults.length > 0) process.exit(1);
         console.log(previous
             ? `No extension's version is below what ${previous} published.`
             : 'No previous release, so no version to be below.');
-        if (release) console.log(`Nor is any that ${release.tag} rebuilds below the manifest it is merged over.`);
+        if (release) console.log(`Nor is any below the manifest ${release.tag} is merged over.`);
     } catch (error) {
         console.error(`::error::${error.message.replace(/\.$/, '')}.`);
         process.exit(1);
