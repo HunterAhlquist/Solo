@@ -292,3 +292,60 @@ test('an extension entry is read out of the package it describes', async () => {
     assert.ok(entry.size > 0);
     assert.match(entry.sha512, /^[A-Za-z0-9+/]+=*$/);
 });
+
+test('a package is the one its name says, and a release holds one of an extension', async () => {
+    const dir = await scratch();
+    const pack = async (name, manifest) => {
+        const staging = await fs.mkdtemp(path.join(dir, 'staging-'));
+        await fs.writeFile(path.join(staging, 'extension.json'), JSON.stringify(manifest));
+        execFileSync('zip', ['-qrX', path.join(dir, name), '.'], { cwd: staging });
+    };
+    const describe = (names, label) => describeExtensions({ dir, tag: 'v1.18.0', base: BASE, names, label });
+
+    await pack('solo-roadmap-1.9.0.zip', { id: 'roadmap', version: '1.9.0' });
+    await pack('solo-mcp-1.6.1.zip', { id: 'mcp', version: '1.6.1' });
+    assert.deepEqual((await describe(['solo-mcp-1.6.1.zip', 'solo-roadmap-1.9.0.zip'])).map(entry => entry.id), ['mcp', 'roadmap']);
+
+    // Another extension's package under this one's name: what two folders with one id come to.
+    await pack('solo-design-docs-1.2.1.zip', { id: 'roadmap', version: '1.9.0' });
+    await assert.rejects(describe(['solo-design-docs-1.2.1.zip']), /holds roadmap 1\.9\.0, whose package is solo-roadmap-1\.9\.0\.zip/);
+    // The right extension at another version than its name says.
+    await pack('solo-mcp-1.7.0.zip', { id: 'mcp', version: '1.6.1' });
+    await assert.rejects(describe(['solo-mcp-1.7.0.zip']), /whose package is solo-mcp-1\.6\.1\.zip/);
+    // A hyphen that could be the id's or the version's is settled by what is inside.
+    await pack('solo-tool-kit-1.0.zip', { id: 'tool', version: 'kit-1.0' });
+    assert.deepEqual((await describe(['solo-tool-kit-1.0.zip']))[0].id, 'tool');
+    // No id or no version to name it by.
+    await pack('solo-none-1.0.0.zip', { version: '1.0.0' });
+    await assert.rejects(describe(['solo-none-1.0.0.zip']), /an id and a version/);
+    await pack('solo-half-.zip', { id: 'half', version: '' });
+    await assert.rejects(describe(['solo-half-.zip']), /an id and a version/);
+
+    // An agent's preview has its word after the version, and then every package has it.
+    await pack('solo-roadmap-1.9.0-lumen.zip', { id: 'roadmap', version: '1.9.0' });
+    assert.equal((await describe(['solo-roadmap-1.9.0-lumen.zip'], 'lumen'))[0].asset, 'solo-roadmap-1.9.0-lumen.zip');
+    await assert.rejects(describe(['solo-roadmap-1.9.0-lumen.zip']), /whose package is/);
+    await assert.rejects(describe(['solo-roadmap-1.9.0.zip'], 'lumen'), /whose package is solo-roadmap-1\.9\.0-lumen\.zip/);
+
+    // Two packages of one extension in one release: with and without the word is the one way
+    // both names can be right, so the second is refused for the name, and the check on the id
+    // stands behind it for a name check that changes.
+    await assert.rejects(describe(['solo-roadmap-1.9.0.zip', 'solo-roadmap-1.9.0-lumen.zip']), /whose package is/);
+
+    // The whole run stops and writes nothing.
+    const assemble = (...args) => execFileSync(process.execPath, [
+        path.join(root, 'build/release-manifest.mjs'), '--out', path.join(dir, 'manifest.json'), '--tag', 'v1.19.0',
+        '--version', '1.19.0', '--base', BASE, ...args,
+    ], { cwd: dir, stdio: 'pipe' });
+    const wrong = path.join(dir, 'wrong');
+    await fs.mkdir(wrong);
+    await fs.copyFile(path.join(dir, 'solo-design-docs-1.2.1.zip'), path.join(wrong, 'solo-design-docs-1.2.1.zip'));
+    assert.throws(() => assemble('--packages', wrong));
+    await assert.rejects(fs.stat(path.join(dir, 'manifest.json')), { code: 'ENOENT' });
+    const labelled = path.join(dir, 'labelled');
+    await fs.mkdir(labelled);
+    await fs.copyFile(path.join(dir, 'solo-roadmap-1.9.0-lumen.zip'), path.join(labelled, 'solo-roadmap-1.9.0-lumen.zip'));
+    assert.throws(() => assemble('--packages', labelled));
+    assemble('--packages', labelled, '--package-label', 'lumen');
+    assert.equal(JSON.parse(await fs.readFile(path.join(dir, 'manifest.json'))).extensions[0].asset, 'solo-roadmap-1.9.0-lumen.zip');
+});

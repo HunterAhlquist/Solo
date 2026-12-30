@@ -66,9 +66,17 @@ under `extensions/` is one, with its manifest at `Solo.<Name>/extension.json`,
 so a new extension is diffed, tested, packed and attached with no change to the
 workflow. A folder there without that manifest fails the run. Passed over, the
 extension would be neither tested nor packaged, and the release would carry its
-previous package forward. Two folders whose manifests give the same id fail it
-too: a package is named for its id, so one would replace the other in the
-release.
+previous package forward.
+
+A package is named `solo-<id>-<version>.zip` from its manifest, so two
+extensions that would make the same name fail the run too: one package would
+replace the other in the release. That is two folders with one id, and also two
+ids with one name between them, since a hyphen can belong to the id or to the
+version (`tool` at `kit-1.0`, `tool-kit` at `1.0`). The id and the version are
+read by [build/extension-manifest.sh](../build/extension-manifest.sh), which
+the pack script names the package with as well, and which refuses a manifest
+that gives either more than once. When the release is assembled, each package's
+name is checked once more against the manifest inside it.
 
 `Directory.Packages.props` holds the version of every package the product is
 built with, so changing it rebuilds all three kinds of component. The packages

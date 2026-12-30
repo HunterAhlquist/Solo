@@ -353,12 +353,16 @@ jobs:
           PRERELEASE: ${{ needs.changes.outputs.prerelease }}
           BASELINE: ${{ steps.baseline.outputs.path }}
           EXTENSIONS: ${{ needs.changes.outputs.extensions }}
+          PACKAGE_LABEL: ${{ needs.changes.outputs.package_label }}
         run: |
           set -euo pipefail
           args=(--out release-manifest.json --tag "$TAG" --version "$VERSION" --prerelease "$PRERELEASE"
                 --packages artifacts
                 --sources extensions --names "$EXTENSIONS"
                 --base "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG}/")
+          # Each package's name is checked against the manifest inside it, and
+          # an agent's preview has its word in the name (the step above).
+          if [ -n "$PACKAGE_LABEL" ]; then args+=(--package-label "$PACKAGE_LABEL"); fi
           if [ -n "$BASELINE" ]; then args+=(--baseline "$BASELINE"); fi
           if [ -f server.json ]; then args+=(--fragment server.json); fi
           node build/release-manifest.mjs "${args[@]}"

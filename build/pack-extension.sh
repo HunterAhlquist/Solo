@@ -51,14 +51,13 @@ server="$root/extensions/$name/Solo.$name"
 client="$root/extensions/$name/Solo.$name.Client"
 output="${2:-$root/artifacts}"
 
-field_of_manifest() {
-    sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$server/extension.json" | head -1
-}
-
 # The loader uses the manifest's id and version for package identity and
 # downgrade checks, and the id is the package's address under /api/extensions/.
-id=$(field_of_manifest id)
-version=$(field_of_manifest version)
+# They are read by the same lines that check, in build/release-inputs.sh, that
+# no two extensions would be packaged under one name.
+. "$root/build/extension-manifest.sh"
+id=$(manifest_field "$server/extension.json" id)
+version=$(manifest_field "$server/extension.json" version)
 if [ -z "$id" ] || [ -z "$version" ]; then
     echo "error: $server/extension.json needs an \"id\" and a \"version\"." >&2
     exit 1
