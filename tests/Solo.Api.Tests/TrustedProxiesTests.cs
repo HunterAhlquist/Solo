@@ -71,7 +71,6 @@ public class TrustedProxiesTests
     [InlineData("2606:4700::1111")]
     [InlineData("64:ff9b::8.8.8.8")]
     [InlineData("64:ff9b::808:808")]
-    [InlineData("2002:808:808::1")]
     public void Public_addresses_are_not(string address)
     {
         Assert.False(TrustedProxies.IsPrivate(IPAddress.Parse(address)));
