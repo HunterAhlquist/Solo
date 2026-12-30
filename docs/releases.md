@@ -130,11 +130,26 @@ A refused tag stays where it was pushed, with no release, and would then be the
 previous tag of the next one: the nearest stable tag in the history, with the
 lowered version in it and no manifest to compare with, so that the next tag
 passed whatever it held. The gate therefore refuses a tag whose previous tag
-has no published manifest, and names it. **After a tag is refused, delete it**
-(`git push origin :refs/tags/<tag>`) before tagging again; the same goes for a
-stable tag whose release never happened for any other reason. Until then a pull
-request is still measured against it, since a pull request has only the
-checkout, and can pass a version the next tag will be refused for.
+has no published manifest, and names it. **After a tag is refused, delete it,
+on origin and in your clone**, before tagging again:
+
+```
+git push origin :refs/tags/<tag> && git tag -d <tag>
+```
+
+The same goes for a stable tag whose release never happened for any other
+reason. Until it is gone from origin, a pull request is still measured against
+it, since a pull request has only the checkout, and can pass a version the next
+tag will be refused for.
+
+The clone matters because `build/changelog.sh sync` reads the clone's tags. With
+the refused tag still there it would date the Latest section as a release that
+never happened, and the tag that does ship would take its notes from whatever
+was written after. `sync` refuses a tag that origin does not have, so a tag left
+behind in a clone stops it and is named; another clone that fetched the tag
+needs the same `git tag -d`. If `sync` ran while the refused tag was still on
+origin, it has dated the section already: rename that `## <tag> (<date>)`
+header back to `## Latest` and remove the empty Latest above it.
 
 Refusing a tag in the first job only works while the workflows keep their
 shape, so that is [linted](../build/test-release-first-job.sh) for both: the

@@ -26,6 +26,10 @@
 # nothing. A tag with a previous tag and no manifest is therefore refused, and
 # told what is in its way. Only the first release has nothing before it.
 #
+# What it is told is to delete the tag on origin and in the clone. The second
+# half matters as much: build/changelog.sh sync reads the clone's tags, and
+# would date the changelog's Latest section as a tag that released nothing.
+#
 # Every workflow that writes to a tag's release runs this in its first job, the
 # one its other jobs wait for: ci.yml and release-desktop.yml. They start from
 # the same tag and neither waits for the other, so a tag refused by one alone
@@ -69,7 +73,8 @@ if [ -n "$tag" ]; then
              "A tag that was refused, or whose release never finished, is not a release to measure ${tag} against:" \
              "nothing says what it published, so a version that went down could not be told, and the release would" \
              "carry nothing forward and rebuild only what changed since a tag that released nothing." \
-             "If ${previous} released nothing, delete it (git push origin :refs/tags/${previous}) and run this job again;" \
+             "If ${previous} released nothing, delete it on origin and in every clone that has it" \
+             "(git push origin :refs/tags/${previous} && git tag -d ${previous}) and run this job again;" \
              "otherwise finish its release first." >&2
         exit 1
     fi
