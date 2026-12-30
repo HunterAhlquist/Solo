@@ -1,27 +1,8 @@
 using System.Globalization;
 
-namespace Solo.Api.Updates;
+namespace Solo.Extensions;
 
-/// <summary>
-/// A SemVer 2.0 version, ordered the way the spec orders them. Enough of the
-/// spec to answer one question: is the release in the feed newer than what is
-/// running?
-/// </summary>
-/// <remarks>
-/// <para><see cref="Version"/> cannot answer that. It has no concept of a
-/// prerelease, so it reads <c>1.18.0-rc.1</c> as unparseable and
-/// <c>1.16.6+c194865…</c> — which is exactly what <c>/api/config/version</c>
-/// reports, because CI stamps the commit as build metadata — as unparseable
-/// too. Comparing those as strings is worse: <c>"1.9.0" &gt; "1.18.0"</c>.</para>
-///
-/// <para>The two rules that are easy to get wrong, and that the tests pin:
-/// build metadata is <em>ignored</em> in comparisons (<c>1.16.6+abc</c> and
-/// <c>1.16.6+def</c> are the same version, which is why a rebuild of the same
-/// release must not read as an update), and a prerelease sorts
-/// <em>below</em> the release it leads to (<c>1.18.0-rc.1 &lt; 1.18.0</c>), so
-/// a preview build is correctly told that the stable release supersedes
-/// it.</para>
-/// </remarks>
+/// <summary>Orders releases and extension versions, ignoring build metadata.</summary>
 public sealed record SemanticVersion(
     int Major, int Minor, int Patch, string? Prerelease) : IComparable<SemanticVersion>
 {
@@ -56,7 +37,7 @@ public sealed record SemanticVersion(
         {
             prerelease = span[(dash + 1)..];
             span = span[..dash];
-            if (prerelease.Length == 0)
+            if (!IsPrereleaseText(prerelease))
             {
                 return false;
             }
@@ -80,6 +61,10 @@ public sealed record SemanticVersion(
         version = new SemanticVersion(numbers[0], numbers[1], numbers[2], prerelease);
         return true;
     }
+
+    private static bool IsPrereleaseText(string prerelease) =>
+        prerelease.Split('.').All(identifier =>
+            identifier.Length > 0 && identifier.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'));
 
     public int CompareTo(SemanticVersion? other)
     {

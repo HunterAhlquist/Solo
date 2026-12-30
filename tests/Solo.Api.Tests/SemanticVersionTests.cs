@@ -1,4 +1,4 @@
-using Solo.Api.Updates;
+using Solo.Extensions;
 using Xunit;
 
 namespace Solo.Api.Tests;
@@ -62,6 +62,12 @@ public sealed class SemanticVersionTests
     [InlineData("1.x.0")]
     [InlineData("1.18.0-")]
     [InlineData("latest")]
+    // A prerelease is letters, digits, hyphens and dots, and nothing that
+    // means something in a path.
+    [InlineData("1.18.0-rc..1")]
+    [InlineData("1.18.0-rc 1")]
+    [InlineData("1.18.0-rc/../../escape")]
+    [InlineData("1.18.0-rc\\escape")]
     public void RefusesNonVersions(string? text) =>
         Assert.False(SemanticVersion.TryParse(text, out _));
 

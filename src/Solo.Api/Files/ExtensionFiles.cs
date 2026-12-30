@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Solo.Api.Auth;
 using Solo.Data;
 using Solo.Data.Domain;
 using Solo.Extensibility;
@@ -20,7 +19,7 @@ public sealed class ExtensionFiles(SoloDbContext db, FileStore store, ISoloQuery
     {
         // From the query rather than the request: background work has a caller of its own.
         var caller = await query.CallerAsync(ct);
-        if (caller.UserId == Guid.Empty || !await ProjectAccessHandler.AllowsAsync(
+        if (caller.UserId == Guid.Empty || !await ProjectMembership.AllowsAsync(
                 db, caller.UserId, caller.IsSuperAdmin, projectId, ProjectAccessLevel.Read, ct))
         {
             return null;

@@ -104,6 +104,12 @@ public sealed class ExtensionUpdateInstaller(
                 $"No feed names an update for {extensionId}.");
         }
 
+        if (!SemanticVersion.TryParse(entry.Version, out var offered))
+        {
+            return InstallOutcome.Refused(
+                $"The feed entry for {extensionId} does not carry a version this instance can read.");
+        }
+
         if (!SemanticVersion.IsNewer(entry.Version, package.Manifest.Version))
         {
             return InstallOutcome.Refused(
@@ -143,7 +149,7 @@ public sealed class ExtensionUpdateInstaller(
             // The asset name carries the version, so the new file is a new name
             // and the old one has to go. Both moves are renames within one
             // directory.
-            var installed = Path.Combine(directory, SafeAssetName(entry, extensionId));
+            var installed = Path.Combine(directory, SafeAssetName(entry, extensionId, offered));
             var backup = BackupPath(directory, extensionId);
 
             // Named for the extension and not for the package it holds, which is
@@ -360,20 +366,22 @@ public sealed class ExtensionUpdateInstaller(
     /// <summary>
     /// The installed file name. Taken from the feed's asset name when it is a
     /// plain file name, and otherwise constructed — a feed is remote input and
-    /// must not be able to choose a path.
+    /// must not be able to choose a path. The constructed name carries the
+    /// version as it was parsed, never the feed's own text for it.
     /// </summary>
-    private static string SafeAssetName(ReleaseFeedExtension entry, string extensionId)
+    private static string SafeAssetName(ReleaseFeedExtension entry, string extensionId, SemanticVersion offered)
     {
         var asset = entry.Asset;
         if (!string.IsNullOrWhiteSpace(asset) &&
             asset.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
             Path.GetFileName(asset) == asset &&
+            !asset.Contains("..", StringComparison.Ordinal) &&
             asset.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
         {
             return asset;
         }
 
-        return $"solo-{extensionId}-{entry.Version}.zip";
+        return $"solo-{extensionId}-{offered}.zip";
     }
 
     /// <summary>

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Solo.Api.Updates;
+using Solo.Extensions;
 using Xunit;
 
 namespace Solo.Api.Tests;

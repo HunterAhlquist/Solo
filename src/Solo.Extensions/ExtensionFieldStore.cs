@@ -34,17 +34,16 @@ public sealed class ExtensionFieldStore(
         return node is null ? null : node.Deserialize<T>();
     }
 
-    public async Task SetAsync<T>(ExtensionEntity entity, Guid entityId, T value, CancellationToken ct = default)
-        where T : class
-    {
-        var raw = await ReadAsync(entity, entityId, ct);
-        var document = (raw is null ? null : JsonNode.Parse(raw)?.AsObject()) ?? new JsonObject();
-        document[extensionId] = JsonSerializer.SerializeToNode(value);
-        await WriteAsync(entity, entityId, document.ToJsonString(), ct);
-    }
+    public Task SetAsync<T>(ExtensionEntity entity, Guid entityId, T value, CancellationToken ct = default)
+        where T : class =>
+        SetCoreAsync(entity, entityId, value, version: null, ct);
 
-    public async Task SetVersionedAsync<T>(ExtensionEntity entity, Guid entityId, T value,
-        uint version, CancellationToken ct = default) where T : class
+    public Task SetVersionedAsync<T>(ExtensionEntity entity, Guid entityId, T value,
+        uint version, CancellationToken ct = default) where T : class =>
+        SetCoreAsync(entity, entityId, value, version, ct);
+
+    private async Task SetCoreAsync<T>(ExtensionEntity entity, Guid entityId, T value,
+        uint? version, CancellationToken ct) where T : class
     {
         var raw = await ReadAsync(entity, entityId, ct);
         var document = (raw is null ? null : JsonNode.Parse(raw)?.AsObject()) ?? new JsonObject();

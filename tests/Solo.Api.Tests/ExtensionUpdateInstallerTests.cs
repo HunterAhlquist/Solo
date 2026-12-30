@@ -293,6 +293,45 @@ public sealed class ExtensionUpdateInstallerTests : IDisposable
         Assert.Empty(Directory.GetFiles(_root, "*.zip", SearchOption.TopDirectoryOnly));
     }
 
+    /// <summary>
+    /// The version is remote input as well, and the name the installer builds
+    /// for itself is made from it. A package can declare the same text, so
+    /// agreeing with the feed proves nothing about it.
+    /// </summary>
+    [Theory]
+    [InlineData("1.1.0-x/../../escape")]
+    [InlineData("1.1.0-x\\..\\escape")]
+    public async Task RefusesAVersionThatIsNotOne(string version)
+    {
+        var installed = Install("1.0.0");
+        var update = Package(version.Replace("\\", "\\\\"));
+
+        var outcome = await RunAsync(installed, update, Feed(version, update, asset: ""));
+
+        Assert.Contains("does not carry a version", outcome.Error);
+        Assert.True(File.Exists(installed));
+        Assert.Empty(Directory.GetFiles(_root, "*.zip", SearchOption.TopDirectoryOnly));
+    }
+
+    /// <summary>
+    /// Build metadata takes no part in a version and is free text, so it takes
+    /// no part in the file name either.
+    /// </summary>
+    [Fact]
+    public async Task NamesThePackageForTheVersionItParsed()
+    {
+        const string version = "1.1.0+a/../../escape";
+        var installed = Install("1.0.0");
+        var update = Package(version);
+
+        var outcome = await RunAsync(installed, update, Feed(version, update, asset: ""));
+
+        Assert.Null(outcome.Error);
+        var written = Directory.GetFiles(_extensionsDir, "*.zip").Single();
+        Assert.Equal($"solo-{Id}-1.1.0.zip", Path.GetFileName(written));
+        Assert.Empty(Directory.GetFiles(_root, "*.zip", SearchOption.TopDirectoryOnly));
+    }
+
     [Fact]
     public async Task RefusesAnExtensionLoadedFromADevelopmentDirectory()
     {

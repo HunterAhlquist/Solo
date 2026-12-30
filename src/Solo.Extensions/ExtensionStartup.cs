@@ -98,70 +98,58 @@ public static class ExtensionStartup
     }
 
     /// <summary>
-    /// Migrates each extension's own context, then reconciles the registry.
+    /// Checks for downgrades, applies automatic migrations when enabled, and records
+    /// the result even if the last package has been removed.
     /// </summary>
-    /// <remarks>
-    /// <para>Runs after core's migration, gated on the same
-    /// <c>Database:AutoMigrate</c> flag: an operator who runs core migrations
-    /// manually in a controlled deploy expects extension migrations to be manual
-    /// too.</para>
-    ///
-    /// <para>A failure disables only its own extension. This is the other half
-    /// of the ordering trap — the extension's routes and hooks were registered
-    /// before Build(), so without disabling it here it would serve requests
-    /// against tables that do not exist.</para>
-    ///
-    /// <para>Runs even with no packages installed: reconcile is what marks a
-    /// removed package <c>Absent</c>, so skipping it when the last package goes
-    /// would leave that registration claiming <c>Loaded</c> indefinitely.</para>
-    /// </remarks>
     public static async Task MigrateExtensionsAsync(this WebApplication app, ExtensionState state)
     {
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ExtensionStartup));
         await using var scope = app.Services.CreateAsyncScope();
         var registry = scope.ServiceProvider.GetRequiredService<ExtensionRegistry>();
 
-        if (app.Configuration.GetValue("Database:AutoMigrate", true))
+        var autoMigrate = app.Configuration.GetValue("Database:AutoMigrate", true);
+        foreach (var registration in app.Services.GetServices<ExtensionDbContextRegistration>())
         {
-            var registrations = app.Services.GetServices<ExtensionDbContextRegistration>().ToList();
-            foreach (var registration in registrations)
+            var package = state.Find(registration.ExtensionId);
+            if (package is null || state.IsDisabled(registration.ExtensionId, out _))
             {
-                var package = state.Find(registration.ExtensionId);
-                if (package is null || state.IsDisabled(registration.ExtensionId, out _))
-                {
-                    continue;
-                }
+                continue;
+            }
 
-                var downgrade = await registry.CheckDowngradeAsync(package);
-                if (downgrade is not null)
-                {
-                    logger.LogError("Extension '{Id}' refused: {Reason}", package.Id, downgrade);
-                    state.Disable(package.Id, downgrade);
-                    continue;
-                }
+            var downgrade = await registry.CheckDowngradeAsync(package);
+            if (downgrade is not null)
+            {
+                logger.LogError("Extension '{Id}' refused: {Reason}", package.Id, downgrade);
+                state.Disable(package.Id, downgrade);
+                continue;
+            }
 
-                try
-                {
-                    logger.LogInformation(
-                        "Extension '{Id}': applying migrations to schema {Schema}.",
-                        registration.ExtensionId, registration.Schema);
+            if (!autoMigrate)
+            {
+                continue;
+            }
 
-                    var context = (DbContext)scope.ServiceProvider.GetRequiredService(registration.ContextType);
-                    // Avoid Npgsql's failed history-table probe on first install.
-                    await context.GetService<IHistoryRepository>().CreateIfNotExistsAsync();
-                    await context.Database.MigrateAsync();
-                    logger.LogInformation(
-                        "Extension '{Id}' migrated into schema {Schema}.",
-                        registration.ExtensionId, registration.Schema);
-                }
-                catch (Exception e)
-                {
-                    logger.LogError(
-                        e, "Extension '{Id}' migration failed; the extension is disabled.",
-                        registration.ExtensionId);
-                    state.Disable(registration.ExtensionId,
-                        $"Its database migration failed: {e.Message}");
-                }
+            try
+            {
+                logger.LogInformation(
+                    "Extension '{Id}': applying migrations to schema {Schema}.",
+                    registration.ExtensionId, registration.Schema);
+
+                var context = (DbContext)scope.ServiceProvider.GetRequiredService(registration.ContextType);
+                // Avoid Npgsql's failed history-table probe on first install.
+                await context.GetService<IHistoryRepository>().CreateIfNotExistsAsync();
+                await context.Database.MigrateAsync();
+                logger.LogInformation(
+                    "Extension '{Id}' migrated into schema {Schema}.",
+                    registration.ExtensionId, registration.Schema);
+            }
+            catch (Exception e)
+            {
+                logger.LogError(
+                    e, "Extension '{Id}' migration failed; the extension is disabled.",
+                    registration.ExtensionId);
+                // The gate returns this reason to callers. Keep database details in the log.
+                state.Disable(registration.ExtensionId, "Its database migration failed. Check the server logs.");
             }
         }
 
