@@ -49,9 +49,9 @@ public sealed class ImagesController(DesignDocsDbContext db,ISoloQuery query,ISo
     public Task<ActionResult<ImageDto>> Replace(Guid projectId,Guid vaultId,Guid id,[FromQuery]uint version,CancellationToken ct)=>Store(projectId,vaultId,id,null,version,ct);
     private async Task<ActionResult<ImageDto>> Store(Guid projectId,Guid vaultId,Guid? id,string? path,uint? version,CancellationToken ct,Guid? noteId=null)
     {
-        if(id is null&&(string.IsNullOrWhiteSpace(path)||path.Length>1024||path.StartsWith('/')||path.Contains('\\')||path.Split('/').Any(p=>p is "" or "." or ".."||p.Any(char.IsControl))))return BadRequest();
+        if(id is null&&!VaultPaths.IsStorable(path))return BadRequest();
         await using var transaction=await db.Database.BeginTransactionAsync(ct);
-        var vault=(await db.Vaults.FromSqlInterpolated($"SELECT *, xmin FROM ext_design_docs.\"Vaults\" WHERE \"Id\"={vaultId} AND \"ProjectId\"={projectId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault();
+        var vault=await db.LockVaultAsync(projectId,vaultId,ct);
         if(vault is null)return NotFound();if(vault.IsClosed)return Problem(statusCode:409,title:"Design doc is closed");
         if(noteId is {} owner)
         {
@@ -76,7 +76,7 @@ public sealed class ImagesController(DesignDocsDbContext db,ISoloQuery query,ISo
     public async Task<IActionResult> Delete(Guid projectId,Guid vaultId,Guid id,[FromQuery]uint version,CancellationToken ct)
     {
         await using var transaction=await db.Database.BeginTransactionAsync(ct);
-        var vault=(await db.Vaults.FromSqlInterpolated($"SELECT *, xmin FROM ext_design_docs.\"Vaults\" WHERE \"Id\"={vaultId} AND \"ProjectId\"={projectId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault();
+        var vault=await db.LockVaultAsync(projectId,vaultId,ct);
         if(vault is null)return NotFound();if(vault.IsClosed)return Problem(statusCode:409,title:"Design doc is closed");
         // Load the row without its bytes; only the key and version are needed to delete it.
         var image=await db.Images.Where(i=>i.Id==id&&i.VaultId==vaultId).Select(i=>new DocImage{Id=i.Id,VaultId=i.VaultId,Path=i.Path,Version=i.Version}).SingleOrDefaultAsync(ct);

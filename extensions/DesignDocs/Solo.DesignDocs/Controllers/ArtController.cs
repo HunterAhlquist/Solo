@@ -130,7 +130,7 @@ public sealed class ArtController(DesignDocsDbContext db,ISoloQuery query,ISoloL
 
     private async Task<ActionResult?> Lock(Guid projectId,Guid vaultId,CancellationToken ct)
     {
-        var vault=(await db.Vaults.FromSqlInterpolated($"SELECT *, xmin FROM ext_design_docs.\"Vaults\" WHERE \"Id\"={vaultId} AND \"ProjectId\"={projectId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault();
+        var vault=await db.LockVaultAsync(projectId,vaultId,ct);
         return vault is null?NotFound():vault.IsClosed?Problem(statusCode:409,title:"Design doc is closed"):null;
     }
     // The version a stored file becomes. Only its uploader may attach a file: its id alone is no

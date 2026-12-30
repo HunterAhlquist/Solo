@@ -1,3 +1,4 @@
+import { downloadPieces } from '../media/download.js';
 import {DeviceStore,attachmentPath,order} from './store.js';
 
 // Concept art on this device. Its files can be hundreds of megabytes, so they are kept apart from
@@ -12,6 +13,22 @@ export const ELSEWHERE='00000000-0000-0000-0000-000000000000';
 const full=error=>error?.name==='QuotaExceededError'||error?.cause?.name==='QuotaExceededError';
 const noRoom=()=>Object.assign(new Error('This device has no room for the file.'),{full:true});
 
+function downloadSize(response, offset, previousSize) {
+    let size = Number(response.headers.get('Content-Length'));
+    if (response.status === 206) {
+        const range = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(response.headers.get('Content-Range'));
+        if (!range || Number(range[1]) !== offset || Number(range[2]) !== Number(range[3]) - 1) {
+            throw new RangeError('The download did not resume at the requested position.');
+        }
+        size = Number(range[3]);
+    }
+    if (!Number.isSafeInteger(size) || size <= 0 || (previousSize !== null && previousSize !== size)
+        || (response.status === 206 && offset >= size)) {
+        throw new RangeError('The instance sent an invalid file size.');
+    }
+    return size;
+}
+
 // 'art' holds what is still to send, 'files' what is here or on its way here, 'pieces' the bytes.
 export class ArtStore extends DeviceStore {
     constructor(scope,indexedDB=globalThis.indexedDB){super(scope,'solo-design-docs-art-v1',['art','files','pieces'],indexedDB);}
@@ -22,48 +39,73 @@ export class ArtStore extends DeviceStore {
         try{
             for(let n=0;n<count;n++){signal?.throwIfAborted();await this.put('pieces',{id:id+'|'+n,data:blob.slice(n*PIECE,(n+1)*PIECE)});}
             await this.put('files',{id,vaultId,storage:id,name,type:blob.type,size:blob.size,held:count,done:true,local:true,created:Date.now()});return id;
-        }catch(error){await this.erase(id,count).catch(()=>{});throw full(error)?noRoom():error;}
+        } catch (error) {
+            await this.transaction(['pieces'], 'readwrite', t => this.deletePieces(t.pieces, id, count)).catch(() => {});
+            throw full(error) ? noRoom() : error;
+        }
     }
-    erase(storage,count){return this.transaction(['pieces'],'readwrite',t=>{for(let n=0;n<count;n++)t.pieces.delete(this.key(storage+'|'+n));});}
+    deletePieces(pieces, storage, count) {
+        for (let n = 0; n < count; n++) pieces.delete(this.key(storage + '|' + n));
+    }
     // The file as one Blob, which the browser reads from disk as it is used, or null when it isn't all here.
     async blob(id){
         const row=await this.get('files',id);if(!row?.done)return null;const parts=[];
         for(let n=0;n<row.held;n++){const piece=await this.get('pieces',row.storage+'|'+n);if(!piece)return null;parts.push(piece.data);}
         return new Blob(parts,{type:row.type});
     }
-    async fetch(vaultId,id,{files,signal,progress}={}){
-        let row=await this.get('files',id)??{id,vaultId,storage:id,type:'',size:null,held:0,done:false,created:Date.now()};
-        if(row.done)return;
-        // A piece and the count of them are saved together, so what is counted is there.
-        const save=async(chunks,done)=>{
-            const next={...row,held:row.held+(chunks.length?1:0),done};
-            await this.transaction(['files','pieces'],'readwrite',t=>{
-                if(chunks.length)t.pieces.put({id:row.storage+'|'+row.held,key:this.key(row.storage+'|'+row.held),data:new Blob(chunks)});
-                t.files.put({...next,key:this.key(id)});
-            });row=next;
+    async fetch(vaultId, id, { files, signal, progress } = {}) {
+        let row = await this.get('files', id) ?? {
+            id, vaultId, storage: id, type: '', size: null, held: 0, done: false, created: Date.now(),
         };
-        for(let failures=0;;){
-            signal?.throwIfAborted();
-            if(row.size!==null&&row.held*PIECE>=row.size){await save([],true);return;}
-            const response=await files.open(id,{offset:row.held*PIECE,signal});
-            try{
-                if(row.held&&response.status!==206){await this.erase(row.storage,row.held);row={...row,held:0};}
-                row={...row,type:response.headers.get('Content-Type')??'',size:response.status===206?Number(response.headers.get('Content-Range')?.split('/')[1]):Number(response.headers.get('Content-Length'))};
-                if(!Number.isFinite(row.size)||row.size<=0)throw new Error('The instance sent a file of unknown size.');
-                const reader=response.body.getReader();let chunks=[],length=0;
-                for(;;){
-                    const {done,value}=await reader.read();if(done)break;
-                    for(let at=0;at<value.length;){
-                        const part=value.slice(at,at+PIECE-length);chunks.push(part);length+=part.length;at+=part.length;
-                        if(length===PIECE){await save(chunks,false);chunks=[];length=0;progress?.(row.held*PIECE,row.size);signal?.throwIfAborted();}
-                    }
-                    progress?.(row.held*PIECE+length,row.size);
+        if (row.done) return;
+
+        // A resume offset must never be committed without the piece it counts.
+        const save = async (piece, done) => {
+            const next = { ...row, held: row.held + (piece ? 1 : 0), done };
+            await this.transaction(['files', 'pieces'], 'readwrite', t => {
+                if (piece) {
+                    const key = row.storage + '|' + row.held;
+                    t.pieces.put({ id: key, key: this.key(key), data: piece });
                 }
-                if(row.held*PIECE+length!==row.size)throw new Error('The download was cut short.');
-                await save(chunks,true);return;
-            }catch(error){
-                signal?.throwIfAborted();if(full(error))throw noRoom();if(++failures>=5)throw error;
-                await new Promise(resolve=>setTimeout(resolve,Math.min(1000*2**failures,15000)));
+                t.files.put({ ...next, key: this.key(id) });
+            });
+            row = next;
+        };
+
+        let failures = 0;
+        while (true) {
+            signal?.throwIfAborted();
+            let offset = row.held * PIECE;
+            if (offset === row.size) return save(null, true);
+            const response = await files.open(id, { offset, signal });
+            try {
+                const size = downloadSize(response, offset, row.size);
+                if (offset && response.status === 200) {
+                    // A server that ignored Range sent the file from the beginning.
+                    const reset = { ...row, held: 0 };
+                    await this.transaction(['files', 'pieces'], 'readwrite', t => {
+                        this.deletePieces(t.pieces, row.storage, row.held);
+                        t.files.put({ ...reset, key: this.key(id) });
+                    });
+                    row = reset;
+                    offset = 0;
+                }
+                row = { ...row, type: response.headers.get('Content-Type') ?? '', size };
+                const pieces = downloadPieces(response.body, {
+                    size: size - offset, pieceSize: PIECE, signal,
+                    progress: received => progress?.(offset + received, size),
+                });
+                for await (const piece of pieces) {
+                    await save(piece, row.held * PIECE + piece.size === size);
+                }
+                return;
+            } catch (error) {
+                await response.body?.cancel().catch(() => {});
+                signal?.throwIfAborted();
+                if (full(error)) throw noRoom();
+                failures++;
+                if (error instanceof RangeError || failures >= 5) throw error;
+                await new Promise(resolve => setTimeout(resolve, Math.min(1000 * 2 ** failures, 15000)));
             }
         }
     }
@@ -88,10 +130,17 @@ export class ArtStore extends DeviceStore {
             t.art.delete(this.key(op.id));
         });
     }
-    async drop(ids){
-        await this.transaction(['files','pieces'],'readwrite',t=>{for(const id of ids)t.files.get(this.key(id)).onsuccess=e=>{
-            const row=e.target.result;if(!row)return;t.files.delete(row.key);for(let n=0;n<=row.held;n++)t.pieces.delete(this.key(row.storage+'|'+n));
-        };});
+    async drop(ids) {
+        await this.transaction(['files', 'pieces'], 'readwrite', t => {
+            for (const id of ids) {
+                t.files.get(this.key(id)).onsuccess = event => {
+                    const row = event.target.result;
+                    if (!row) return;
+                    t.files.delete(row.key);
+                    this.deletePieces(t.pieces, row.storage, row.held + 1);
+                };
+            }
+        });
     }
 }
 

@@ -37,6 +37,12 @@ public sealed class VaultComponentTests : ComponentTestBase
         cut.Find(".design-docs-vault-open").Click();
         Assert.EndsWith($"/docs/DOCS/{vault.Id}",Services.GetRequiredService<NavigationManager>().Uri);
     }
+    // A rerender between finding the button and dispatching the click invalidates its handler.
+    private static Task ClickButtonAsync<T>(IRenderedComponent<T> view, string label) where T : IComponent =>
+        view.InvokeAsync(() => view.FindAll("button")
+            .Single(button => button.TextContent.Trim() == label)
+            .ClickAsync(new MouseEventArgs()));
+
     [Theory][InlineData(false)][InlineData(true)]
     public async Task Rename_uses_the_card_version_and_refreshes_on_conflict(bool conflict) {
         var vault=new VaultDto(Guid.NewGuid(),"Movement",false,null,4);VaultChange? sent=null;
@@ -49,9 +55,10 @@ public sealed class VaultComponentTests : ComponentTestBase
         var dialogs=Render<MudDialogProvider>();
         var cut=Render<VaultList>(p=>p.Add(x=>x.Project,_project));
         cut.WaitForAssertion(()=>Assert.Single(cut.FindAll(".mud-card")));
-        var renaming=cut.FindAll("button").Single(b=>b.TextContent.Trim()=="Rename").ClickAsync(new MouseEventArgs());
-        dialogs.WaitForAssertion(()=>Assert.Single(dialogs.FindAll("input")));dialogs.Find("input").Input("Movement revised");
-        await dialogs.FindAll("button").Single(b=>b.TextContent.Trim()=="Save").ClickAsync(new MouseEventArgs());
+        var renaming = ClickButtonAsync(cut, "Rename");
+        dialogs.WaitForAssertion(() => Assert.Single(dialogs.FindAll("input")));
+        await dialogs.InvokeAsync(() => dialogs.Find("input").Input("Movement revised"));
+        await ClickButtonAsync(dialogs, "Save");
         await renaming;
         cut.WaitForAssertion(()=>Assert.Contains(conflict?"Remote edit":"Movement revised",cut.Markup));
         Assert.Equal(new VaultChange("Movement revised",false,4),sent);
@@ -68,13 +75,11 @@ public sealed class VaultComponentTests : ComponentTestBase
         var home=Render<VaultList>(p=>p.Add(x=>x.Project,_project));
         var sidebar=Render<VaultList>(p=>p.Add(x=>x.Project,_project).Add(x=>x.Compact,true));
         home.WaitForAssertion(()=>Assert.Single(home.FindAll(".mud-card")));
-        // The list draws again once its own refresh is done, which on a slow machine came between a button
-        // being found and being clicked. Nothing is drawn while the renderer is busy with both.
-        await home.InvokeAsync(()=>home.FindAll("button").Single(b=>b.TextContent.Trim()=="Close").ClickAsync(new MouseEventArgs()));
+        await ClickButtonAsync(home, "Close");
         home.WaitForAssertion(()=>Assert.Empty(home.FindAll(".mud-card")));
         sidebar.WaitForAssertion(()=>Assert.DoesNotContain("Movement",sidebar.Markup));
         await home.InvokeAsync(()=>home.Find(".mud-expand-panel-header").Click());
-        await home.InvokeAsync(()=>home.FindAll("button").Single(b=>b.TextContent.Trim()=="Reopen").ClickAsync(new MouseEventArgs()));
+        await ClickButtonAsync(home, "Reopen");
         home.WaitForAssertion(()=>Assert.Single(home.FindAll(".mud-card")));
         sidebar.WaitForAssertion(()=>Assert.Contains("Movement",sidebar.Markup));
         Assert.Equal(new[]{new VaultChange("Movement",true,4),new VaultChange("Movement",false,5)},changes);
@@ -99,8 +104,9 @@ public sealed class VaultComponentTests : ComponentTestBase
         var cut=Render<VaultList>(p=>p.Add(x=>x.Project,_project).Add(x=>x.Compact,true));
         cut.WaitForAssertion(()=>Assert.Contains("No open design docs",cut.Markup));
         cut.FindAll(".mud-nav-link").Single(a=>a.TextContent.Contains("New design doc")).Click();
-        host.WaitForAssertion(()=>Assert.Single(host.FindAll("input")));host.Find("input").Input("Combat design");
-        await host.FindAll("button").Single(b=>b.TextContent.Trim()=="Create").ClickAsync(new MouseEventArgs());
+        host.WaitForAssertion(() => Assert.Single(host.FindAll("input")));
+        await host.InvokeAsync(() => host.Find("input").Input("Combat design"));
+        await ClickButtonAsync(host, "Create");
         cut.WaitForAssertion(()=>Assert.Contains("Combat design",cut.Markup));
         Assert.DoesNotContain("No open design docs",cut.Markup);
         Assert.Equal(2,_http.Requests.Count(r=>r.Method==HttpMethod.Get&&r.RequestUri!.AbsolutePath.EndsWith("/vaults")));

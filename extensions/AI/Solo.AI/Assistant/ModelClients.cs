@@ -29,6 +29,9 @@ public sealed class ModelClients(AssistantKey keys)
     /// <summary>What a hosted model is taken to hold. The current ones hold more; an answer worth having needs less.</summary>
     private const int HostedContext = 200_000;
 
+    private const int MaxModelsResponseBytes = 4 * 1024 * 1024;
+    private static readonly IPAddress AwsMetadataV6 = IPAddress.Parse("fd00:ec2::254");
+
     // One for all, as HttpClient wants. No redirect is followed: it would take the key along to somewhere
     // nobody entered. Cookies are nobody's business here.
     private static readonly SocketsHttpHandler Wire = new()
@@ -174,7 +177,10 @@ public sealed class ModelClients(AssistantKey keys)
     }
 
     /// <summary>The models there are to choose from, by the name each is asked for with.</summary>
-    public async Task<IReadOnlyList<string>> ModelsAsync(AssistantSettings settings, CancellationToken ct)
+    public Task<IReadOnlyList<string>> ModelsAsync(AssistantSettings settings, CancellationToken ct) =>
+        ModelsAsync(settings, Hosted, ct);
+
+    public async Task<IReadOnlyList<string>> ModelsAsync(AssistantSettings settings, HttpClient wire, CancellationToken ct)
     {
         var path = settings.Provider == AssistantProvider.Anthropic ? "/v1/models?limit=1000" : "/models";
         using var request = new HttpRequestMessage(HttpMethod.Get, Base(settings).ToString().TrimEnd('/') + path);
@@ -191,15 +197,43 @@ public sealed class ModelClients(AssistantKey keys)
             }
         }
 
-        using var response = await Hosted.SendAsync(request, ct);
+        using var response = await wire.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
+
+        var bytes = await ReadBoundedAsync(response.Content, MaxModelsResponseBytes, ct)
+            ?? throw new HttpRequestException("The model list response exceeded the 4 MB size limit.");
+
         // Names only, and only from where the format has them: this must not become a way to read
         // whatever else might be at an address.
-        var list = await JsonNode.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        var list = JsonNode.Parse(bytes);
         return (list?["data"] as JsonArray ?? [])
             .Select(m => m?["id"] is JsonValue id && id.TryGetValue<string>(out var name) ? name : null)
             .OfType<string>().Where(name => name.Length is > 0 and <= 200)
             .Order(StringComparer.OrdinalIgnoreCase).Take(500).ToList();
+    }
+
+    private static async Task<byte[]?> ReadBoundedAsync(HttpContent content, int maxBytes, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength > maxBytes)
+        {
+            return null;
+        }
+
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, ct)) > 0)
+        {
+            if (buffer.Length + read > maxBytes)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return buffer.ToArray();
     }
 
     /// <summary>
@@ -209,7 +243,7 @@ public sealed class ModelClients(AssistantKey keys)
     private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken ct)
     {
         var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, ct);
-        var allowed = addresses.Where(a => !IsLinkLocal(a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a)).ToArray();
+        var allowed = addresses.Where(a => !IsLinkLocal(a)).ToArray();
         if (allowed.Length == 0)
         {
             throw new HttpRequestException("The Assistant doesn't connect to that address.");
@@ -228,8 +262,51 @@ public sealed class ModelClients(AssistantKey keys)
         }
     }
 
-    private static bool IsLinkLocal(IPAddress address) =>
-        address.IsIPv6LinkLocal ||
-        address.Equals(IPAddress.Parse("fd00:ec2::254")) ||
-        (address.AddressFamily == AddressFamily.InterNetwork && address.GetAddressBytes() is [169, 254, ..]);
+    public static bool IsLinkLocal(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6)
+        {
+            return IsLinkLocal(address.MapToIPv4());
+        }
+
+        if (TryExtractNat64EmbeddedIPv4(address, out var embedded))
+        {
+            return IsLinkLocal(embedded);
+        }
+
+        return address.IsIPv6LinkLocal ||
+               address.Equals(AwsMetadataV6) ||
+               (address.AddressFamily == AddressFamily.InterNetwork && address.GetAddressBytes() is [169, 254, ..]);
+    }
+
+    private static bool TryExtractNat64EmbeddedIPv4(IPAddress address, out IPAddress ipv4)
+    {
+        ipv4 = IPAddress.None;
+        if (address.AddressFamily != AddressFamily.InterNetworkV6)
+        {
+            return false;
+        }
+
+        Span<byte> bytes = stackalloc byte[16];
+        if (!address.TryWriteBytes(bytes, out var written) || written != 16)
+        {
+            return false;
+        }
+
+        if (bytes[0] != 0x00 || bytes[1] != 0x64 || bytes[2] != 0xff || bytes[3] != 0x9b)
+        {
+            return false;
+        }
+
+        for (var i = 4; i < 12; i++)
+        {
+            if (bytes[i] != 0)
+            {
+                return false;
+            }
+        }
+
+        ipv4 = new IPAddress(bytes[12..16]);
+        return true;
+    }
 }

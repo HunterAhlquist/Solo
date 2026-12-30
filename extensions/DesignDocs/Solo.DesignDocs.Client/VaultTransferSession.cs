@@ -68,11 +68,16 @@ internal sealed class VaultTransferSession(ISoloClientApi api, IJSRuntime js, Gu
 
     private async Task Retry(Func<Task> action)
     {
-        for (var attempt = 0; ; attempt++)
+        const int maxRetries = 6;
+        for (var attempt = 0; attempt <= maxRetries; attempt++)
         {
             _cancel.Token.ThrowIfCancellationRequested();
-            try { await action(); return; }
-            catch (SoloApiException e) when (e.StatusCode == HttpStatusCode.TooManyRequests && attempt < 6)
+            try
+            {
+                await action();
+                return;
+            }
+            catch (SoloApiException e) when (e.StatusCode == HttpStatusCode.TooManyRequests && attempt < maxRetries)
             {
                 var wait = e.RetryAfter ?? TimeSpan.FromSeconds(Math.Min(30, Math.Pow(2, attempt)));
                 await Progress($"Waiting {Math.Ceiling(wait.TotalSeconds)} seconds before retrying…");

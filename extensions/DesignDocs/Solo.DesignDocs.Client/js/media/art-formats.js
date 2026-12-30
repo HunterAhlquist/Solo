@@ -80,11 +80,13 @@ async function affinityPicture(file){
     for(let to=file.size;to>0&&file.size-to<32*1024*1024;to-=block){
         const from=Math.max(0,to-block),data=await bytes(file,from,Math.min(file.size,to+PNG.length-1));
         for(let at=data.length-PNG.length;at>=0;at--)if(starts(data,PNG,at)){
-            const png=await bytes(file,from+at,file.size),p=view(png);
-            for(let chunk=PNG.length;chunk+12<=png.length;){
-                const next=chunk+12+p.getUint32(chunk);
-                if(p.getUint32(chunk+4)===0x49454e44)return picture(new Blob([png.subarray(0,next)]));
-                chunk=next;
+            const png = await bytes(file, from + at, file.size);
+            const p = view(png);
+            let chunk = PNG.length;
+            while (chunk + 12 <= png.length) {
+                const next = chunk + 12 + p.getUint32(chunk);
+                if (p.getUint32(chunk + 4) === 0x49454e44) return picture(new Blob([png.subarray(0, next)]));
+                chunk = next;
             }
             return null;
         }

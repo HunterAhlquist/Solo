@@ -88,7 +88,7 @@ export class ArtUploads {
             upload.ids.delete(started.get(blob));return stored.id;
         };
         try{
-            for(;;){
+            while (true) {
                 try{
                     if(preview===undefined){say('Reading the file…');preview=given===undefined?await this.preview(file):given;stop.signal.throwIfAborted();
                         if(!preview){preview=await this.ask(file,replacing);if(preview===undefined)return;}
@@ -121,12 +121,22 @@ export class ArtUploads {
     // The file holds no picture that can be read. A PNG from the artist does as well, and art without
     // a preview still opens in its app. Resolves to a Blob, 'keep', null for none, or undefined to stop.
     async ask(file,replacing) {
-        for(let problem=null;;){
-            const answer=await this.modal(()=>this.bridge.invokeMethodAsync('AskForPreview',file.name,!!replacing?.current.previewFileId,problem));
-            if(answer==='keep')return 'keep';if(answer==='none')return null;if(answer!=='choose')return undefined;
-            const image=await new Promise(resolve=>this.pick('image/*',resolve,()=>resolve(null)));
-            if(!image)continue;
-            try{const prepared=await prepareImage(image);return new Blob([prepared.bytes],{type:prepared.type});}catch{problem=image.name;}
+        let problem = null;
+        while (true) {
+            const hasPreview = Boolean(replacing?.current.previewFileId);
+            const answer = await this.modal(() =>
+                this.bridge.invokeMethodAsync('AskForPreview', file.name, hasPreview, problem));
+            if (answer === 'keep') return 'keep';
+            if (answer === 'none') return null;
+            if (answer !== 'choose') return undefined;
+            const image = await new Promise(resolve => this.pick('image/*', resolve, () => resolve(null)));
+            if (!image) continue;
+            try {
+                const prepared = await prepareImage(image);
+                return new Blob([prepared.bytes], { type: prepared.type });
+            } catch {
+                problem = image.name;
+            }
         }
     }
     dispose() {

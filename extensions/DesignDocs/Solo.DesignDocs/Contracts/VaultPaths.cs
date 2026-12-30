@@ -1,7 +1,18 @@
+using System.Diagnostics.CodeAnalysis;
 namespace Solo.DesignDocs.Contracts;
 
 public static class VaultPaths
 {
+    private const int MaximumLength = 1024;
+
+    /// <summary>
+    /// Whether a vault can keep a file at this path: relative, with forward slashes, and no step that
+    /// leads up or nowhere.
+    /// </summary>
+    public static bool IsStorable([NotNullWhen(true)] string? path) =>
+        !string.IsNullOrWhiteSpace(path) && path.Length <= MaximumLength && !path.StartsWith('/') && !path.Contains('\\') &&
+        path.Split('/').All(part => part is not ("" or "." or "..") && !part.Any(char.IsControl));
+
     // Paths arrive URL-decoded from the editor. Preserve exact-path precedence,
     // then use the note's directory before attempting an unambiguous basename.
     public static string? ResolveImage(IReadOnlyList<string> paths, string target, string notePath)
