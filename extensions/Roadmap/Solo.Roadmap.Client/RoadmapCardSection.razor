@@ -38,7 +38,7 @@ else
 
     protected override async Task OnInitializedAsync()
     {
-        _state = new RoadmapListState(Client, Live, JS, Project, offersCreate: false, () => InvokeAsync(StateHasChanged));
+        _state = new RoadmapListState(Client, Live, JS, () => Project, offersCreate: false, () => InvokeAsync(StateHasChanged));
         await _state.InitializeAsync();
     }
 

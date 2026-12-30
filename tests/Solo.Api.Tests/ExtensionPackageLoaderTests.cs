@@ -128,8 +128,7 @@ public sealed class ExtensionPackageLoaderTests : IDisposable
 
     [Theory]
     [InlineData("name", 201)]
-    [InlineData("version", 33)]
-    [InlineData("schema", 65)]
+    [InlineData("schema", 64)]
     public void Oversized_registry_fields_are_rejected_at_load_time(string field, int length)
     {
         var manifest = JsonNode.Parse(Manifest())!;
@@ -140,10 +139,44 @@ public sealed class ExtensionPackageLoaderTests : IDisposable
     }
 
     [Fact]
+    public void Accepts_59_character_id_with_63_byte_schema()
+    {
+        var id = new string('a', 59);
+        var schema = ExtensionPackageLoader.ExpectedSchema(id);
+        Assert.Equal(63, schema.Length);
+
+        var path = Zip(("extension.json", Manifest(id: id, schema: schema)), ("server/Thing.dll", "MZ"u8.ToArray()));
+        var package = ExtensionPackageLoader.LoadZip(path);
+        Assert.Equal(schema, package.Manifest.Schema);
+    }
+
+    [Fact]
+    public void Rejects_60_character_id_whose_schema_exceeds_postgres_limit()
+    {
+        var id = new string('a', 60);
+        var schema = ExtensionPackageLoader.ExpectedSchema(id);
+        Assert.Equal(64, schema.Length);
+
+        var path = Zip(("extension.json", Manifest(id: id, schema: schema)), ("server/Thing.dll", "MZ"u8.ToArray()));
+        var error = Assert.Throws<ExtensionPackageException>(() => ExtensionPackageLoader.LoadZip(path));
+        Assert.Contains("registry limits", error.Message);
+    }
+
+    [Fact]
     public void Rejects_a_trailing_newline_in_the_extension_id()
     {
         var path = Zip(("extension.json", Manifest(@"roadmap\n", @"ext_roadmap\n")), ("server/Thing.dll", [1]));
         Assert.Throws<ExtensionPackageException>(() => ExtensionPackageLoader.LoadZip(path));
+    }
+
+    [Fact]
+    public void Rejects_a_version_longer_than_32_characters_with_matching_limit_message()
+    {
+        var version = "1.2.3+" + new string('a', 27);
+        Assert.Equal(33, version.Length);
+        var path = Zip(("extension.json", Manifest(version: version)), ("server/Thing.dll", "MZ"u8.ToArray()));
+        var error = Assert.Throws<ExtensionPackageException>(() => ExtensionPackageLoader.LoadZip(path));
+        Assert.Contains("1-32 characters", error.Message);
     }
 
     [Theory]

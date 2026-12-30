@@ -16,11 +16,13 @@ internal sealed class RoadmapListState(
     ISoloClientApi client,
     ISoloLiveTopics live,
     IJSRuntime js,
-    ProjectSummaryDto project,
+    Func<ProjectSummaryDto> getProject,
     bool offersCreate,
     Func<Task> onChanged) : IAsyncDisposable
 {
     private IAsyncDisposable? _live;
+
+    private ProjectSummaryDto Project => getProject();
 
     public bool CanCreate { get; private set; }
     public List<RoadmapSummaryDto>? Roadmaps { get; private set; }
@@ -28,7 +30,7 @@ internal sealed class RoadmapListState(
 
     private RoadmapApi Api => new(client);
 
-    public string Href(RoadmapSummaryDto roadmap) => $"projects/{project.Alias}/roadmaps/{roadmap.Id}";
+    public string Href(RoadmapSummaryDto roadmap) => $"projects/{Project.Alias}/roadmaps/{roadmap.Id}";
 
     public async Task InitializeAsync()
     {
@@ -36,13 +38,13 @@ internal sealed class RoadmapListState(
         _ = RoadmapAssets.EnsureStylesAsync(js, Api);
 
         // IsOwner rides in with the project; only non-owners need to check super-admin status.
-        var canCreate = offersCreate && !project.IsOwner
+        var canCreate = offersCreate && !Project.IsOwner
             ? Api.IsSuperAdminAsync()
-            : Task.FromResult(project.IsOwner);
+            : Task.FromResult(Project.IsOwner);
 
         await LoadAsync();
         CanCreate = offersCreate && await canCreate;
-        _live = await live.SubscribeAsync(project.Id, RoadmapTopics.List, _ => ReloadAsync());
+        _live = await live.SubscribeAsync(Project.Id, RoadmapTopics.List, _ => ReloadAsync());
     }
 
     public async Task ReloadAsync()
@@ -53,7 +55,7 @@ internal sealed class RoadmapListState(
 
     public async Task CreateAsync(IDialogService dialogs, ISnackbar snackbar, NavigationManager navigation)
     {
-        var dialog = await dialogs.ShowAsync<RoadmapTitleDialog>($"New roadmap in {project.Name}");
+        var dialog = await dialogs.ShowAsync<RoadmapTitleDialog>($"New roadmap in {Project.Name}");
         if (await dialog.Result is not { Canceled: false, Data: string title })
         {
             return;
@@ -61,9 +63,9 @@ internal sealed class RoadmapListState(
 
         try
         {
-            var created = await Api.CreateAsync(project.Id, title);
-            RoadmapNavEvents.Raise(project.Id);
-            navigation.NavigateTo($"projects/{project.Alias}/roadmaps/{created.Id}");
+            var created = await Api.CreateAsync(Project.Id, title);
+            RoadmapNavEvents.Raise(Project.Id);
+            navigation.NavigateTo($"projects/{Project.Alias}/roadmaps/{created.Id}");
         }
         catch (Exception e) when (e is SoloApiException or HttpRequestException)
         {
@@ -86,8 +88,8 @@ internal sealed class RoadmapListState(
 
         try
         {
-            await Api.RenameAsync(project.Id, roadmap.Id, title, roadmap.Version);
-            RoadmapNavEvents.Raise(project.Id);
+            await Api.RenameAsync(Project.Id, roadmap.Id, title, roadmap.Version);
+            RoadmapNavEvents.Raise(Project.Id);
         }
         catch (SoloApiException e) when (e.StatusCode == HttpStatusCode.Conflict)
         {
@@ -113,7 +115,7 @@ internal sealed class RoadmapListState(
     {
         try
         {
-            Roadmaps = await Api.ListAsync(project.Id);
+            Roadmaps = await Api.ListAsync(Project.Id);
             Error = null;
         }
         catch (Exception e) when (e is SoloApiException or HttpRequestException)
@@ -124,7 +126,7 @@ internal sealed class RoadmapListState(
 
     private void OnRoadmapsChanged(Guid projectId)
     {
-        if (projectId == project.Id)
+        if (projectId == Project.Id)
         {
             _ = ReloadAsync();
         }

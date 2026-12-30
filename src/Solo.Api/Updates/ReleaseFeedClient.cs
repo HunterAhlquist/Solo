@@ -101,7 +101,7 @@ public sealed class ReleaseFeedClient(
                 return new FeedResult(null, fetchedAt, "The release manifest exceeded the 2 MB size limit.");
             }
 
-            var feed = JsonSerializer.Deserialize<ReleaseFeed>(bytes, Json);
+            var feed = JsonSerializer.Deserialize<ReleaseFeed>(BoundedHttpContent.StripUtf8Bom(bytes).Span, Json);
 
             if (feed is null)
             {

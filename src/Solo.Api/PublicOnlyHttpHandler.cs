@@ -92,9 +92,16 @@ internal sealed class HttpsRedirectHandler(HttpMessageHandler innerHandler) : De
 
                 redirects++;
 
-                var nextUri = location.IsAbsoluteUri
-                    ? location
-                    : new Uri(current.RequestUri!, location);
+                Uri? nextUri;
+                if (location.IsAbsoluteUri)
+                {
+                    nextUri = location;
+                }
+                else if (!Uri.TryCreate(current.RequestUri!, location, out nextUri))
+                {
+                    response.Dispose();
+                    throw new HttpRequestException("Refusing to follow a redirect with an invalid location.");
+                }
                 if (!string.Equals(nextUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
                 {
                     response.Dispose();

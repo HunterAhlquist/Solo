@@ -201,13 +201,13 @@ public static partial class ExtensionPackageLoader
             || manifest.Version.Contains("..", StringComparison.Ordinal))
         {
             throw new ExtensionPackageException(
-                $"\"version\" must be 1-64 characters of A-Z, a-z, 0-9, '.', '+' and '-' without '..'; got '{manifest.Version}'.");
+                $"\"version\" must be 1-32 characters of A-Z, a-z, 0-9, '.', '+' and '-' without '..'; got '{manifest.Version}'.");
         }
 
-        // A package must fit its registry row or reconciliation fails for the whole instance.
-        if (manifest.Version.Length > 32 || manifest.Name?.Length > 200 || manifest.Schema?.Length > 64)
+        // Registry columns limit name to 200 chars, and PostgreSQL truncates identifiers past 63 bytes.
+        if (manifest.Name?.Length > 200 || manifest.Schema?.Length > MaxSchemaLength)
         {
-            throw new ExtensionPackageException("The extension version, name or schema exceeds the registry limits.");
+            throw new ExtensionPackageException("The extension name or schema exceeds the registry limits.");
         }
 
         if (manifest.Server is null && manifest.Client is null)
@@ -256,6 +256,9 @@ public static partial class ExtensionPackageLoader
     /// <summary>True when <paramref name="extensionId"/> matches the allowed extension id grammar.</summary>
     public static bool IsValidId(string? extensionId) =>
         !string.IsNullOrEmpty(extensionId) && IdPattern().IsMatch(extensionId);
+
+    /// <summary>PostgreSQL truncates unquoted and quoted identifiers to 63 bytes by default.</summary>
+    public const int MaxSchemaLength = 63;
 
     /// <summary>The only schema name an extension may own, derived from its id.</summary>
     public static string ExpectedSchema(string extensionId) =>
@@ -344,6 +347,6 @@ public static partial class ExtensionPackageLoader
     [GeneratedRegex(@"\A[a-z0-9][a-z0-9-]{0,63}\z")]
     private static partial Regex IdPattern();
 
-    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9.+-]{0,63}\z")]
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9.+-]{0,31}\z")]
     private static partial Regex VersionPattern();
 }

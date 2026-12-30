@@ -112,6 +112,21 @@ public class RoadmapComponentTests : ComponentTestBase
     }
 
     [Fact]
+    public void Renaming_the_project_alias_updates_roadmap_links()
+    {
+        _http.RouteJson($"projects/{ProjectId}/roadmaps", new[] { new RoadmapSummaryDto(RoadmapId, "2027 Launch", 1) });
+
+        var section = RenderSection(ProjectRole.ReadWrite);
+        section.WaitForAssertion(() => Assert.Contains($"href=\"projects/SOLO/roadmaps/{RoadmapId}\"", section.Markup));
+
+        var renamed = Project(ProjectRole.ReadWrite) with { Alias = "NEW", Name = "New Name" };
+        section.Render(p => p.Add(s => s.Project, renamed).Add(s => s.CanWrite, true));
+
+        section.WaitForAssertion(() => Assert.Contains($"href=\"projects/NEW/roadmaps/{RoadmapId}\"", section.Markup));
+        Assert.DoesNotContain($"href=\"projects/SOLO/roadmaps/{RoadmapId}\"", section.Markup);
+    }
+
+    [Fact]
     public void An_empty_project_says_so_and_a_reader_gets_no_add_action()
     {
         _http.RouteJson($"projects/{ProjectId}/roadmaps", Array.Empty<RoadmapSummaryDto>());

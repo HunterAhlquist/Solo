@@ -7,16 +7,23 @@ function host(fetch){
     return {offline:window.solo.offline,navigator};
 }
 test('an outstanding account lookup cannot undo a sign-out', async () => {
+    const data = new Map([['https://solo.test|account', { id: 'old' }]]);
     const window = { solo: { desktop: { instanceUrl: async () => 'https://solo.test' } }, addEventListener() {} };
     const opened = {};
     const lookup = Promise.withResolvers();
     const store = {
-        get() {
-            const request = { result: { value: { id: 'old' } } };
-            lookup.resolve(request);
+        get(key) {
+            const request = { result: data.has(key) ? { value: data.get(key) } : undefined };
+            if (key.endsWith('|account') && lookup) {
+                lookup.resolve(request);
+            } else {
+                queueMicrotask(() => request.onsuccess?.());
+            }
             return request;
         },
-        put() {},
+        put(entry) {
+            data.set(entry.key, entry.value);
+        },
     };
     opened.result = {
         transaction(_, mode) {
@@ -34,6 +41,113 @@ test('an outstanding account lookup cannot undo a sign-out', async () => {
     read.onsuccess();
     assert.equal(await pending, null);
     assert.equal(await offline.profile(), null);
+});
+
+function createSharedIndexedDb() {
+    const data = new Map();
+    const indexedDB = {
+        open() {
+            const request = {
+                result: {
+                    transaction() {
+                        const tx = {
+                            objectStore() {
+                                return {
+                                    get(key) {
+                                        const req = { result: data.has(key) ? { value: data.get(key) } : undefined };
+                                        queueMicrotask(() => req.onsuccess?.());
+                                        return req;
+                                    },
+                                    put(entry) {
+                                        data.set(entry.key, entry.value);
+                                    },
+                                };
+                            },
+                        };
+                        queueMicrotask(() => tx.oncomplete?.());
+                        return tx;
+                    },
+                },
+            };
+            queueMicrotask(() => request.onsuccess?.());
+            return request;
+        },
+    };
+    return { data, indexedDB };
+}
+
+function createOfflineTab(indexedDB, instanceUrl = async () => 'https://solo.test', BroadcastChannelImpl) {
+    const window = { solo: { desktop: { instanceUrl } }, addEventListener() {} };
+    vm.runInNewContext(hostSource, {
+        window,
+        navigator: { onLine: true },
+        indexedDB,
+        location: { origin: 'https://solo.test' },
+        BroadcastChannel: BroadcastChannelImpl,
+        TextDecoder,
+        atob,
+    });
+    return window.solo.offline;
+}
+
+test('put of api/users/me cannot overwrite sign-out across an async scope yield', async () => {
+    const { indexedDB } = createSharedIndexedDb();
+    const gate = Promise.withResolvers();
+    let calls = 0;
+    const offline = createOfflineTab(indexedDB, async () => {
+        calls++;
+        if (calls === 2) {
+            await gate.promise;
+        }
+        return 'https://solo.test';
+    });
+    const payload = { data: Buffer.from(JSON.stringify({ id: 'u1', email: 'u1@example.test' })).toString('base64') };
+    const epoch = await offline.epoch();
+    const latePut = offline.put('api/users/me', payload, epoch);
+    await Promise.resolve();
+    await offline.lock();
+    gate.resolve();
+    await latePut;
+    assert.equal(await offline.profile(), null);
+});
+
+test('sign-out in one tab blocks a late api/users/me write from another tab', async () => {
+    const { indexedDB } = createSharedIndexedDb();
+    const payload = { data: Buffer.from(JSON.stringify({ id: 'u1', email: 'u1@example.test' })).toString('base64') };
+
+    // Without BroadcastChannel, the persisted generation check inside the IndexedDB write tx still wins.
+    const tabA = createOfflineTab(indexedDB);
+    const tabB = createOfflineTab(indexedDB);
+    const tabBEpoch = await tabB.epoch();
+    await tabA.lock();
+    await tabB.put('api/users/me', payload, tabBEpoch);
+
+    const freshTab = createOfflineTab(indexedDB);
+    assert.equal(await freshTab.profile(), null);
+
+    // With BroadcastChannel, open tabs also drop their cached profile immediately.
+    const peers = new Set();
+    class FakeChannel {
+        constructor(name) {
+            this.name = name;
+            this.onmessage = null;
+            peers.add(this);
+        }
+        postMessage(data) {
+            for (const peer of peers) {
+                if (peer !== this && peer.name === this.name) {
+                    peer.onmessage?.({ data });
+                }
+            }
+        }
+    }
+    const bcTabA = createOfflineTab(indexedDB, undefined, FakeChannel);
+    const bcTabB = createOfflineTab(indexedDB, undefined, FakeChannel);
+    const epoch = await bcTabB.epoch();
+    await bcTabB.put('api/users/me', payload, epoch);
+    assert.ok(await bcTabB.profile());
+    await bcTabA.lock();
+    assert.equal(await bcTabB.profile(), null);
 });
 
 test('a failed request does not permanently prevent checking for a recovered server',async()=>{
