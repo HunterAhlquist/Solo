@@ -91,7 +91,7 @@ public sealed class AssistantTurn(
         Say(history, asked);
         var start = conversation.SequenceStart;
         var pictures = sees ? new AssistantPictures(history, ModelClients.ContextOf(settings)) : null;
-        await events.WriteAsync(new("started", new { conversationId = conversation.Id, title = conversation.Title, messageId = run.Answer.Id }), gone);
+        await events.WriteAsync(new("started", new { conversationId = conversation.Id, title = conversation.Title, messageId = run.Answer.Id, reminder = AssistantNotice.For(settings, caller.UserId).Reminder }), gone);
 
         try
         {
@@ -607,9 +607,15 @@ public sealed class AssistantTurn(
         return Math.Max(0, settings.DailyTokens - (used?.CountedTokens ?? 0));
     }
 
+    /// <summary>
+    /// Goes up when what the model is told of Solo changes otherwise than by its words. What was looked up
+    /// before then is sent no more. 2: no email addresses.
+    /// </summary>
+    private const string Told = "2";
+
     private static string Fingerprint(AssistantSettings settings, string instructions, IEnumerable<AITool> declared, IEnumerable<int> leftOut) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0',
-            [settings.Provider.ToString(), ModelClients.AddressOf(settings), settings.Model, instructions,
+            [Told, settings.Provider.ToString(), ModelClients.AddressOf(settings), settings.Model, instructions,
                 .. declared.OfType<AIFunctionDeclaration>().Select(t => t.Name + t.Description + t.JsonSchema.GetRawText()),
                 .. leftOut.Select(order => order.ToString())]))));
 

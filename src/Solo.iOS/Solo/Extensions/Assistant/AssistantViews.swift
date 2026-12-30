@@ -267,6 +267,7 @@ private struct AssistantPanel: View {
         .allowsHitTesting(chat.isOpen)
         .accessibilityHidden(!chat.isOpen)
         .confirmation($confirmation)
+        .onChange(of: chat.isDue) { _, due in if due { putAwayKeyboard() } }
         .onChange(of: chat.isOpen, initial: true) { _, open in
             withAnimation(open ? .smooth(duration: 0.38) : .smooth(duration: 0.26)) { shown = open }
             // A Mac's box takes the keyboard by itself. Here that would bring up one nobody asked for.
@@ -280,13 +281,15 @@ private struct AssistantPanel: View {
         let shape = AssistantBubble(thought: chat.remembering ? 1 : 0, tailUp: AssistantLayout.faceUp)
         return ZStack {
             Group {
-                if let notice = chat.notice, chat.isDue {
+                // By itself while there is nothing else. An earlier chat can be read without accepting
+                // anything, so there it comes after it.
+                if let notice = chat.notice, chat.isDue, chat.turns.isEmpty {
                     AssistantNoticePage(chat: chat, notice: notice)
                         .transition(.opacity)
                 } else {
                     VStack(spacing: 0) {
                         AssistantTranscript(chat: chat)
-                        if let notice = chat.notice { AssistantReminder(text: notice.reminder) }
+                        if let notice = chat.notice, notice.accepted { AssistantReminder(text: notice.reminder) }
                     }
                     .transition(.opacity)
                 }
@@ -442,33 +445,45 @@ private struct AssistantSlot: View {
 // MARK: What is accepted first
 
 private struct AssistantNoticePage: View {
-    @Environment(\.theme) private var theme
     var chat: AssistantChat
     var notice: AssistantNotice
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(notice.title)
-                    .font(.title3.weight(theme.headingWeight))
-                    .accessibilityAddTraits(.isHeader)
-                ForEach(notice.points, id: \.self) { point in
-                    Text(verbatim: point)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let problem = chat.noticeProblem { AssistantNote(text: problem, bad: true) }
-                Button { Task { await chat.accept() } } label: {
-                    Text("Accept").onAccent()
-                }
-                .buttonStyle(.glassProminent)
-                .controlSize(.large)
-                .disabled(chat.accepting)
-            }
-            .foregroundStyle(theme.textPrimary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(18)
+            AssistantToAccept(chat: chat, notice: notice).padding(18)
         }
         .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
+private struct AssistantToAccept: View {
+    @Environment(\.theme) private var theme
+    var chat: AssistantChat
+    var notice: AssistantNotice
+    /// The box that was written in has gone. This is where to go on, and has to be heard of.
+    @AccessibilityFocusState private var spoken: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(notice.title)
+                .font(.title3.weight(theme.headingWeight))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($spoken)
+            ForEach(notice.points, id: \.self) { point in
+                Text(verbatim: point)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let problem = chat.noticeProblem { AssistantNote(text: problem, bad: true) }
+            Button { Task { await chat.accept() } } label: {
+                Text("Accept").onAccent()
+            }
+            .buttonStyle(.glassProminent)
+            .controlSize(.large)
+            .disabled(chat.accepting)
+        }
+        .foregroundStyle(theme.textPrimary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear { if chat.isOpen { spoken = true } }
     }
 }
 
@@ -533,6 +548,10 @@ private struct AssistantTranscript: View {
                     if let refusal = chat.refusal {
                         if !chat.turns.isEmpty { Divider().overlay(theme.divider) }
                         AssistantNote(text: refusal, bad: true).padding(.vertical, 12)
+                    }
+                    if let notice = chat.notice, chat.isDue {
+                        if !chat.turns.isEmpty { Divider().overlay(theme.divider) }
+                        AssistantToAccept(chat: chat, notice: notice).padding(.vertical, 14)
                     }
                 }
                 .padding(.horizontal, 16)

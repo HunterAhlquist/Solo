@@ -39,7 +39,7 @@ public sealed partial class AssistantContext(ISoloQuery query, McpToolCatalog ca
         string question, string? page, bool forgotten, ExtensionCaller caller, AssistantScope scope, SerialLinks links, CancellationToken ct)
     {
         var about = new StringBuilder();
-        about.Append("<context>\nAsked by ").Append(caller.DisplayName ?? caller.Email ?? "a member")
+        about.Append("<context>\nAsked by ").Append(caller.DisplayName ?? "a member who has no name in Solo")
             .Append(" on ").Append(DateTime.UtcNow.ToString("dddd, yyyy-MM-dd")).Append(" (UTC).\n");
         if (forgotten)
         {
@@ -120,8 +120,8 @@ public sealed partial class AssistantContext(ISoloQuery query, McpToolCatalog ca
         // where a blocker is written down.
         var serial = Aliases.Serial(project.Alias, board.Alias, number);
         var args = new System.Text.Json.Nodes.JsonObject { ["taskId"] = serial };
-        var task = await catalog.Find("get_task")!.Handler(args, ct);
-        var comments = await catalog.Find("list_task_comments")!.Handler(args, ct);
+        var task = AssistantTools.Impersonal(await catalog.Find("get_task")!.Handler(args, ct));
+        var comments = AssistantTools.Impersonal(await catalog.Find("list_task_comments")!.Handler(args, ct));
         scope.Learn(task);
         links.Learn(serial);
         links.Learn(task?.ToJsonString());

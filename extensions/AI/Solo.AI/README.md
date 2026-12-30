@@ -75,10 +75,14 @@ whoever asked, so it reads what they can read. An MCP token can't use it.
 - **Nothing is asked before its asker has accepted who it goes to.** The words are in
   [AssistantNotice.cs](Assistant/AssistantNotice.cs) and the apps only show them. `GET assistant` has them and
   whether they are accepted, `POST assistant/consent` accepts them, and `ask` answers 428 until then. An
-  acceptance is for those words and that address: a change of either asks everybody again.
+  acceptance is one person's, for those words and that address. A change of either asks everybody again, except
+  whoever accepted the same before. `ask` also takes the id of the notice the app has in view, and answers 428
+  when the question would go to somebody that one doesn't name.
 - **Anthropic and OpenAI get an ID for whoever asks** (`metadata.user_id`, `safety_identifier`), so that one
   person's misuse isn't the whole instance's. It is a hash made with `AssistantSettings.IdKey`, and another one
   for each provider. A server of one's own gets none.
+- **People go by their names.** Email addresses, avatars and who is a super admin are taken out of what the model
+  is sent. An MCP client still gets them.
 - **Excluded projects are refused before a call is made**, not by asking the model to leave them alone.
 - Conversations are kept as the provider's own messages, in `json` columns: `jsonb` would reorder the properties
   that say what kind of content follows.

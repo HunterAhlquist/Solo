@@ -152,6 +152,9 @@ import Testing
     var accepted: [String] = []
     var past: [AssistantConversation] = []
     var asked: [(UUID?, String, String?)] = []
+    var askedUnder: [String?] = []
+    var acceptsSlowly = false
+    private(set) var accepting: CheckedContinuation<Void, Never>?
     var steered: [String] = []
     var steeredTo: [UUID?] = []
     /// What opening an earlier chat waits for, by its title.
@@ -170,8 +173,9 @@ import Testing
     }
     func assistantAccept(_ notice: String) async throws {
         guard notice == self.notice?.id else { throw APIError(status: 409, title: "The notice changed") }
-        self.notice?.accepted = true
         accepted.append(notice)
+        if acceptsSlowly { await withCheckedContinuation { accepting = $0 } }
+        if notice == self.notice?.id { self.notice?.accepted = true }
     }
     func assistantConversations() async throws -> [AssistantConversation] {
         if unreachable { throw URLError(.notConnectedToInternet) }
@@ -194,14 +198,15 @@ import Testing
         steeredTo.append(answer)
         if steerFails { throw URLError(.badServerResponse) }
     }
-    func assistantAsk(_ conversation: UUID?, _ text: String, page: String?) -> AsyncThrowingStream<AssistantEvent, any Error> {
+    func assistantAsk(_ conversation: UUID?, _ text: String, page: String?, notice: String?) -> AsyncThrowingStream<AssistantEvent, any Error> {
         asked.append((conversation, text, page))
+        askedUnder.append(notice)
         return AsyncThrowingStream { telling.append($0) }
     }
 
     func tell(_ type: String, _ text: String? = nil) {
         var event = AssistantEvent(type: type, text: text)
-        if type == "started" { (event.conversationId, event.messageId) = (Self.conversation, Self.answer) }
+        if type == "started" { (event.conversationId, event.messageId, event.reminder) = (Self.conversation, Self.answer, notice?.reminder) }
         telling.last?.yield(event)
     }
     func hangUp(_ error: (any Error)? = nil) { telling.last?.finish(throwing: error) }
@@ -266,6 +271,63 @@ import Testing
         instance.hangUp(APIError(status: 428, title: "Not accepted yet"))
         await until { !chat.busy }
         #expect(chat.isDue && chat.draft == "What next?" && chat.turns.isEmpty && chat.refusal == nil)
+    }
+
+    /// Who the running answer goes to stays in view with it, and the next one's notice comes after.
+    @Test func aNewNoticeWaitsForTheAnswer() async {
+        instance.notice = AssistantNotice(id: "one", title: "Before you ask", points: ["An AI."], reminder: "Small.", accepted: true)
+        await chat.load(installed: true)
+        await ask("What next?")
+        #expect(instance.askedUnder == ["one"])
+        // Another model of the same provider's, which is known once it answers.
+        instance.notice?.reminder = "Large."
+        instance.tell("started")
+        await until { chat.notice?.reminder == "Large." }
+        instance.notice = AssistantNotice(id: "two", title: "Before you ask", points: ["An AI."], reminder: "Another's.", accepted: false)
+        await chat.load(installed: true)
+        #expect(chat.busy && !chat.isDue && chat.notice?.reminder == "Large.")
+        instance.tell("text", "This.")
+        instance.tell("done")
+        instance.hangUp()
+        await until { !chat.busy }
+        #expect(chat.isDue && chat.notice?.id == "two" && chat.turns.map(\.words) == ["What next?", "This."])
+    }
+
+    /// It was accepted on another device, but this one still says that somebody else answers.
+    @Test func aQuestionUnderAnOldNoticeComesBackWithTheNewOne() async {
+        instance.notice = AssistantNotice(id: "one", title: "Before you ask", points: ["An AI."], reminder: "Small.", accepted: true)
+        await chat.load(installed: true)
+        await ask("What next?")
+        instance.notice = AssistantNotice(id: "two", title: "Before you ask", points: ["An AI."], reminder: "Another's.", accepted: true)
+        instance.hangUp(APIError(status: 428, title: "The Assistant changed"))
+        await until { !chat.busy }
+        #expect(!chat.isDue && chat.notice?.reminder == "Another's." && chat.draft == "What next?" && chat.refusal != nil)
+    }
+
+    @Test func acceptingOneNoticeAcceptsNoOther() async {
+        instance.notice = AssistantNotice(id: "one", title: "Before you ask", points: ["An AI."], reminder: "Small.", accepted: false)
+        instance.acceptsSlowly = true
+        await chat.load(installed: true)
+        let accepting = Task { await chat.accept() }
+        await until { instance.accepting != nil }
+        instance.notice = AssistantNotice(id: "two", title: "Before you ask", points: ["An AI."], reminder: "Another's.", accepted: false)
+        await chat.load(installed: true)
+        instance.accepting?.resume()
+        await accepting.value
+        #expect(chat.isDue && chat.notice?.id == "two")
+    }
+
+    /// What was said before is one's own, and can be read without accepting anything.
+    @Test func anEarlierChatIsThereWhileTheNoticeIsDue() async {
+        instance.notice = AssistantNotice(id: "one", title: "Before you ask", points: ["An AI."], reminder: "Small.", accepted: false)
+        await chat.load(installed: true)
+        chat.open()
+        chat.remember()
+        await chat.recall(AssistantConversation(id: UUID(), title: "Before", lastMessageAt: .now))
+        #expect(chat.isDue && !chat.remembering && chat.turns.first?.words == "What next?")
+        chat.draft = "And then?"
+        chat.send()
+        #expect(!chat.busy && instance.asked.isEmpty)
     }
 
     @Test func aGreetingGoesWithTheFirstQuestion() async {

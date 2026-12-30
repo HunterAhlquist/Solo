@@ -37,7 +37,7 @@ public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISol
             return new AssistantStatusDto(false, 0, Tomorrow);
         }
 
-        var notice = AssistantNotice.For(settings!);
+        var notice = AssistantNotice.For(settings!, caller.UserId);
         return new AssistantStatusDto(true, await RemainingAsync(settings!, caller.UserId, ct), Tomorrow,
             new(notice.Id, notice.Title, notice.Points, notice.Reminder, await AcceptedAsync(notice, caller.UserId, ct)));
     }
@@ -54,7 +54,7 @@ public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISol
             return NotFound();
         }
 
-        if (AssistantNotice.For(settings).Id != request.Notice)
+        if (AssistantNotice.For(settings, caller.UserId).Id != request.Notice)
         {
             return Problem(statusCode: 409, title: "The notice changed", detail: "This has changed since you opened it. Read it again.");
         }
@@ -144,11 +144,19 @@ public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISol
 
         // The same settings as it is then asked with, so that nothing goes to anyone who wasn't named.
         var settings = (await SettingsAsync(ct))!;
-        if (!await AcceptedAsync(AssistantNotice.For(settings), caller.UserId, ct))
+        var notice = AssistantNotice.For(settings, caller.UserId);
+        if (!await AcceptedAsync(notice, caller.UserId, ct))
         {
             // Shown by an app from before there was a notice, which can't ask for it.
             return Problem(statusCode: 428, title: "Not accepted yet",
                 detail: "Before you ask, you have to accept who your questions are sent to. If Solo doesn't show you that, reload the page or update the app.");
+        }
+
+        if (request.Notice is not null && request.Notice != notice.Id)
+        {
+            // They have accepted this one too, but somewhere else or before, and the app says another gets it.
+            return Problem(statusCode: 428, title: "The Assistant changed",
+                detail: "Your questions go somewhere else now than when you opened this. Read the line below the chat, then ask again.");
         }
 
         if (await RemainingAsync(settings, caller.UserId, ct) <= 0)
@@ -268,10 +276,11 @@ public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISol
         IsPerson() && keys.Configured(await SettingsAsync(ct)) ? await CallerAsync(ct) : null;
 
     /// <summary>
-    /// Signed in themselves, or in a page the native app shows with a stand-in for its session. Neither a
-    /// token nor a background credential has either type.
+    /// Signed in themselves. Neither a token nor a background credential has either type, and nor has the
+    /// stand-in for a session that the native app gives the pages it shows: the chat isn't on those, and
+    /// something else that is there mustn't accept or ask in their name.
     /// </summary>
-    private bool IsPerson() => User.Identity?.AuthenticationType is "SoloOidc" or "SoloSession" or "SoloHosted";
+    private bool IsPerson() => User.Identity?.AuthenticationType is "SoloOidc" or "SoloSession";
 
     private async Task<ExtensionCaller?> CallerAsync(CancellationToken ct) =>
         await query.CallerAsync(ct) is { } caller && caller.UserId != Guid.Empty ? caller : null;

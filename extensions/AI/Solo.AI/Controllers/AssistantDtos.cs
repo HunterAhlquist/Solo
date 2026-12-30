@@ -25,10 +25,15 @@ public sealed record AssistantConversationDetailDto(Guid Id, string Title, IRead
 
 /// <param name="ConversationId">Null to begin one.</param>
 /// <param name="Page">The page the question is asked from, as its path in the app.</param>
+/// <param name="Notice">
+/// The one the app has in view, by its id. When it is no longer the one that holds, the question isn't asked:
+/// the app says it goes to somebody it doesn't. Null from an app that doesn't say.
+/// </param>
 public sealed record AskAssistantRequest(
     Guid? ConversationId,
     [Required, StringLength(20_000, MinimumLength = 1)] string Text,
-    [StringLength(500)] string? Page);
+    [StringLength(500)] string? Page,
+    [StringLength(64)] string? Notice = null);
 
 /// <param name="MessageId">
 /// The answer it is for, as <c>started</c> named it. One that comes in late is then refused, and not added
