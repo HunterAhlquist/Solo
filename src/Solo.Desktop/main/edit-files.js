@@ -230,7 +230,7 @@ class FileEdits {
     async beside(instanceId, id, name, use) {
         const edit = this.of(instanceId, id);
         if (typeof name !== 'string' || name !== path.basename(name) || !LAYERED.includes(typeOf(name))
-            || !fs.existsSync(path.join(this.folder(edit), name))) {
+            || !isRegularFile(path.join(this.folder(edit), name))) {
             throw new Error('That file is no longer there.');
         }
         edit.ignored.push(use ? edit.name : name);
@@ -275,14 +275,18 @@ class FileEdits {
     // is open, and one of them can be hundreds of megabytes.
     async hashOf(edit, name) {
         const file = path.join(this.folder(edit), name);
-        const now = await fs.promises.stat(file);
+        const now = await fs.promises.lstat(file);
+        if (!now.isFile()) {
+            throw new Error('Not a regular file.');
+        }
         const read = edit.read?.get(name);
         if (read && same(read.now, now)) {
             return read.hash;
         }
         const hashed = await hash(file);
         // Saved while it was read, it may be neither what it was nor what it is.
-        if (same(now, await fs.promises.stat(file))) {
+        const after = await fs.promises.lstat(file);
+        if (after.isFile() && same(now, after)) {
             (edit.read ??= new Map()).set(name, { now, hash: hashed });
         }
         return hashed;
@@ -381,7 +385,7 @@ class FileEdits {
         let now = null;
         edit.busy = false;
         try {
-            now = await fs.promises.stat(file);
+            now = await fs.promises.lstat(file);
             edit.busy = !now.isFile() || now.size === 0;
         } catch (error) {
             edit.busy = error.code !== 'ENOENT' || !gone(this.folder(edit));
@@ -511,7 +515,14 @@ class FileEdits {
 }
 
 const told = edit => edit.taken ? { hash: edit.taken.hash, size: edit.taken.size } : null;
-const stat = file => fs.promises.stat(file).then(found => found.isFile() ? found : null, () => null);
+const stat = file => fs.promises.lstat(file).then(found => found.isFile() ? found : null, () => null);
+const isRegularFile = file => {
+    try {
+        return fs.lstatSync(file).isFile();
+    } catch {
+        return false;
+    }
+};
 // The change time as well: a program can put a file's own time back after writing it, and not that one.
 const same = (first, second) => first.size === second.size && first.mtimeMs === second.mtimeMs && first.ctimeMs === second.ctimeMs && first.ino === second.ino;
 const typeOf = name => path.extname(name).slice(1).toLowerCase();
@@ -539,7 +550,8 @@ function gone(folder) {
 // Files an artist may have put there themselves, as opposed to what apps and systems leave about.
 function others(folder, name) {
     return (entries(folder) ?? []).filter(file => file !== name && !file.startsWith('.') && !file.endsWith('~')
-        && !['thumbs.db', 'desktop.ini'].includes(file.toLowerCase()));
+        && !['thumbs.db', 'desktop.ini'].includes(file.toLowerCase())
+        && isRegularFile(path.join(folder, file)));
 }
 
 async function hash(file) {

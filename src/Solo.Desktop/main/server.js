@@ -78,13 +78,48 @@ function shouldProxy(url) {
     return PROXY_PREFIXES.some(p => pathname.startsWith(p)) || PROXY_EXACT.includes(pathname);
 }
 
-// Only the app itself may talk to this server. A remote page can reach
-// 127.0.0.1 via DNS rebinding, but then the Host header carries the
-// attacker's domain. Checked on the request path and the upgrade path
-// alike: a WebSocket to the proxy is as much a way in as a fetch.
-function isLocalHost(headers) {
-    const host = (headers.host ?? '').toLowerCase();
-    return host.startsWith('localhost:') || host.startsWith('127.0.0.1:');
+// Only the app's own local origin may talk to this server.
+// 1. Host must be localhost:<port> or 127.0.0.1:<port> matching the bound port
+//    (blocks DNS rebinding where Host carries the attacker's domain).
+// 2. Sec-Fetch-Site, when sent by a browser, must be 'same-origin' or 'none'
+//    (blocks cross-site pages and other local ports, which send 'cross-site' or 'same-site').
+// 3. Origin, when sent (CORS fetches, POST/PUT/DELETE, WebSocket upgrades),
+//    must be http://localhost:<port> or http://127.0.0.1:<port> on this port.
+function isLocalRequest(headers, boundPort) {
+    const hostMatch = /^(localhost|127\.0\.0\.1):(\d+)$/i.exec(headers.host ?? '');
+    if (!hostMatch) {
+        return false;
+    }
+
+    const hostPort = Number(hostMatch[2]);
+    if (Number.isInteger(boundPort) && boundPort > 0 && hostPort !== boundPort) {
+        return false;
+    }
+
+    const fetchSite = headers['sec-fetch-site'];
+    if (typeof fetchSite === 'string') {
+        const normalizedSite = fetchSite.toLowerCase();
+        if (normalizedSite !== 'same-origin' && normalizedSite !== 'none') {
+            return false;
+        }
+    }
+
+    const originHeader = headers.origin;
+    if (typeof originHeader === 'string') {
+        let origin;
+        try {
+            origin = new URL(originHeader);
+        } catch {
+            return false;
+        }
+
+        const validOriginHost = origin.hostname === 'localhost' || origin.hostname === '127.0.0.1';
+        if (origin.protocol !== 'http:' || !validOriginHost || Number(origin.port) !== hostPort) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 function createSoloServer({ clientDir, getTarget }) {
@@ -116,8 +151,13 @@ function createSoloServer({ clientDir, getTarget }) {
         }
     });
 
+    const boundPort = () => {
+        const address = server.address();
+        return address && typeof address === 'object' ? address.port : 0;
+    };
+
     const server = http.createServer((req, res) => {
-        if (!isLocalHost(req.headers)) {
+        if (!isLocalRequest(req.headers, boundPort())) {
             res.writeHead(403).end();
             return;
         }
@@ -145,7 +185,7 @@ function createSoloServer({ clientDir, getTarget }) {
         socket.once('error', () => socket.destroy());
 
         const target = getTarget();
-        if (!target || !shouldProxy(req.url) || !isLocalHost(req.headers)) {
+        if (!target || !shouldProxy(req.url) || !isLocalRequest(req.headers, boundPort())) {
             socket.destroy();
             return;
         }

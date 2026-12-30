@@ -49,6 +49,8 @@ const desktop = new DesktopAuth({
         const callbackBase = `http://127.0.0.1:${startRequest.loopbackPort}/desktop-auth/callback`;
         const unrelated = await fetch(`${callbackBase}?code=${authorizationCode}&state=wrong`);
         assert.equal(unrelated.status, 404, 'The listener accepted a callback for another flow.');
+        assert.equal(unrelated.headers.get('x-content-type-options'), 'nosniff');
+        assert.match(unrelated.headers.get('content-security-policy') ?? '', /default-src 'none'/);
 
         const callback = await fetch(`${callbackBase}?code=${authorizationCode}&state=${state}`);
         assert.equal(callback.status, 200);

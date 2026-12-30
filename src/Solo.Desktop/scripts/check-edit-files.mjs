@@ -119,9 +119,14 @@ try {
     // Out of reach, as Windows says of a file another program holds: that is no word on what is in it.
     const opened = async () => { const edit = (await edits.list('one')).find(edit => edit.id === boss.id); return [edit.changed?.hash, edit.busy]; };
     const reach = async (code, check) => {
-        const { stat } = fs.promises;
-        fs.promises.stat = async (file, ...rest) => { if (file === boss.file) throw Object.assign(new Error(code), { code }); return stat(file, ...rest); };
-        try { await check(); } finally { fs.promises.stat = stat; }
+        const { stat, lstat } = fs.promises;
+        const failIfBoss = fallback => async (file, ...rest) => {
+            if (file === boss.file) throw Object.assign(new Error(code), { code });
+            return fallback(file, ...rest);
+        };
+        fs.promises.stat = failIfBoss(stat);
+        fs.promises.lstat = failIfBoss(lstat);
+        try { await check(); } finally { fs.promises.stat = stat; fs.promises.lstat = lstat; }
     };
     await reach('EBUSY', async () => {
         assert.deepEqual(await opened(), [hash('sixth version'), true], 'The copy taken before is not forgotten');
@@ -179,6 +184,28 @@ try {
     await wait(50);
     events = [];
     await assert.rejects(edits.beside('one', boss.id, '../edits.json', true));
+
+    // Symlinks placed inside an edit folder are never followed, offered as beside files, or copied.
+    const outsideSecret = path.join(root, 'outside-secret.txt');
+    fs.writeFileSync(outsideSecret, 'top-secret-outside-file');
+    const besideLink = path.join(folder, 'Symlink.af');
+    fs.symlinkSync(outsideSecret, besideLink);
+    await assert.rejects(edits.beside('one', boss.id, 'Symlink.af', true));
+    assert.ok(!(await edits.list('one')).find(edit => edit.id === boss.id).beside.includes('Symlink.af'));
+    fs.rmSync(besideLink);
+
+    const savedOriginal = fs.readFileSync(boss.file);
+    fs.rmSync(boss.file);
+    fs.symlinkSync(outsideSecret, boss.file);
+    await wait(200);
+    const afterSymlink = (await edits.list('one')).find(edit => edit.id === boss.id);
+    assert.equal(afterSymlink.busy, true, 'A symlink replacing the edited file is refused rather than copied');
+    assert.notEqual(afterSymlink.changed?.hash, hash('top-secret-outside-file'));
+    fs.rmSync(boss.file);
+    fs.writeFileSync(boss.file, savedOriginal);
+    await wait(200);
+    events = [];
+
     await edits.beside('one', boss.id, 'Boss.af', true);
     change = await next();
     assert.deepEqual([change.name, change.changed.hash], ['Boss.af', hash('affinity')]);

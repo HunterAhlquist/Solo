@@ -278,7 +278,18 @@ function listen(server) {
     });
 }
 
+function escapeHtml(text) {
+    return String(text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 function sendPage(response, status, title, message) {
+    const safeTitle = escapeHtml(title);
+    const safeMessage = escapeHtml(message);
     response.writeHead(status, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
@@ -286,9 +297,9 @@ function sendPage(response, status, title, message) {
         'Referrer-Policy': 'no-referrer',
         'X-Content-Type-Options': 'nosniff',
     });
-    response.end(`<!doctype html><meta charset="utf-8"><title>${title}</title>` +
+    response.end(`<!doctype html><meta charset="utf-8"><title>${safeTitle}</title>` +
         '<style>body{font:16px system-ui;margin:4rem;max-width:36rem}h1{font-size:1.5rem}</style>' +
-        `<h1>${title}</h1><p>${message}</p>`);
+        `<h1>${safeTitle}</h1><p>${safeMessage}</p>`);
 }
 
 function pkceChallenge(verifier) {
