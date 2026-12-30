@@ -136,7 +136,19 @@ public sealed class UpdateCheckerTests
             new UpdateOptions { ManifestUrl = "https://mirror.invalid/release-manifest.json" }
                 .ManifestUrlFor("1.21.0-mobile.3"));
 
-    /// <summary>Serves one feed for any URL; the point here is the comparison, not resolution.</summary>
+    [Fact]
+    public async Task Refuses_oversized_manifests_without_a_content_length()
+    {
+        var feed = new ReleaseFeed { Release = new() { Tag = new string('a', 2 * 1024 * 1024) } };
+        var client = new ReleaseFeedClient(new StubFactory(feed), Options.Create(new UpdateOptions()),
+            TimeProvider.System, NullLogger<ReleaseFeedClient>.Instance);
+
+        var result = await client.GetAsync("https://host.invalid/manifest.json", false, CancellationToken.None);
+
+        Assert.Null(result.Feed);
+        Assert.NotNull(result.Error);
+    }
+
     private sealed class StubFactory(ReleaseFeed feed) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) =>

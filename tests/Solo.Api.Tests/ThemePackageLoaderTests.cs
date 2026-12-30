@@ -83,6 +83,9 @@ public class ThemePackageLoaderTests : IDisposable
     [InlineData("../escape.css")]
     [InlineData("content/../../escape.css")]
     [InlineData("/etc/passwd.css")]
+    [InlineData("/content/theme.css")]
+    [InlineData(@"\content\theme.css")]
+    [InlineData("content/unsafe\n/theme.css")]
     [InlineData("..\\escape.css")]
     public void Entries_that_escape_the_package_are_refused(string entryName)
     {
@@ -92,6 +95,15 @@ public class ThemePackageLoaderTests : IDisposable
 
         var error = Assert.Throws<ThemePackageException>(() => ThemePackageLoader.LoadZip(path));
         Assert.Contains("unsafe path", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Case_and_separator_aliases_cannot_replace_an_existing_asset()
+    {
+        var path = WriteZip(("theme.json", Encoding.UTF8.GetBytes(MinimalManifest)),
+            ("content/theme.css", [1]), (@"content\THEME.css", [2]));
+        var error = Assert.Throws<ThemePackageException>(() => ThemePackageLoader.LoadZip(path));
+        Assert.Contains("Duplicate package path", error.Message);
     }
 
     [Fact]

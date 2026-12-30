@@ -38,8 +38,6 @@ public sealed class ExtensionRegistry(SoloDbContext db, ILogger<ExtensionRegistr
 
             row.SchemaName = package.Manifest.Schema;
             row.DisplayName = package.Manifest.Name;
-            row.LastSeenVersion = package.Manifest.Version;
-            row.LastLoadedAt = now;
 
             if (state.IsDisabled(package.Id, out var reason))
             {
@@ -48,6 +46,9 @@ public sealed class ExtensionRegistry(SoloDbContext db, ILogger<ExtensionRegistr
             }
             else
             {
+                // Recording a rejected version would let it pass the next startup's downgrade check.
+                row.LastSeenVersion = package.Manifest.Version;
+                row.LastLoadedAt = now;
                 row.State = ExtensionRegistrationState.Loaded;
                 row.FailureReason = null;
             }
@@ -72,23 +73,31 @@ public sealed class ExtensionRegistry(SoloDbContext db, ILogger<ExtensionRegistr
     /// </remarks>
     public async Task<string?> CheckDowngradeAsync(ExtensionPackage package, CancellationToken ct = default)
     {
-        var row = await db.ExtensionRegistrations.AsNoTracking()
-            .FirstOrDefaultAsync(r => r.ExtensionId == package.Id, ct);
-        if (row?.LastSeenVersion is null)
+        var seen = await db.ExtensionRegistrations
+            .Where(r => r.ExtensionId == package.Id)
+            .Select(r => r.LastSeenVersion)
+            .FirstOrDefaultAsync(ct);
+        if (seen is null)
         {
             return null;
         }
 
-        if (!Version.TryParse(row.LastSeenVersion, out var seen) ||
-            !Version.TryParse(package.Manifest.Version, out var offered))
-        {
-            return null;
-        }
-
-        return offered < seen
+        var offered = package.Manifest.Version;
+        return IsDowngrade(seen, offered)
             ? $"Package is version {offered} but this database was last migrated by {seen}. " +
               $"Install {seen} or newer, or purge the extension's data first."
             : null;
+    }
+
+    private static bool IsDowngrade(string seen, string offered)
+    {
+        // Retain the registry's support for four-part assembly versions.
+        if (Version.TryParse(seen, out var previous) && Version.TryParse(offered, out var next))
+        {
+            return next < previous;
+        }
+
+        return SemanticVersion.IsNewer(seen, offered);
     }
 
     public Task<List<ExtensionRegistration>> ListAsync(CancellationToken ct = default) =>
@@ -109,6 +118,12 @@ public sealed class ExtensionRegistry(SoloDbContext db, ILogger<ExtensionRegistr
     {
         if (!string.IsNullOrWhiteSpace(registration.SchemaName))
         {
+            if (!ExtensionPackageLoader.IsValidId(registration.ExtensionId))
+            {
+                throw new InvalidOperationException(
+                    $"Registered extension id '{registration.ExtensionId}' is invalid. Refusing to drop its schema.");
+            }
+
             // Re-derive and compare the schema so a stored value cannot target
             // core or another extension.
             var schema = ExtensionPackageLoader.ExpectedSchema(registration.ExtensionId);

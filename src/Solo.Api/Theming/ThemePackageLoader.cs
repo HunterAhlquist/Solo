@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Solo.Extensions;
 using Solo.Shared.Dtos;
 
 namespace Solo.Api.Theming;
@@ -132,7 +133,10 @@ public static partial class ThemePackageLoader
                     $"Archive expands to more than {MaxTotalBytes / 1024 / 1024} MB.");
             }
 
-            files[relative] = ReadEntry(entry, relative);
+            if (!files.TryAdd(relative, ReadEntry(entry, relative)))
+            {
+                throw new ThemePackageException($"Duplicate package path '{relative}'.");
+            }
         }
 
         return Build(files, source: Path.GetFileName(path), isBuiltIn: false);
@@ -165,7 +169,10 @@ public static partial class ThemePackageLoader
                 throw new ThemePackageException($"Theme directory '{root}' exceeds the package size limits.");
             }
 
-            files[relative] = File.ReadAllBytes(file);
+            if (!files.TryAdd(relative, File.ReadAllBytes(file)))
+            {
+                throw new ThemePackageException($"Duplicate package path '{relative}'.");
+            }
         }
 
         return Build(files, source: isBuiltIn ? "built-in" : Path.GetFileName(root), isBuiltIn);
@@ -206,31 +213,11 @@ public static partial class ThemePackageLoader
     /// </summary>
     private static string? NormalizeEntryPath(string raw)
     {
-        var path = raw.Replace('\\', '/').TrimStart('/');
-        if (path.Length == 0 || Path.IsPathRooted(path) || path.Contains(':'))
-        {
-            return null;
-        }
-
-        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length == 0 || segments.Any(s => s is "." or ".."))
-        {
-            return null;
-        }
-
-        path = string.Join('/', segments);
-
-        // Content paths are emitted into URLs and, for fonts, into a generated
-        // url() in CSS. Restricting them to characters that need no escaping in
-        // either means neither emitter has to think about quoting. It rules out
-        // spaces in filenames, which is no loss for a web asset.
-        if (!SafePathCharacters().IsMatch(path))
-        {
-            return null;
-        }
+        var path = PackagePath.Normalize(raw);
+        if (path is null) return null;
 
         // Editor and OS litter that would otherwise fail the extension check.
-        if (segments.Any(s => s.StartsWith('.')) || path.Contains("__MACOSX", StringComparison.Ordinal))
+        if (path.Split('/').Any(s => s.StartsWith('.')) || path.Contains("__MACOSX", StringComparison.Ordinal))
         {
             return null;
         }
@@ -611,10 +598,6 @@ public static partial class ThemePackageLoader
     // CSS generics; a leading hyphen covers -apple-system.
     [GeneratedRegex(@"^[a-zA-Z0-9][a-zA-Z0-9 -]{0,62}$|^-[a-zA-Z][a-zA-Z0-9 -]{0,62}$")]
     private static partial Regex FontFamilyName();
-
-    // Safe in a URL path and inside a CSS url('...') without escaping.
-    [GeneratedRegex(@"^[A-Za-z0-9._/-]+$")]
-    private static partial Regex SafePathCharacters();
 
     // A keyword, one weight, or a variable-font range ("100 900").
     [GeneratedRegex(@"^(normal|bold|[1-9]00|1000)( ([1-9]00|1000))?$")]

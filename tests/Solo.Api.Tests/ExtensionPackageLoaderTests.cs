@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json.Nodes;
 using Solo.Extensions;
 using Solo.Shared.Extensibility;
 using Xunit;
@@ -101,6 +102,71 @@ public sealed class ExtensionPackageLoaderTests : IDisposable
         Assert.Contains("unsafe path", error.Message);
     }
 
+    [Theory]
+    [InlineData("/server/Thing.dll")]
+    [InlineData(@"\server\Thing.dll")]
+    [InlineData("server/Thing.dll\n")]
+    [InlineData("server//thing.dll")]
+    [InlineData("EXTENSION.JSON")]
+    public void Rejects_absolute_unsafe_or_duplicate_paths(string entry)
+    {
+        var path = Zip(("extension.json", Manifest()), ("server/Thing.dll", [1]), (entry, [2]));
+        Assert.Throws<ExtensionPackageException>(() => ExtensionPackageLoader.LoadZip(path));
+    }
+
+    [Theory]
+    [InlineData("//other.example/page")]
+    [InlineData(@"/\other.example/page")]
+    [InlineData("/\t/other.example/page")]
+    public void Navigation_stays_on_the_client(string route)
+    {
+        var manifest = JsonNode.Parse(Manifest())!;
+        manifest["nav"] = new JsonArray(new JsonObject { ["route"] = route, ["label"] = "Page" });
+        var path = Zip(("extension.json", Encoding.UTF8.GetBytes(manifest.ToJsonString())), ("server/Thing.dll", [1]));
+        Assert.Throws<ExtensionPackageException>(() => ExtensionPackageLoader.LoadZip(path));
+    }
+
+    [Theory]
+    [InlineData("name", 201)]
+    [InlineData("version", 33)]
+    [InlineData("schema", 65)]
+    public void Oversized_registry_fields_are_rejected_at_load_time(string field, int length)
+    {
+        var manifest = JsonNode.Parse(Manifest())!;
+        manifest[field] = new string('a', length);
+        var path = Zip(("extension.json", Encoding.UTF8.GetBytes(manifest.ToJsonString())), ("server/Thing.dll", [1]));
+        var error = Assert.Throws<ExtensionPackageException>(() => ExtensionPackageLoader.LoadZip(path));
+        Assert.Contains("registry limits", error.Message);
+    }
+
+    [Fact]
+    public void Rejects_a_trailing_newline_in_the_extension_id()
+    {
+        var path = Zip(("extension.json", Manifest(@"roadmap\n", @"ext_roadmap\n")), ("server/Thing.dll", [1]));
+        Assert.Throws<ExtensionPackageException>(() => ExtensionPackageLoader.LoadZip(path));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("../1.0.0")]
+    [InlineData("1.0.0/evil")]
+    [InlineData("1.0..0")]
+    [InlineData("1.0.0\n2.0.0")]
+    public void RejectsAnInvalidVersion(string version)
+    {
+        var path = Zip(("extension.json", Manifest(version: version)), ("server/Thing.dll", "MZ"u8.ToArray()));
+        Assert.Throws<ExtensionPackageException>(() => ExtensionPackageLoader.LoadZip(path));
+    }
+
+    [Fact]
+    public void RejectsACorruptZipArchive()
+    {
+        Directory.CreateDirectory(_root);
+        var path = Path.Combine(_root, "corrupt.zip");
+        File.WriteAllText(path, "not a zip file");
+        Assert.Throws<ExtensionPackageException>(() => ExtensionPackageLoader.LoadZip(path));
+    }
+
     [Fact]
     public void RejectsAManifestNamingAnAssemblyThatIsNotInThePackage()
     {
@@ -117,12 +183,12 @@ public sealed class ExtensionPackageLoaderTests : IDisposable
     }
 
     private static byte[] Manifest(
-        string id = "roadmap", string? schema = "ext_roadmap", string hooks = "") =>
+        string id = "roadmap", string? schema = "ext_roadmap", string hooks = "", string version = "1.0.0") =>
         Encoding.UTF8.GetBytes($$"""
         {
           "id": "{{id}}",
           "name": "Roadmap",
-          "version": "1.0.0",
+          "version": "{{version}}",
           "soloApiVersion": ">=1.0 <2.0",
           "server": "server/Thing.dll",
           "schema": "{{schema}}",
