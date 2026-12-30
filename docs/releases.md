@@ -104,18 +104,26 @@ compared with the entry it replaces:
 By then the image has been pushed, so a release that failed there would be
 half made. The last case is therefore also asked before anything is built:
 `build/extension-versions.mjs` runs in the first job of every run, the one all
-the others wait for, and compares each extension's `extension.json` with the one
-at the previous release's tag, matched by id so that a renamed folder is still
-the same extension. A lowered version fails a pull request before it reaches
-`main`, and a tag that has one anyway publishes nothing. It reads the tag where
-the release job reads the published manifest; the two say the same thing,
-because `extension.json` is an input to its own package and a release that
-changed it republished it. The check at assembly stays for a manifest that says
-otherwise.
+the others wait for.
+
+- On every run, pull requests included, it compares each extension's
+  `extension.json` with the one at the previous release's tag, matched by id so
+  that a renamed folder is still the same extension. That needs nothing but the
+  checkout, and it stops a lowered version before it reaches `main`.
+- On a tag it also fetches the manifest the release will be merged over, with
+  the script the release job uses (`build/release-baseline.sh`), and makes that
+  job's comparison with that job's function, over the extensions the tag
+  rebuilds. The tag and what was published from it should agree, since
+  `extension.json` is an input to its own package; this is for when they don't,
+  so that what passes the first job is what assembly would pass.
+
+A tag that fails either publishes nothing. The check at assembly stays where it
+was, now with nothing left for it to find.
 
 Refusing a tag in the first job only works while the workflow keeps its shape,
-so that is [linted](../build/test-release-first-job.sh): the check is a step of
-that job, every other job needs it, and the release job, which runs under
+so that is [linted](../build/test-release-first-job.sh): the check and the
+fetch before it are steps of that job, with the check handed what was fetched,
+every other job needs it, and the release job, which runs under
 `always()` to get past a skipped image job, asks for that job's result by name
 and not only for its outputs.
 

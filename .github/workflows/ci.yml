@@ -101,11 +101,35 @@ jobs:
       # leave a release half made. Asked here, in the job every other job waits
       # for, a tag with this fault publishes nothing; and asked on pull
       # requests, the fault does not reach main to be tagged.
+      #
+      # A pull request is compared with the manifests at the previous tag,
+      # which needs nothing but the checkout. A tag is compared as well with
+      # the manifest its release will be merged over, found the way the release
+      # job finds it, so that what passes here is what that job would pass.
+      - name: Find the manifest this release would replace
+        id: replaced
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ steps.diff.outputs.previous }}
+        run: |
+          set -euo pipefail
+          path=$(bash build/release-baseline.sh "$GITHUB_REF_NAME" "$PREVIOUS" "$RUNNER_TEMP/replaced")
+          echo "path=${path}" >> "$GITHUB_OUTPUT"
+
       - name: Check that no extension's version went down
         env:
           PREVIOUS: ${{ steps.diff.outputs.previous }}
           EXTENSIONS: ${{ steps.diff.outputs.extensions }}
-        run: node build/extension-versions.mjs "$PREVIOUS" "$EXTENSIONS"
+          REBUILT: ${{ steps.diff.outputs.changed_extensions }}
+          REPLACED: ${{ steps.replaced.outputs.path }}
+        run: |
+          set -euo pipefail
+          args=("$PREVIOUS" "$EXTENSIONS")
+          if [ -n "$REPLACED" ]; then
+            args+=(--baseline "$REPLACED" --tag "$GITHUB_REF_NAME" --rebuilt "$REBUILT")
+          fi
+          node build/extension-versions.mjs "${args[@]}"
 
   build-test:
     needs: changes
