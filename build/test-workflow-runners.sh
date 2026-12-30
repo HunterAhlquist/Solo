@@ -20,16 +20,22 @@
 #   * "by a tag or by hand" is `workflow_dispatch`, and a `push` that names
 #     tags and no branches. Any other trigger starts by itself: a pull request,
 #     a schedule, another workflow finishing, and whatever is added next.
-#   * "free" is a standard Linux or Windows label, written out, or a
-#     `${{ matrix.<key> }}` whose every value in that job's matrix is one. A
-#     Mac, a larger runner, a self-hosted one, a runner group, a label that
-#     comes from an input or a variable, and a job that hands itself to another
+#   * "free" is one of the standard Linux and Windows labels listed below,
+#     written out, or a `${{ matrix.<key> }}` whose every value in that job's
+#     matrix is one. A Mac, a larger runner, a self-hosted one, a runner group,
+#     a label that comes from an input or a variable, a label that only looks
+#     like one of the standard ones, and a job that hands itself to another
 #     workflow are all taken to be charged for, since nothing here shows they
-#     are not. A new label has to be shown free by being added below.
+#     are not. A new label is shown free by being added to the list.
 #
 # The workflows are read with a YAML parser (Ruby's, which the runners and a
 # Mac both have), not by matching lines: a rule about `runs-on:` that only
-# knows one way of writing it passes the others.
+# knows one way of writing it passes the others. They are read from the
+# parser's tree and not from the values it would build, because those lose
+# what matters here: a key written twice keeps only its second value, and
+# `on` becomes the boolean, the same key as a `true:` beside it. So a key
+# written twice is a workflow that could not be read, every scalar is its
+# text, and a merge key, which Actions does not read either, is refused.
 #
 #   test-workflow-runners.sh             lints .github/workflows, then shows
 #                                        that the lint notices the rule broken
@@ -45,8 +51,42 @@ fi
 # Exits 2 when a file could not be read as a workflow at all.
 lint() {
     ruby -ryaml -e '
-        FREE = /\A(ubuntu|windows)-(latest|\d+(\.\d+)?)\z/
+        FREE = %w[ubuntu-latest ubuntu-24.04 ubuntu-22.04 windows-latest windows-2025 windows-2022].freeze
         MATRIX = /\A\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}\z/
+
+        class Unreadable < StandardError; end
+
+        # The tree as text, lists and maps: no value is turned into a number or
+        # a boolean, an empty or null scalar is nil, and a map says so when a
+        # key is written twice.
+        def plain(node, anchors)
+          value =
+            case node
+            when Psych::Nodes::Alias
+              raise Unreadable, "an alias to nothing" unless anchors.key?(node.anchor)
+              return anchors[node.anchor]
+            when Psych::Nodes::Scalar
+              node.plain && node.value =~ /\A(~|null|Null|NULL|)\z/ ? nil : node.value
+            when Psych::Nodes::Sequence
+              node.children.map { |child| plain(child, anchors) }
+            when Psych::Nodes::Mapping
+              node.children.each_slice(2).each_with_object({}) do |(key, child), map|
+                raise Unreadable, "a key that is not text" unless key.is_a?(Psych::Nodes::Scalar)
+                raise Unreadable, "a merge key (<<)" if key.value == "<<"
+                raise Unreadable, "the key #{key.value} written twice" if map.key?(key.value)
+                map[key.value] = plain(child, anchors)
+              end
+            else
+              raise Unreadable, "something that is not a value"
+            end
+          anchors[node.anchor] = value if node.anchor
+          value
+        end
+
+        def filled?(list)
+          items = list.is_a?(Array) ? list : [list]
+          !items.empty? && items.all? { |item| item.is_a?(String) && !item.empty? }
+        end
 
         # Why a workflow starts by itself, as a list of words; empty when every
         # way it starts is a tag or somebody asking.
@@ -54,18 +94,20 @@ lint() {
           triggers =
             case on
             when String then { on => nil }
-            when Array then on.map { |name| [name.to_s, nil] }.to_h
+            when Array then on.map { |name| [name, nil] }.to_h
             when Hash then on
-            else return ["no triggers that could be read"]
+            else {}
             end
+          raise Unreadable, "no triggers" if triggers.empty? || !triggers.keys.all? { |name| name.is_a?(String) }
           triggers.map do |name, filter|
-            case name.to_s
+            case name
             when "workflow_dispatch" then nil
             when "push"
-              tags = filter.is_a?(Hash) && (filter.key?("tags") || filter.key?("tags-ignore"))
-              branches = filter.is_a?(Hash) && (filter.key?("branches") || filter.key?("branches-ignore"))
-              tags && !branches ? nil : "push to a branch"
-            else name.to_s
+              filter = {} unless filter.is_a?(Hash)
+              tags = %w[tags tags-ignore].select { |key| filter.key?(key) }
+              branches = %w[branches branches-ignore].any? { |key| filter.key?(key) }
+              !tags.empty? && tags.all? { |key| filled?(filter[key]) } && !branches ? nil : "push to a branch"
+            else name
             end
           end.compact
         end
@@ -84,17 +126,21 @@ lint() {
           return ["#{name}: no runs-on"] if labels.empty?
           labels.flat_map do |label|
             next ["#{name}: a label that is not text"] unless label.is_a?(String)
-            next [] if label =~ FREE
+            next [] if FREE.include?(label)
             key = label[MATRIX, 1]
             next ["#{name}: #{label}"] unless key
-            matrix = job.dig("strategy", "matrix")
+            matrix = job["strategy"].is_a?(Hash) ? job["strategy"]["matrix"] : nil
             next ["#{name}: #{label}, from a matrix that is not written out"] unless matrix.is_a?(Hash)
-            values = Array(matrix[key])
+            listed = matrix[key]
+            next ["#{name}: #{label}, from a matrix value that is not a list"] unless listed.nil? || listed.is_a?(Array)
             includes = matrix["include"]
             next ["#{name}: #{label}, from a matrix include that is not written out"] unless includes.nil? || includes.is_a?(Array)
-            values += Array(includes).map { |row| row.is_a?(Hash) ? row[key] : :unreadable }.compact
+            values = Array(listed)
+            Array(includes).each do |row|
+              values << (row.is_a?(Hash) ? row[key] : :unreadable) unless row.is_a?(Hash) && !row.key?(key)
+            end
             next ["#{name}: #{label}, which the matrix gives no value"] if values.empty?
-            values.reject { |value| value.is_a?(String) && value =~ FREE }
+            values.reject { |value| FREE.include?(value) }
                   .map { |value| "#{name}: #{value.is_a?(String) ? value : "a matrix value that is not text"}" }
           end
         end
@@ -103,21 +149,18 @@ lint() {
         ARGV.each do |path|
           file = File.basename(path)
           begin
-            doc = YAML.safe_load(File.read(path), aliases: true)
-          rescue StandardError => error
-            puts "#{file}: is not YAML that could be read (#{error.message.lines.first.strip})."
+            documents = Psych.parse_stream(File.read(path)).children
+            raise Unreadable, "#{documents.size} documents" unless documents.size == 1
+            doc = plain(documents[0].children[0], {})
+            raise Unreadable, "no map at the top" unless doc.is_a?(Hash)
+            raise Unreadable, "no jobs" unless doc["jobs"].is_a?(Hash) && !doc["jobs"].empty?
+            starts = unasked(doc["on"])
+          rescue Unreadable, Psych::Exception => error
+            puts "#{file}: could not be read as a workflow: #{error.message.lines.first.strip}."
             unreadable = true
             next
           end
-          unless doc.is_a?(Hash) && doc["jobs"].is_a?(Hash) && !doc["jobs"].empty?
-            puts "#{file}: has no jobs that could be read."
-            unreadable = true
-            next
-          end
-          # YAML 1.1 reads a bare `on` as the boolean, which is the key here.
-          on = doc.key?("on") ? doc["on"] : doc[true]
-          starts = unasked(on)
-          asks = doc["jobs"].flat_map { |name, job| charged(name.to_s, job) }
+          asks = doc["jobs"].flat_map { |name, job| charged(name, job) }
           next if starts.empty? || asks.empty?
           puts "#{file}: starts by itself (#{starts.join(", ")}) and asks for a runner that is not shown to be free (#{asks.join("; ")})."
         end
@@ -217,6 +260,28 @@ refused "a matrix that is worked out when the workflow runs"
 workflow "$pr" $'    uses: ./.github/workflows/other.yml';             refused "a job that runs another workflow"
 workflow "$pr" $'    steps:\n      - run: "true"';                     refused "a job with no runs-on"
 
+workflow "$pr" "    runs-on: ubuntu-99$steps";                         refused "a label that only looks like a standard Linux one"
+workflow "$pr" "    runs-on: windows-11$steps";                        refused "a label that only looks like a standard Windows one"
+workflow "$pr" "    runs-on: Ubuntu-Latest$steps";                     refused "a standard label in another case, which is not on the list"
+workflow "$pr" "$(matrix os $'        os: ubuntu-latest')";            refused "a matrix value that is not a list"
+
+# A push is a release only when it names tags, and names some.
+workflow $'on:\n  push:\n    tags:' "$mac";                            refused "a Mac runner on a push whose tags are left empty"
+workflow $'on:\n  push:\n    tags: []' "$mac";                         refused "a Mac runner on a push with an empty list of tags"
+workflow $'on:\n  push:\n    tags: ["v*"]\n    branches-ignore: [x]' "$mac"; refused "a Mac runner on tags and on branches but one"
+
+# What a parser that builds values would hide. A key written twice keeps its
+# second value, so the first could say anything; and `on` read as a boolean is
+# the same key as `true`.
+workflow $'on:\n  pull_request:\non: workflow_dispatch' "$mac";          refused "two on: keys, the second one harmless"
+workflow $'on:\n  pull_request:\ntrue: workflow_dispatch' "$mac";        refused "a true: key beside on:"
+workflow "$pr" $'    runs-on: xcode-27\n    runs-on: ubuntu-latest'"$steps"; refused "two runs-on: keys, the second one free"
+workflow "$pr" "$mac"$'\n  one:\n'"$free";                               refused "two jobs of one name, the second one free"
+workflow "$pr" "$mac"$'\njobs:\n  two:\n'"$free";                        refused "two jobs: keys, the second one free"
+workflow "$pr" "$(matrix os $'        os: [xcode-27]\n        os: [ubuntu-latest]')"; refused "a matrix key written twice"
+workflow $'on:\n  pull_request:\nshared: &mac\n  runs-on: xcode-27' $'    <<: *mac'"$steps"; refused "a runner that arrives by a merge key"
+workflow 'on: {}' "$mac";                                              refused "a workflow with no triggers at all"
+
 # A second job is read as well as the first.
 workflow "$pr" "$free"$'\n  two:\n'"$mac";                             refused "a Mac runner in a second job"
 
@@ -227,6 +292,8 @@ workflow $'on:\n  push:\n    tags: ["v*"]' "$mac";                     allowed "
 workflow $'on:\n  push:\n    tags: ["v*"]\n  workflow_dispatch:' "$mac"; allowed "a Mac runner for a tag or by hand"
 workflow "$pr" "$free";                                                allowed "a free runner on every pull request"
 workflow "$pr" "    runs-on: [ubuntu-24.04]$steps";                    allowed "a free runner as a list of one"
+workflow $'on:\n  pull_request:\nshared: &free ubuntu-latest' "    runs-on: *free$steps"; allowed "a free runner named through an alias"
+workflow $'on:\n  push:\n    tags-ignore: ["preview-*"]' "$mac";       allowed "a Mac runner for every tag but some"
 workflow "$pr" "$(matrix os $'        os: [windows-latest, ubuntu-latest, ubuntu-24.04]')"; allowed "free runners in a matrix"
 workflow "$pr" "$(matrix os $'        os: [ubuntu-latest]\n        include:\n          - os: windows-2025\n          - name: extra')"
 allowed "free runners in a matrix and its include"
