@@ -212,16 +212,20 @@ nonisolated struct LiveMarkdown {
     /// still underline a heading. As the web editor has it (`startedBullet` in `markdown.js`).
     nonisolated(unsafe) private static let startedBullet = regex(#"^ {0,3}-[ \t]*$"#)
     nonisolated(unsafe) private static let quoteMark = regex(#"^ {0,3}(?:>[ \t]?)+"#)
-    nonisolated(unsafe) private static let highlight = regex(#"(?<!=)==(?=[^\s=])([^\n]+?)(?<=[^\s=])==(?!=)"#)
+    nonisolated(unsafe) private static let highlightStart = regex(#"(?<!=)==(?=[^\s=])"#)
+    nonisolated(unsafe) private static let highlightEnd = regex(#"(?<=[^\s=])==(?!=)"#)
     /// A task item's marker: the list's own, then the box.
     nonisolated(unsafe) private static let task = regex(#"^(?:[-*+]|\d{1,9}[.)])[ \t]+(\[[ xX]\])(?=[ \t])"#)
 
-    /// An address written out, with nothing around it to make it a link, or the one that a
-    /// `[reference]: ` leads to.
+    /// An address written out, with nothing around it to make it a link.
     nonisolated(unsafe) private static let address = regex(
-        #"(?i)\b(?:[a-z][a-z0-9+.-]{0,30}://|www\.|mailto:)[^\s<>|]+|(?<![^\s<>()\[\]|,;:])[^\s<>()\[\]|,;:@]+@[^\s<>()\[\]|,;:@]+|(?m:^ {0,3}\[[^\]\n]+\]:)[ \t]*\S+"#)
-    /// Code, and where a link leads, in a table: its cells are text here, and not looked into.
-    nonisolated(unsafe) private static let inCell = regex(#"(?<!`)(`++)(?!`)[^\n]*?(?<!`)\1(?!`)|\]\([^()\n]*\)"#)
+        #"(?i)\b(?:[a-z][a-z0-9+.-]{0,30}://|www\.|mailto:)[^\s<>|]+|(?<![^\s<>()\[\]|,;:])[^\s<>()\[\]|,;:@]+@[^\s<>()\[\]|,;:@]+"#)
+    /// Where a `[reference]: ` leads, with nothing after it but a title: a line of words can begin
+    /// with brackets and a colon too, as a footnote's does.
+    nonisolated(unsafe) private static let reference = regex(
+        #"(?m)^[ \t>]*\[(?!\^)[^\]\n]+\]:[ \t]*(\S+)[ \t]*(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\))?[ \t]*$"#)
+    /// What can hold something in a table's cell that isn't words.
+    private static let cellSyntax = CharacterSet(charactersIn: "`<]")
 
     /// Whether a place in the note is in a block of code, where what is typed is not Markdown.
     func isCode(at offset: Int) -> Bool {
@@ -244,7 +248,8 @@ nonisolated struct LiveMarkdown {
     ///
     /// Looked for by hand: a pattern reads on to the end of the line again from each `[[` that
     /// nothing closes, and a line of those, which anybody in the project can write, stopped the editor.
-    private func bracketed(embeds: Bool) -> [(range: NSRange, inner: NSRange)] {
+    /// One in `code` opens nothing.
+    private func bracketed(embeds: Bool, code: IndexSet) -> [(range: NSRange, inner: NSRange)] {
         let opening = embeds ? "![[" : "[["
         let length = (opening as NSString).length
         var out: [(range: NSRange, inner: NSRange)] = []
@@ -252,7 +257,7 @@ nonisolated struct LiveMarkdown {
         while from < source.length {
             let open = source.range(of: opening, options: .literal, range: NSRange(location: from, length: source.length - from))
             guard open.location != NSNotFound else { break }
-            if !embeds, open.location > 0, source.character(at: open.location - 1) == 33 {
+            if code.contains(open.location) || (!embeds && open.location > 0 && source.character(at: open.location - 1) == 33) {
                 from = open.location + 1
                 continue
             }
@@ -268,33 +273,106 @@ nonisolated struct LiveMarkdown {
         return out
     }
 
+    /// Every `==highlight==`, each on one line. By its two ends and not as one pattern, which would
+    /// read on from each one nothing closes, as with `bracketed`.
+    private func highlights() -> [NSRange] {
+        let full = NSRange(location: 0, length: source.length)
+        let ends = Self.highlightEnd.matches(in: string, range: full).map(\.range.location)
+        var out: [NSRange] = []
+        var next = 0, from = 0, line = -1
+        for start in Self.highlightStart.matches(in: string, range: full).map(\.range.location) where start >= from {
+            while next < ends.count, ends[next] <= start { next += 1 }
+            guard next < ends.count else { break }
+            if line < start {
+                let feed = source.range(of: "\n", options: .literal, range: NSRange(location: start, length: source.length - start))
+                line = feed.location == NSNotFound ? source.length : feed.location
+            }
+            guard ends[next] < line else { continue }
+            from = ends[next] + 2
+            out.append(NSRange(location: start, length: from - start))
+        }
+        return out
+    }
+
     /// What in the note isn't words, and has no spelling to be wrong: code, addresses, the names
     /// of embeds and of the notes linked to, and what else is only there as Markdown.
-    func unspelled() -> [NSRange] {
+    func unspelled() -> IndexSet {
         // With all of it selected all its syntax is on show, and an embed is its text and not a row.
-        let full = NSRange(location: 0, length: source.length)
-        let (spans, code) = read(selection: full)
+        let (spans, code) = read(selection: NSRange(location: 0, length: source.length))
         var out = code
+        var inCells = IndexSet()
         for span in spans {
             switch span.kind {
-            case .syntax, .embed: out.append(span.range)
-            case .table: out += Self.inCell.matches(in: string, range: span.range).map(\.range)
+            case .syntax, .embed: out.insert(span.range)
+            case .table: inCells.formUnion(cells(in: span.range))
             default: break
             }
         }
         // The note a link leads to goes by its name as it is, right or wrong: corrected, it would
         // lead nowhere. What the link is shown as instead is words.
-        for match in bracketed(embeds: false) {
-            let pipe = source.range(of: "|", options: [], range: match.range)
-            let end = pipe.location == NSNotFound ? NSMaxRange(match.range) : NSMaxRange(pipe)
-            out.append(NSRange(location: match.range.location, length: end - match.range.location))
+        for span in spans {
+            guard case .destination(let address) = span.kind, address.hasPrefix("wiki:"),
+                  source.substring(with: span.range).hasPrefix("[["), !inCells.contains(span.range.location) else { continue }
+            let pipe = source.range(of: "|", options: [], range: span.range)
+            let end = pipe.location == NSNotFound ? NSMaxRange(span.range) : NSMaxRange(pipe)
+            out.insert(NSRange(location: span.range.location, length: end - span.range.location))
         }
-        for match in Self.address.matches(in: string, range: full) {
-            // Of a reference only where it leads: what it is called is words.
-            let named = source.range(of: "]:", options: [], range: match.range)
-            let reference = named.location != NSNotFound && source.substring(with: match.range).drop(while: { $0 == " " }).first == "["
-            let start = reference ? NSMaxRange(named) : match.range.location
-            out.append(NSRange(location: start, length: NSMaxRange(match.range) - start))
+        out.formUnion(inCells)
+        let full = NSRange(location: 0, length: source.length)
+        for match in Self.address.matches(in: string, range: full) { out.insert(ended(match.range)) }
+        for match in Self.reference.matches(in: string, range: full) { out.insert(match.range(at: 1)) }
+        return out
+    }
+
+    /// An address without what comes after the bracket that closes around it, as in `(www.a.com),so`.
+    private func ended(_ address: NSRange) -> NSRange {
+        var round = 0, square = 0
+        for at in address.location..<NSMaxRange(address) {
+            switch source.character(at: at) {
+            case 40: round += 1
+            case 41: round -= 1
+            case 91: square += 1
+            case 93: square -= 1
+            default: continue
+            }
+            if round < 0 || square < 0 { return NSRange(location: address.location, length: at - address.location) }
+        }
+        return address
+    }
+
+    /// What isn't words in a table. The tree says too little of where things are in a cell, so its
+    /// cells are read by themselves, each as a paragraph of one note: read one by one, a table
+    /// with thousands of them would be waited for.
+    private func cells(in table: NSRange) -> IndexSet {
+        var out = IndexSet()
+        let text = NSMutableString()
+        var cells: [(at: Int, range: NSRange)] = []
+        func add(_ range: NSRange) {
+            guard source.rangeOfCharacter(from: Self.cellSyntax, options: .literal, range: range).location != NSNotFound else { return }
+            // A letter first, so that nothing in the cell begins a list, a heading or a table.
+            text.append("x ")
+            cells.append((text.length, range))
+            text.append(source.substring(with: range))
+            text.append("\n\n")
+        }
+        for line in map.lines(in: table) {
+            var start = line.location
+            for at in line.location..<NSMaxRange(line) where source.character(at: at) == 124 {
+                // One with a backslash is the cell's own, in code as well.
+                if at > line.location, source.character(at: at - 1) == 92 { continue }
+                add(NSRange(location: start, length: at - start))
+                start = at + 1
+            }
+            add(NSRange(location: start, length: NSMaxRange(line) - start))
+        }
+        guard !cells.isEmpty else { return out }
+        // Both in the order they are written in, and nothing found goes past the end of its paragraph.
+        var next = 0
+        for found in LiveMarkdown(text as String).unspelled().rangeView {
+            while next < cells.count, cells[next].at + cells[next].range.length <= found.lowerBound { next += 1 }
+            guard next < cells.count else { break }
+            let cell = cells[next], from = max(found.lowerBound, cell.at), to = min(found.upperBound, cell.at + cell.range.length)
+            if from < to { out.insert(integersIn: from - cell.at + cell.range.location..<to - cell.at + cell.range.location) }
         }
         return out
     }
@@ -303,9 +381,9 @@ nonisolated struct LiveMarkdown {
     /// range; nil — a note that isn't being typed in — leaves all syntax hidden.
     func spans(selection: NSRange?) -> [LiveSpan] { read(selection: selection).spans }
 
-    private func read(selection: NSRange?) -> (spans: [LiveSpan], code: [NSRange]) {
+    private func read(selection: NSRange?) -> (spans: [LiveSpan], code: IndexSet) {
         var out: [LiveSpan] = []
-        var code: [NSRange] = []
+        var code = IndexSet()
         var embeds: [(range: NSRange, target: String)] = []
         let full = NSRange(location: 0, length: source.length)
 
@@ -376,7 +454,7 @@ nonisolated struct LiveMarkdown {
             case is InlineCode:
                 guard let range = inline(node), range.length > 1 else { break }
                 out.append(LiveSpan(range: range, kind: .code))
-                code.append(range)
+                code.insert(range)
                 var ticks = 0
                 while ticks < range.length / 2, source.character(at: range.location + ticks) == 96 { ticks += 1 }
                 if ticks > 0, ticks * 2 < range.length {
@@ -460,7 +538,7 @@ nonisolated struct LiveMarkdown {
             case is CodeBlock:
                 guard let whole = map.range(node).map(trimmed), whole.length > 0 else { return }
                 out.append(LiveSpan(range: whole, kind: .codeBlock))
-                code.append(whole)
+                code.insert(whole)
                 let lines = map.lines(in: whole)
                 if let first = lines.first, lines.count > 1 {
                     let opener = source.substring(with: first).trimmingCharacters(in: .whitespaces)
@@ -492,7 +570,7 @@ nonisolated struct LiveMarkdown {
                 return
 
             case is HTMLBlock, is InlineHTML:
-                if let range = inline(node) { code.append(range) }
+                if let range = inline(node) { code.insert(range) }
                 return
 
             default:
@@ -508,33 +586,29 @@ nonisolated struct LiveMarkdown {
         }
         walk(document, quoteDepth: 0)
 
-        func inCode(_ range: NSRange) -> Bool {
-            code.contains { NSIntersectionRange($0, range).length > 0 }
-        }
-
         // What a note adds to Markdown, outside code.
-        for match in bracketed(embeds: true) where !inCode(match.range) {
+        for match in bracketed(embeds: true, code: code) where !code.touches(match.range) {
             embeds.append((match.range, source.substring(with: match.inner)))
         }
         // A line holding only embeds is a row of pictures; anywhere else an embed is text.
-        var rows = Set<Int>()
+        var rows: [Int: Bool] = [:]
         for embed in embeds {
             let line = map.line(at: embed.range.location)
-            let text = source.substring(with: line)
-            if DocMarkdown.mediaRow(text) != nil, !touches(line) {
-                if rows.insert(line.location).inserted {
-                    out.append(LiveSpan(range: line, kind: .media(text.trimmingCharacters(in: .whitespaces))))
-                }
-            } else {
+            // Asked of a line once, and only of one it matters for: it reads the whole of it.
+            let first = rows[line.location] == nil
+            let text = first ? source.substring(with: line) : ""
+            let isRow = rows[line.location] ?? (!touches(line) && DocMarkdown.mediaRow(text) != nil)
+            rows[line.location] = isRow
+            if !isRow {
                 out.append(LiveSpan(range: embed.range, kind: .embed))
+            } else if first {
+                out.append(LiveSpan(range: line, kind: .media(text.trimmingCharacters(in: .whitespaces))))
             }
         }
-        let taken = embeds.map(\.range)
-        func free(_ range: NSRange) -> Bool {
-            !inCode(range) && !taken.contains { NSIntersectionRange($0, range).length > 0 }
-        }
+        var taken = code
+        for embed in embeds { taken.insert(embed.range) }
 
-        for match in bracketed(embeds: false) where free(match.range) {
+        for match in bracketed(embeds: false, code: taken) where !taken.touches(match.range) {
             let inner = match.inner
             // `[[Note|shown as]]` reads as "shown as"; `[[Note]]` as "Note".
             let pipe = source.range(of: "|", options: [], range: inner)
@@ -558,13 +632,18 @@ nonisolated struct LiveMarkdown {
             marker(NSRange(location: NSMaxRange(label), length: NSMaxRange(match.range) - NSMaxRange(label)), shown: false)
         }
 
-        for match in Self.highlight.matches(in: string, range: full) where free(match.range) {
-            out.append(LiveSpan(range: match.range, kind: .highlight))
-            let shown = touches(match.range)
-            marker(NSRange(location: match.range.location, length: 2), shown: shown)
-            marker(NSRange(location: NSMaxRange(match.range) - 2, length: 2), shown: shown)
+        for range in highlights() where !taken.touches(range) {
+            out.append(LiveSpan(range: range, kind: .highlight))
+            let shown = touches(range)
+            marker(NSRange(location: range.location, length: 2), shown: shown)
+            marker(NSRange(location: NSMaxRange(range) - 2, length: 2), shown: shown)
         }
 
         return (out.filter { $0.range.length > 0 && NSMaxRange($0.range) <= source.length }, code)
     }
+}
+
+nonisolated extension IndexSet {
+    mutating func insert(_ range: NSRange) { insert(integersIn: range.location..<NSMaxRange(range)) }
+    func touches(_ range: NSRange) -> Bool { intersects(integersIn: range.location..<NSMaxRange(range)) }
 }

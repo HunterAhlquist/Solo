@@ -243,7 +243,7 @@ struct MarkdownEditorSheet: View {
                         .focused($focused)
                         #if os(macOS)
                         // Said outright, or SwiftUI turns the checking of spelling off again with every key (`FieldSpelling`).
-                        .autocorrectionDisabled(false)
+                        .autocorrectionDisabled(!FieldSpelling.isOn)
                         #endif
                         .scrollContentBackground(.hidden)
                         .padding(.horizontal, 12)

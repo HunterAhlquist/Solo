@@ -271,6 +271,8 @@ struct SyncedTextEditor: NSViewRepresentable {
         let places = NSHashTable<NotePlace>.weakObjects()
         /// The last text parsed, so moving the caret doesn't parse it again.
         private var parsed: (text: String, markdown: LiveMarkdown)?
+        /// What isn't words in the last text checked, which is asked for a paragraph at a time.
+        private var unspelled: (text: String, places: IndexSet)?
         private var mediaHosts: [String: NSHostingController<AnyView>] = [:]
         private var headerHost: NSHostingController<AnyView>?
         private var caretViews: [UInt64: PeerCaretView] = [:]
@@ -729,15 +731,30 @@ struct SyncedTextEditor: NSViewRepresentable {
         func textView(_ view: NSTextView, didCheckTextIn range: NSRange, types checkingTypes: NSTextCheckingTypes,
                       options: [NSSpellChecker.OptionKey: Any], results: [NSTextCheckingResult], orthography: NSOrthography,
                       wordCount: Int) -> [NSTextCheckingResult] {
+            // Which language it is taken to be in is always among them, and is no mistake found.
+            guard results.contains(where: { $0.resultType != .orthography }) else { return results }
             let source = view.string
-            if parsed?.text != source { parsed = (source, LiveMarkdown(source)) }
-            let unspelled = parsed?.markdown.unspelled() ?? []
-            return results.filter { result in
-                // Not which language it is taken to be in, which is no mistake found.
-                guard result.resultType != .orthography else { return true }
-                // Counted from where the checking began, which is seldom the note's start.
-                let found = NSRange(location: range.location + result.range.location, length: result.range.length)
-                return !unspelled.contains { NSIntersectionRange($0, found).length > 0 }
+            if unspelled?.text != source {
+                if parsed?.text != source { parsed = (source, LiveMarkdown(source)) }
+                unspelled = (source, parsed?.markdown.unspelled() ?? IndexSet())
+            }
+            guard let places = unspelled?.places else { return results }
+            // Counted from where the checking began, which is seldom the note's start.
+            func isWords(_ found: NSRange, from start: Int) -> Bool {
+                !places.touches(NSRange(location: start + found.location, length: found.length))
+            }
+            return results.compactMap { result in
+                switch result.resultType {
+                case .orthography: return result
+                case .grammar:
+                    // It is all of a sentence, and in its details the words of it that are wrong.
+                    guard let details = result.grammarDetails else { return result }
+                    let left = details.filter { detail in
+                        (detail[NSGrammarRange] as? NSValue).map { isWords($0.rangeValue, from: range.location + result.range.location) } ?? true
+                    }
+                    return left.isEmpty ? nil : .grammarCheckingResult(range: result.range, details: left)
+                default: return isWords(result.range, from: range.location) ? result : nil
+                }
             }
         }
 

@@ -307,14 +307,15 @@ nonisolated enum DocMarkdown {
     /// The embeds on a line that holds nothing else — which is what makes it a
     /// row of pictures rather than text with pictures in it. Nil for any other line.
     static func mediaRow(_ line: String) -> [DocEmbedRef]? {
-        let matches = line.matches(of: embed)
-        guard !matches.isEmpty else { return nil }
-        var rest = line
-        for match in matches.reversed() { rest.removeSubrange(match.range) }
-        guard rest.allSatisfy(\.isWhitespace) else { return nil }
-        return matches.map { match in
-            DocEmbedRef(source: String(match.output.0), target: String(match.output.1 ?? match.output.2 ?? match.output.3 ?? ""))
+        var embeds: [DocEmbedRef] = []
+        // One after the other from the start, so that the first thing that isn't one is the end of it.
+        var rest = line.drop(while: \.isWhitespace)
+        while !rest.isEmpty {
+            guard let match = rest.prefixMatch(of: embed) else { return nil }
+            embeds.append(DocEmbedRef(source: String(match.output.0), target: String(match.output.1 ?? match.output.2 ?? match.output.3 ?? "")))
+            rest = rest[match.range.upperBound...].drop(while: \.isWhitespace)
         }
+        return embeds.isEmpty ? nil : embeds
     }
 
     /// A raw target as it resolves: the size or alias after `|` dropped, URL-decoded.
