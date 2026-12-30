@@ -4,8 +4,8 @@ using Solo.Shared.Extensibility;
 namespace Solo.Extension.PackageCheck;
 
 /// <summary>
-/// What would stop a server taking a packed extension as an update, found by
-/// the code a server runs.
+/// What would stop a server installing a packed extension, found by the code a
+/// server runs.
 /// </summary>
 /// <remarks>
 /// Each check is the host's own: <see cref="ExtensionPackageLoader.LoadZip"/> is
@@ -15,12 +15,19 @@ namespace Solo.Extension.PackageCheck;
 /// and <see cref="ContractVersion"/> are what both hold the manifest's ranges
 /// to. A rule that changes there changes here with it, which is the point: the
 /// release scripts are not a place for a second copy of them.
+///
+/// <para>This is about one package and says nothing of the version a server
+/// already has. A server is offered an update only when the feed's version is
+/// above its own, so a package that passes here can still be one nobody is
+/// offered: rebuilt at the version the last release published. That is asked
+/// when the release is assembled, where the last release's manifest is at hand
+/// (<c>progress</c> in build/release-manifest.mjs).</para>
 /// </remarks>
 public static class InstallableUpdate
 {
     /// <summary>
-    /// The reasons <paramref name="path"/> is not an installable update, in
-    /// words for a build log. Empty when it is one.
+    /// The reasons a server could not install <paramref name="path"/>, in
+    /// words for a build log. Empty when it could.
     /// </summary>
     public static IReadOnlyList<string> Problems(string path)
     {

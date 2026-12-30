@@ -27,7 +27,7 @@ public sealed class ExtensionPackageCheckTests : IDisposable
     }
 
     [Fact]
-    public void A_package_named_for_its_manifest_that_loads_is_an_installable_update()
+    public void A_package_named_for_its_manifest_that_loads_is_one_a_server_could_install()
     {
         Assert.Empty(InstallableUpdate.Problems(Package("solo-roadmap-1.9.0.zip")));
         Assert.Empty(InstallableUpdate.Problems(Package("solo-roadmap-1.9.0-rc.2.zip", version: "1.9.0-rc.2")));

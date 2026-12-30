@@ -113,6 +113,107 @@ export async function extensionIds({ sources, names }) {
     return new Set(folders.keys());
 }
 
+// How a server reads a version and orders two of them: SemanticVersion in
+// src/Solo.Extensions, written a second time because this runs where that
+// cannot be called. tests/fixtures/version-order.json is the one statement of
+// the behaviour; Solo.Api.Tests holds SemanticVersion to it and
+// build/test-release-artifacts.mjs holds these two functions to it, so a rule
+// that changes there fails here until it is changed here.
+//
+// Up to three numbers, an optional -prerelease, an optional +build that takes
+// no part in the order, and a leading v allowed. Null when a server could not
+// read it.
+export function readVersion(text) {
+    if (typeof text !== 'string' || text.trim() === '') return null;
+    let rest = text.trim();
+    if (rest[0] === 'v' || rest[0] === 'V') rest = rest.slice(1);
+    const plus = rest.indexOf('+');
+    if (plus >= 0) rest = rest.slice(0, plus);
+
+    let prerelease = null;
+    const dash = rest.indexOf('-');
+    if (dash >= 0) {
+        prerelease = rest.slice(dash + 1);
+        rest = rest.slice(0, dash);
+        if (!prerelease.split('.').every(identifier => /^[A-Za-z0-9-]+$/.test(identifier))) return null;
+    }
+
+    const parts = rest.split('.');
+    if (parts.length > 3) return null;
+    const numbers = [0, 0, 0];
+    for (let i = 0; i < parts.length; i++) {
+        const number = wholeNumber(parts[i]);
+        if (number === null) return null;
+        numbers[i] = number;
+    }
+    return { numbers, prerelease };
+}
+
+// Digits and nothing else, up to what a 32-bit integer holds: what int.TryParse
+// with NumberStyles.None takes.
+function wholeNumber(text) {
+    if (!/^[0-9]+$/.test(text)) return null;
+    const value = BigInt(text);
+    return value <= 2147483647n ? Number(value) : null;
+}
+
+// True when a server running `running` would be offered `candidate`. False
+// when either cannot be read, as a server offers nothing then.
+export function isNewer(candidate, running) {
+    const a = readVersion(candidate), b = readVersion(running);
+    if (a === null || b === null) return false;
+    for (let i = 0; i < 3; i++) {
+        if (a.numbers[i] !== b.numbers[i]) return a.numbers[i] > b.numbers[i];
+    }
+    // Equal numbers: having a prerelease is what makes a version the lower one.
+    if (a.prerelease === null || b.prerelease === null) return a.prerelease === null && b.prerelease !== null;
+
+    const left = a.prerelease.split('.'), right = b.prerelease.split('.');
+    for (let i = 0; i < Math.min(left.length, right.length); i++) {
+        const x = wholeNumber(left[i]), y = wholeNumber(right[i]);
+        // Numbers by value, a number below a word, words by their characters' codes.
+        if (x !== null && y !== null) {
+            if (x !== y) return x > y;
+        } else if ((x !== null) !== (y !== null)) {
+            return x === null;
+        } else if (left[i] !== right[i]) {
+            return left[i] > right[i];
+        }
+    }
+    return left.length > right.length;
+}
+
+// What a release's rebuilt packages mean for the servers that have the
+// extension already. A server is offered a package only when its version is
+// above the one it runs, so the version is the whole of it:
+//
+//   * above the entry it replaces: an update, and nothing to say;
+//   * the same: nobody who has the extension is offered this build. That is as
+//     meant when only something shared was rebuilt (the contract, the pack
+//     script, a library), and it is a mistake when the extension itself
+//     changed and its version was not raised. The script cannot tell which, so
+//     it says so and goes on;
+//   * below: never meant. The newest manifest would offer less than the one
+//     before it did, and no server would take the package. That stops the
+//     release.
+//
+// An entry this same release wrote is not compared: a job run a second time
+// meets its own packages. One whose version cannot be read is an older
+// manifest's, and there is nothing to measure against.
+export function progress(baseline, entries, tag) {
+    const notices = [];
+    for (const entry of entries) {
+        const before = (baseline.extensions ?? []).find(old => old.id === entry.id);
+        if (!before || before.release === tag || readVersion(before.version) === null) continue;
+        if (isNewer(entry.version, before.version)) continue;
+        if (isNewer(before.version, entry.version)) {
+            throw new Error(`${entry.id} was packaged at ${entry.version}, below the ${before.version} that ${before.release} offers. No server would take it, and the manifest would offer less than it did. Raise the version in its extension.json.`);
+        }
+        notices.push(`${entry.id} was rebuilt at ${entry.version}, the version ${before.release} already offers, so no server that has it is offered this build. If the extension itself changed, raise the version in its extension.json; if only something it is built with changed, this is as meant.`);
+    }
+    return notices;
+}
+
 // Takes out the entries of extensions the repository no longer holds. The
 // carry-forward has no other end: an extension deleted from extensions/ is
 // simply never rebuilt, so its last entry would be handed on from release to
@@ -157,6 +258,11 @@ export async function describeExtensions({ dir, tag, base, names, label }) {
         const { id, version, soloApiVersion, soloClientVersion } = JSON.parse(manifest);
         if (!loadableId(id) || !loadableVersion(version)) {
             throw new Error(`The extension.json in ${name} has to give an id and a version the loader accepts; it gives ${JSON.stringify(id)} and ${JSON.stringify(version)}.`);
+        }
+        // The loader takes versions the updater cannot read, and a server offers
+        // nothing for an entry whose version it cannot read.
+        if (readVersion(version) === null) {
+            throw new Error(`${name} is at version ${JSON.stringify(version)}, which loads and which no server can read to offer it.`);
         }
         const expected = `solo-${id}-${version}${label ? `-${label}` : ''}.zip`;
         if (name !== expected) {
@@ -244,11 +350,11 @@ async function main(argv) {
         });
         const names = files.filter(name => name.startsWith('solo-') && name.endsWith('.zip')).sort();
         if (names.length > 0) {
-            manifest = merge(manifest, {
-                extensions: await describeExtensions({
-                    dir: args.packages, tag: args.tag, base: args.base, names, label: args['package-label'],
-                }),
+            const extensions = await describeExtensions({
+                dir: args.packages, tag: args.tag, base: args.base, names, label: args['package-label'],
             });
+            for (const notice of progress(manifest, extensions, args.tag)) console.log(`::notice::${notice}`);
+            manifest = merge(manifest, { extensions });
         }
     }
 

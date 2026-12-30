@@ -90,13 +90,33 @@ loader accepts (`1.2.3.4` loads, and no server would ever be offered it).
 that fails, so a package that is there to upload has passed. The scripts hold
 no second copy of those rules to go stale.
 
+That a server could install a package does not mean any server is offered it:
+an update is offered only when the feed's version is above the one the server
+runs. So when the release is assembled, each rebuilt package's version is
+compared with the entry it replaces:
+
+- above it, the package is an update;
+- the same, and nobody who has the extension is offered this build. That is as
+  meant when only something shared was rebuilt, and a mistake when the
+  extension itself changed without its version being raised. The script cannot
+  tell which, so the run says so in a notice and goes on;
+- below it, and the release fails: the newest manifest would offer less than
+  the one before it.
+
+The comparison is the server's, written a second time in
+`build/release-manifest.mjs` because the release job has no server to ask.
+[tests/fixtures/version-order.json](../tests/fixtures/version-order.json) is
+the one statement of how versions are read and ordered, and both
+`SemanticVersion` and the script's copy are tested against it.
+
 `Directory.Packages.props` holds the version of every package the product is
 built with, so changing it rebuilds all three kinds of component. The packages
 only tests use are in `tests/TestPackages.props`, which is an input to nothing:
 updating a test library releases nothing. `extensions/Directory.Packages.props`
 is shared, so updating a library one extension uses rebuilds the others' packages
 too, at the versions they already had; that is a second zip with the same
-contents, and nothing is offered it as an update.
+contents, and nothing is offered it as an update. The release says so in a
+notice for each.
 
 The first `v*` tag has no earlier one to measure against, so it builds and
 attaches everything. That is also what establishes the complete manifest every
