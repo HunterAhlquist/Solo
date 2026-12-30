@@ -78,6 +78,16 @@ the pack script names the package with as well, and which refuses a manifest
 that gives either more than once. When the release is assembled, each package's
 name is checked once more against the manifest inside it.
 
+Those checks are about names. Whether a package is one a server would install
+is asked of the server's own code, by
+[tests/Solo.Extension.PackageCheck](../tests/Solo.Extension.PackageCheck):
+`ExtensionPackageLoader` has to load the zip, and its version has to be one the
+updater's `SemanticVersion` can read, which is a narrower thing than what the
+loader accepts (`1.2.3.4` loads, and no server would ever be offered it).
+`build/pack-extension.sh` runs it on every package it makes and deletes one
+that fails, so a package that is there to upload has passed. The scripts hold
+no second copy of those rules to go stale.
+
 `Directory.Packages.props` holds the version of every package the product is
 built with, so changing it rebuilds all three kinds of component. The packages
 only tests use are in `tests/TestPackages.props`, which is an input to nothing:

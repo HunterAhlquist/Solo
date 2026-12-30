@@ -135,14 +135,16 @@ fi
 # which is how two different ids can still make one name: `tool` at `kit-1.0`
 # and `tool-kit` at `1.0`.
 #
-# The two fields also have to be what the loader accepts for them
-# (ExtensionPackageLoader.Validate): its pattern for each, and no ".." in a
-# version. build/test-release-inputs.sh holds these lines to that file. This
-# is those two fields and no more, the two that become a file's name. The rest
-# of what the loader asks of a manifest, and that the id is the manifest's own
-# and not one of an object inside it, is not looked at here: an extension's
-# tests load its package through the loader itself, and the release reads each
-# package's manifest as JSON before it describes it.
+# This is about names and nothing else. Whether a package is one a server
+# would install is not decided here: build/pack-extension.sh puts every package
+# it makes to the host's own loader and version parser
+# (tests/Solo.Extension.PackageCheck), and a copy of their rules in shell would
+# only be the copy that goes stale.
+#
+# The two fields are held to the loader's patterns all the same, and to its
+# refusal of ".." in a version, because they are about to be put into a file
+# name and a JSON list: what gets through is letters, digits and `.+-`.
+# build/test-release-inputs.sh holds these lines to ExtensionPackageLoader.cs.
 . "$(dirname "${BASH_SOURCE[0]}")/extension-manifest.sh"
 id_shape='^[a-z0-9][a-z0-9-]{0,63}$'
 version_shape='^[A-Za-z0-9][A-Za-z0-9.+-]{0,31}$'

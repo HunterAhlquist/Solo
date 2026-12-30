@@ -19,9 +19,9 @@
 # What it cannot tell is where in the file the field is. An "id" written once,
 # inside an object of the manifest, is read here as the manifest's id, and the
 # loader, which parses the file, finds the manifest has none. That package does
-# not get as far as a release: the extension's tests load it through the loader,
-# and build/release-manifest.mjs parses the manifest in each package before it
-# describes it.
+# not get as far as a release: build/pack-extension.sh puts what it packed to
+# the loader itself (tests/Solo.Extension.PackageCheck) and deletes a package
+# the loader refuses.
 #
 # Prints the value. Fails, with the reason on stderr, when the file cannot be
 # read or the field is not there exactly once as a string. Assign it on a line

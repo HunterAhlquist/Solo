@@ -17,7 +17,9 @@ src/Solo.iOS            native SwiftUI client for iPhone, iPad and Mac, with its
                         app, `v*` to the store app; and release-desktop.yml attaches the Mac
                         build to the release as a notarized .dmg
 tests/                  Solo.Data.Tests, Solo.Api.Tests, Solo.Client.Tests, plus the harnesses
-                        (Solo.Api.Testing, Solo.Client.Testing) and the fixture extension
+                        (Solo.Api.Testing, Solo.Client.Testing), the fixture extension, and
+                        Solo.Extension.PackageCheck, which build/pack-extension.sh runs on
+                        every package it makes
 extensions/AI           an EXTENSION, not core — the MCP server; the reference example (Solo.AI.slnx)
 extensions/Roadmap      an EXTENSION, not core — timelines; uses every 1.3–1.6 seam (Solo.Roadmap.slnx)
 samples/HelloExtension  an EXTENSION built from the NuGet contract packages alone (not in Solo.slnx)
