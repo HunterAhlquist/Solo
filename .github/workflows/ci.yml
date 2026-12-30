@@ -293,9 +293,15 @@ jobs:
     # lets a train that changed nothing on the server still publish the release
     # and carry its manifest forward. A changed server must have published to
     # GHCR successfully before its release is created.
+    #
+    # `always()` also lets it past a first job that failed, and that job's
+    # outputs up to the step that failed are still there to satisfy the rest of
+    # this. So its result is asked for by name: a tag the first job refused
+    # publishes nothing.
     if: >-
       always() &&
       github.event_name == 'push' &&
+      needs.changes.result == 'success' &&
       needs.changes.outputs.version != '' &&
       (needs.build-test.result == 'success' || needs.build-test.result == 'skipped') &&
       (needs.changes.outputs.server != 'true' || needs.publish-image.result == 'success')
