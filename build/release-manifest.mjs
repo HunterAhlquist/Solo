@@ -32,6 +32,12 @@
 // entry, which is what the release job holds: only the extensions that changed
 // were downloaded into it. `--fragment` adds a prepared entry — the server's,
 // or the desktop's from build/updater-feed.mjs.
+//
+// `--sources extensions --names '["AI","Roadmap"]'` names the extensions the
+// repository holds now, as build/release-inputs.sh found them. An entry carried
+// forward for one that is not among them leaves the manifest, and the run says
+// so. Without the two, every carried entry stays, which is what the desktop's
+// run wants: it knows nothing of the extensions.
 import fs from 'node:fs/promises';
 import { inflateRawSync } from 'node:zlib';
 import { releaseAsset, releaseDirectory, sha512 } from './release-asset.mjs';
@@ -62,6 +68,52 @@ export function merge(baseline, fragment) {
         merged.extensions = [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
     }
     return merged;
+}
+
+// The ids of the extensions the repository holds: each folder named has its
+// manifest at Solo.<Name>/extension.json, and the id is in it. An entry is
+// keyed by that id, not by the folder (extensions/AI is `mcp`). A list that is
+// empty or not a list of folder names, and a manifest that cannot be read or
+// gives no id, are errors: an id left out here is an entry taken out below.
+export async function extensionIds({ sources, names }) {
+    let list;
+    try {
+        list = JSON.parse(names);
+    } catch {
+        throw new Error(`--names is not a JSON list: ${names}`);
+    }
+    if (!Array.isArray(list) || list.length === 0
+        || !list.every(name => typeof name === 'string' && /^[A-Za-z0-9._-]+$/.test(name))) {
+        throw new Error(`--names has to be a list of one or more extension folders: ${names}`);
+    }
+    const ids = new Set();
+    for (const name of list) {
+        const file = `${sources}/${name}/Solo.${name}/extension.json`;
+        const { id } = await readJson(file);
+        if (typeof id !== 'string' || id === '') throw new Error(`${file} has no id.`);
+        ids.add(id);
+    }
+    return ids;
+}
+
+// Takes out the entries of extensions the repository no longer holds. The
+// carry-forward has no other end: an extension deleted from extensions/ is
+// simply never rebuilt, so its last entry would be handed on from release to
+// release, and every manifest would go on describing it as part of the
+// product. An entry this release made itself cannot be for an extension that
+// is gone, so that is an error and not something to tidy away.
+export function retire(manifest, ids, tag) {
+    const kept = [], retired = [];
+    for (const entry of manifest.extensions ?? []) {
+        if (ids.has(entry.id)) {
+            kept.push(entry);
+        } else if (entry.release === tag) {
+            throw new Error(`This release packaged ${entry.id}, which is none of the extensions it was told of.`);
+        } else {
+            retired.push(entry);
+        }
+    }
+    return { manifest: manifest.extensions ? { ...manifest, extensions: kept } : manifest, retired };
 }
 
 // An extension package is a zip with its extension.json at the root, so the
@@ -157,6 +209,16 @@ async function main(argv) {
             manifest = merge(manifest, {
                 extensions: await describeExtensions({ dir: args.packages, tag: args.tag, base: args.base, names }),
             });
+        }
+    }
+
+    if (args.sources || args.names) {
+        if (!args.sources || !args.names) throw new Error('--sources and --names go together.');
+        const ids = await extensionIds({ sources: args.sources, names: args.names });
+        const result = retire(manifest, ids, args.tag);
+        manifest = result.manifest;
+        for (const entry of result.retired) {
+            console.log(`::notice::${entry.id} is no longer under ${args.sources}/, so its entry (${entry.version}, from ${entry.release}) leaves the manifest.`);
         }
     }
 

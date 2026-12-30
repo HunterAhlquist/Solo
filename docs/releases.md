@@ -94,6 +94,15 @@ version, and every entry names the release whose assets it points at.** An entry
 for something this train didn't rebuild is carried forward untouched, download
 URL included, so it keeps resolving.
 
+An extension deleted from `extensions/` is the one entry that is not carried
+forward. Nothing rebuilds it, so nothing would ever replace or remove its last
+entry, and every later manifest would describe it as part of the product. The
+release job tells [build/release-manifest.mjs](../build/release-manifest.mjs)
+which extensions the repository holds, and an entry for any other id leaves the
+manifest with a notice in the run's log. A server that still has the extension
+installed finds no entry for it and offers no update, which is what it did
+before. Its packages stay on the releases that published them.
+
 ```json
 {
   "schema": 1,
