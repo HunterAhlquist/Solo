@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import SignalRClient
 import Testing
 @testable import Solo
@@ -89,5 +90,39 @@ import Testing
 
         again.forgetCommentDrafts()
         #expect(again.commentDraft(on: one) == "")
+    }
+}
+
+@Suite struct KeychainTests {
+    @Test func serviceNameIsScopedByBundleIdentifier() {
+        #expect(Keychain.serviceName(forBundleId: "com.hunterahlquist.solo") == "com.hunterahlquist.solo.session")
+        #expect(Keychain.serviceName(forBundleId: "com.hunterahlquist.solo.preview") == "com.hunterahlquist.solo.preview.session")
+        #expect(Keychain.serviceName(forBundleId: "com.hunterahlquist.solo.native") == "com.hunterahlquist.solo.native.session")
+        #expect(Keychain.serviceName(forBundleId: nil) == Keychain.legacyService)
+        #expect(Keychain.serviceName(forBundleId: "") == Keychain.legacyService)
+    }
+
+    @Test func queryPrefersDataProtectionOnMacAndOmitsItOnFallback() {
+        let preferred = Keychain.query(account: "https://solo.example.com", service: "com.example.session", useDataProtection: true)
+        let fallback = Keychain.query(account: "https://solo.example.com", service: "com.example.session", useDataProtection: false)
+        #if os(macOS)
+        #expect(preferred[kSecUseDataProtectionKeychain as String] as? Bool == true)
+        #expect(fallback[kSecUseDataProtectionKeychain as String] == nil)
+        #else
+        #expect(preferred[kSecAttrService as String] as? String == "com.example.session")
+        #expect(fallback[kSecAttrAccount as String] as? String == "https://solo.example.com")
+        #endif
+    }
+
+    @Test func testsUseIsolatedInMemoryStore() {
+        let account = "https://keychain-test-\(UUID().uuidString).invalid"
+        defer { Keychain.delete(account: account) }
+        #expect(Keychain.read(account: account) == nil)
+        Keychain.write("token-1", account: account)
+        #expect(Keychain.read(account: account) == "token-1")
+        Keychain.write("token-2", account: account)
+        #expect(Keychain.read(account: account) == "token-2")
+        Keychain.delete(account: account)
+        #expect(Keychain.read(account: account) == nil)
     }
 }
