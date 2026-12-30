@@ -8,130 +8,242 @@
 # each time somebody pushes, which is how a month's budget went in an
 # afternoon.
 #
-# So the rule is about the two together: a workflow that starts by itself on
-# ordinary work (a pull request, a push to a branch, a schedule) may only ask
-# for the runners that are free. One that asks for a Mac starts from a release
-# tag or by hand, where each start is somebody's decision.
+# So the rule is about the two together: a workflow that starts by itself may
+# only ask for the runners that are free. One that asks for anything else
+# starts from a release tag or by hand, where each start is somebody's
+# decision.
+#
+# Both halves are lists of what is allowed, and everything else is refused,
+# because the ways to start a workflow and to name a runner are many and what
+# matters is the one nobody thought of:
+#
+#   * "by a tag or by hand" is `workflow_dispatch`, and a `push` that names
+#     tags and no branches. Any other trigger starts by itself: a pull request,
+#     a schedule, another workflow finishing, and whatever is added next.
+#   * "free" is a standard Linux or Windows label, written out, or a
+#     `${{ matrix.<key> }}` whose every value in that job's matrix is one. A
+#     Mac, a larger runner, a self-hosted one, a runner group, a label that
+#     comes from an input or a variable, and a job that hands itself to another
+#     workflow are all taken to be charged for, since nothing here shows they
+#     are not. A new label has to be shown free by being added below.
+#
+# The workflows are read with a YAML parser (Ruby's, which the runners and a
+# Mac both have), not by matching lines: a rule about `runs-on:` that only
+# knows one way of writing it passes the others.
 #
 #   test-workflow-runners.sh             lints .github/workflows, then shows
 #                                        that the lint notices the rule broken
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# Prints what is wrong with the workflow at $1; nothing when nothing is.
-#
-# The triggers are the keys under the top-level `on:`. A push counts as
-# ordinary work when it names branches, or names nothing and so means every
-# branch; a push limited to tags is a release. The runners are whatever
-# `runs-on:` and a matrix's `os:` name, read off the lines that carry them, and
-# every name that is not a standard Linux or Windows one is taken to be charged
-# for: a new label has to be shown free by being added here.
+if ! command -v ruby > /dev/null; then
+    echo "The workflow lint needs ruby, for its YAML parser, and there is none on the PATH." >&2
+    exit 1
+fi
+
+# Prints what is wrong with each workflow given; nothing when nothing is.
+# Exits 2 when a file could not be read as a workflow at all.
 lint() {
-    awk -v name="$(basename "$1")" '
-        function close_push() {
-            if (in_push && (push_branches || !push_tags)) unasked = unasked " push-to-a-branch"
-            in_push = 0
-        }
-        /^[^[:space:]#]/ {
-            if (in_on) close_push()
-            in_on = ($0 ~ /^on:/)
-        }
-        in_on && /^  [a-z_]+:/ {
-            close_push()
-            key = $1; sub(/:.*$/, "", key)
-            if (key == "pull_request" || key == "pull_request_target" || key == "schedule") unasked = unasked " " key
-            if (key == "push") { in_push = 1; push_branches = 0; push_tags = 0 }
-        }
-        in_on && in_push && /^    branches(-ignore)?:/ { push_branches = 1 }
-        in_on && in_push && /^    tags(-ignore)?:/ { push_tags = 1 }
-        /^[[:space:]]*#/ { next }
-        /^[[:space:]]*(-[[:space:]]+)?(runs-on|os):/ {
-            line = $0
-            sub(/^[^:]*:[[:space:]]*/, "", line)
-            sub(/[[:space:]]+#.*$/, "", line)
-            gsub(/[][,"\047]/, " ", line)
-            count = split(line, labels, /[[:space:]]+/)
-            for (i = 1; i <= count; i++) {
-                label = labels[i]
-                if (label == "" || label ~ /^\$\{\{/ || label ~ /^(matrix\.os|\}\})$/) continue
-                if (label ~ /^(ubuntu|windows)-(latest|[0-9]+(\.[0-9]+)?)$/) continue
-                if (index(charged " ", " " label " ") == 0) charged = charged " " label
-            }
-        }
-        END {
-            if (in_on) close_push()
-            if (unasked != "" && charged != "")
-                print name ": starts by itself (" substr(unasked, 2) ") and asks for a runner that is charged for (" substr(charged, 2) ")."
-        }
-    ' "$1"
+    ruby -ryaml -e '
+        FREE = /\A(ubuntu|windows)-(latest|\d+(\.\d+)?)\z/
+        MATRIX = /\A\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}\z/
+
+        # Why a workflow starts by itself, as a list of words; empty when every
+        # way it starts is a tag or somebody asking.
+        def unasked(on)
+          triggers =
+            case on
+            when String then { on => nil }
+            when Array then on.map { |name| [name.to_s, nil] }.to_h
+            when Hash then on
+            else return ["no triggers that could be read"]
+            end
+          triggers.map do |name, filter|
+            case name.to_s
+            when "workflow_dispatch" then nil
+            when "push"
+              tags = filter.is_a?(Hash) && (filter.key?("tags") || filter.key?("tags-ignore"))
+              branches = filter.is_a?(Hash) && (filter.key?("branches") || filter.key?("branches-ignore"))
+              tags && !branches ? nil : "push to a branch"
+            else name.to_s
+            end
+          end.compact
+        end
+
+        # The runners a job asks for that are not shown to be free.
+        def charged(name, job)
+          return ["#{name}: not a job that could be read"] unless job.is_a?(Hash)
+          return ["#{name}: runs another workflow (#{job["uses"]})"] if job.key?("uses")
+          asked = job["runs-on"]
+          labels =
+            case asked
+            when String then [asked]
+            when Array then asked
+            else return ["#{name}: #{asked.nil? ? "no runs-on" : "a runner group"}"]
+            end
+          return ["#{name}: no runs-on"] if labels.empty?
+          labels.flat_map do |label|
+            next ["#{name}: a label that is not text"] unless label.is_a?(String)
+            next [] if label =~ FREE
+            key = label[MATRIX, 1]
+            next ["#{name}: #{label}"] unless key
+            matrix = job.dig("strategy", "matrix")
+            next ["#{name}: #{label}, from a matrix that is not written out"] unless matrix.is_a?(Hash)
+            values = Array(matrix[key])
+            includes = matrix["include"]
+            next ["#{name}: #{label}, from a matrix include that is not written out"] unless includes.nil? || includes.is_a?(Array)
+            values += Array(includes).map { |row| row.is_a?(Hash) ? row[key] : :unreadable }.compact
+            next ["#{name}: #{label}, which the matrix gives no value"] if values.empty?
+            values.reject { |value| value.is_a?(String) && value =~ FREE }
+                  .map { |value| "#{name}: #{value.is_a?(String) ? value : "a matrix value that is not text"}" }
+          end
+        end
+
+        unreadable = false
+        ARGV.each do |path|
+          file = File.basename(path)
+          begin
+            doc = YAML.safe_load(File.read(path), aliases: true)
+          rescue StandardError => error
+            puts "#{file}: is not YAML that could be read (#{error.message.lines.first.strip})."
+            unreadable = true
+            next
+          end
+          unless doc.is_a?(Hash) && doc["jobs"].is_a?(Hash) && !doc["jobs"].empty?
+            puts "#{file}: has no jobs that could be read."
+            unreadable = true
+            next
+          end
+          # YAML 1.1 reads a bare `on` as the boolean, which is the key here.
+          on = doc.key?("on") ? doc["on"] : doc[true]
+          starts = unasked(on)
+          asks = doc["jobs"].flat_map { |name, job| charged(name.to_s, job) }
+          next if starts.empty? || asks.empty?
+          puts "#{file}: starts by itself (#{starts.join(", ")}) and asks for a runner that is not shown to be free (#{asks.join("; ")})."
+        end
+        exit 2 if unreadable
+      ' "$@"
 }
 
-found=0
-for workflow in "$root"/.github/workflows/*.yml; do
-    found=$((found + 1))
-    problems=$(lint "$workflow")
-    if [ -n "$problems" ]; then
-        echo "$problems" >&2
-        echo "Start it from a tag or by hand (workflow_dispatch), or move it to a free runner." >&2
-        exit 1
-    fi
+workflows=("$root"/.github/workflows/*.yml "$root"/.github/workflows/*.yaml)
+found=()
+for workflow in "${workflows[@]}"; do
+    [ -f "$workflow" ] && found+=("$workflow")
 done
-if [ "$found" -lt 2 ]; then
-    echo "Found $found workflows under .github/workflows, so the lint read nothing." >&2
+if [ "${#found[@]}" -lt 2 ]; then
+    echo "Found ${#found[@]} workflows under .github/workflows, so the lint read nothing." >&2
+    exit 1
+fi
+
+status=0
+problems=$(lint "${found[@]}") || status=$?
+if [ -n "$problems" ] || [ "$status" -ne 0 ]; then
+    echo "$problems" >&2
+    echo "Start it from a tag or by hand (workflow_dispatch), or move it to a free runner." >&2
     exit 1
 fi
 
 # The same lint on workflows written to break the rule, and on ones written to
 # keep it, so that a lint which reads nothing does not pass for one that found
-# nothing wrong.
+# nothing wrong. $1 is the `on:` block and $2 the body of the one job.
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
 workflow() {
-    printf '%s\n' "name: Example" "" "on:" "$1" "" "permissions:" "  contents: read" "" \
-        "jobs:" "  one:" "$2" "    steps:" "      - run: true" > "$scratch/example.yml"
+    printf '%s\n' "name: Example" "$1" "permissions:" "  contents: read" \
+        "jobs:" "  one:" "$2" > "$scratch/example.yml"
 }
 refused() {
-    local what=$1 found
-    found=$(lint "$scratch/example.yml")
-    if [ -z "$found" ]; then
+    local what=$1 said
+    said=$(lint "$scratch/example.yml" || true)
+    if [ -z "$said" ]; then
         echo "FAIL: $what was let through." >&2
         cat "$scratch/example.yml" >&2
         exit 1
     fi
 }
 allowed() {
-    local what=$1 found
-    found=$(lint "$scratch/example.yml")
-    if [ -n "$found" ]; then
-        echo "FAIL: $what was refused: $found" >&2
+    local what=$1 said
+    said=$(lint "$scratch/example.yml" || true)
+    if [ -n "$said" ]; then
+        echo "FAIL: $what was refused: $said" >&2
         exit 1
     fi
 }
 
-mac='    runs-on: xcode-27'
-free='    runs-on: ubuntu-latest'
+steps=$'\n    steps:\n      - run: "true"'
+mac="    runs-on: xcode-27$steps"
+free="    runs-on: ubuntu-latest$steps"
+matrix() { printf '    runs-on: ${{ matrix.%s }}\n    strategy:\n      matrix:\n%s%s' "$1" "$2" "$steps"; }
 
-workflow '  pull_request:' "$mac";                           refused "a Mac runner on every pull request"
-workflow $'  pull_request:\n    paths:\n      - src/**' "$mac"; refused "a Mac runner on pull requests to some paths"
-workflow $'  push:\n    branches: [main]' "$mac";            refused "a Mac runner on every push to main"
-workflow '  push:' "$mac";                                   refused "a Mac runner on every push"
-workflow $'  schedule:\n    - cron: "0 3 * * *"' "$mac";     refused "a Mac runner every night"
-workflow $'  workflow_dispatch:\n  pull_request:' "$mac";    refused "a Mac runner by hand and on pull requests"
-workflow '  pull_request:' '    runs-on: macos-latest';      refused "the standard Mac runner, which is not known to be free here"
-workflow '  pull_request:' '    runs-on: ubuntu-latest-8-cores'; refused "a larger Linux runner"
-workflow '  pull_request:' $'    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [windows-latest, xcode-27]'
-refused "a Mac runner in a matrix"
-workflow '  pull_request:' $'    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        include:\n          - os: xcode-27'
-refused "a Mac runner in a matrix's include"
+# Every way of starting by itself, each with a Mac runner.
+workflow $'on:\n  pull_request:' "$mac";                              refused "a Mac runner on every pull request"
+workflow $'on:\n  pull_request:\n    paths:\n      - src/**' "$mac";  refused "a Mac runner on pull requests to some paths"
+workflow 'on: pull_request' "$mac";                                   refused "a Mac runner on pull requests, the trigger written on one line"
+workflow 'on: [workflow_dispatch, pull_request]' "$mac";              refused "a Mac runner on pull requests, the triggers written as a list"
+workflow $'"on":\n  pull_request:' "$mac";                            refused "a Mac runner on pull requests, the key quoted"
+workflow $'on:\n  pull_request_target:' "$mac";                       refused "a Mac runner on pull_request_target"
+workflow $'on:\n  push:\n    branches: [main]' "$mac";                refused "a Mac runner on every push to main"
+workflow $'on:\n  push:' "$mac";                                      refused "a Mac runner on every push"
+workflow 'on: push' "$mac";                                           refused "a Mac runner on every push, written on one line"
+workflow $'on:\n  push:\n    paths: ["src/**"]' "$mac";               refused "a Mac runner on pushes to some paths"
+workflow $'on:\n  push:\n    tags: ["v*"]\n    branches: [main]' "$mac"; refused "a Mac runner on tags and on main"
+workflow $'on:\n  schedule:\n    - cron: "0 3 * * *"' "$mac";         refused "a Mac runner every night"
+workflow $'on:\n  workflow_run:\n    workflows: [CI]\n    types: [completed]' "$mac"; refused "a Mac runner after every CI run"
+workflow $'on:\n  merge_group:' "$mac";                               refused "a Mac runner for the merge queue"
+workflow $'on:\n  issue_comment:\n    types: [created]' "$mac";       refused "a Mac runner on every comment"
+workflow $'on:\n  workflow_dispatch:\n  pull_request:' "$mac";        refused "a Mac runner by hand and on pull requests"
 
-workflow '  workflow_dispatch:' "$mac";                      allowed "a Mac runner started by hand"
-workflow $'  push:\n    tags: ["v*"]' "$mac";                allowed "a Mac runner for a release tag"
-workflow $'  push:\n    tags: ["v*"]\n  workflow_dispatch:' "$mac"; allowed "a Mac runner for a tag or by hand"
-workflow '  pull_request:' "$free";                          allowed "a free runner on every pull request"
-workflow '  pull_request:' $'    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [windows-latest, ubuntu-latest, ubuntu-24.04]'
-allowed "free runners in a matrix"
-workflow '  pull_request:' $'    # runs-on: xcode-27 is what this used to say\n    runs-on: ubuntu-latest'
-allowed "a Mac runner named only in a comment"
+# Every way of asking for a runner that is not shown to be free, each on a
+# pull request.
+pr=$'on:\n  pull_request:'
+workflow "$pr" "    runs-on: macos-latest$steps";                     refused "the standard Mac runner, which is not known to be free here"
+workflow "$pr" "    runs-on: ubuntu-latest-8-cores$steps";            refused "a larger Linux runner"
+workflow "$pr" "    runs-on: [self-hosted, macOS]$steps";             refused "a self-hosted runner, as a list on one line"
+workflow "$pr" $'    runs-on:\n      - xcode-27'"$steps";             refused "a Mac runner, as a list over several lines"
+workflow "$pr" $'    runs-on:\n      group: macs\n      labels: xcode-27'"$steps"; refused "a runner group"
+workflow "$pr" '    runs-on: ${{ inputs.runner }}'"$steps";           refused "a runner that comes from an input"
+workflow "$pr" '    runs-on: ${{ vars.RUNNER }}'"$steps";             refused "a runner that comes from a variable"
+workflow "$pr" "    runs-on: \${{ github.event_name == 'push' && 'xcode-27' || 'ubuntu-latest' }}$steps"
+refused "a runner chosen by an expression"
+workflow "$pr" "$(matrix os $'        os: [windows-latest, xcode-27]')";               refused "a Mac runner in a matrix"
+workflow "$pr" "$(matrix runner $'        runner: [ubuntu-latest, xcode-27]')";        refused "a Mac runner in a matrix under another name"
+workflow "$pr" "$(matrix os $'        include:\n          - os: xcode-27')";           refused "a Mac runner in a matrix include"
+workflow "$pr" "$(matrix os $'        os: [ubuntu-latest]\n        include:\n          - os: xcode-27\n            name: mac')"
+refused "a Mac runner added to a free matrix by an include"
+workflow "$pr" "$(matrix os $'        name: [a, b]')";                                 refused "a matrix that never says what the runner is"
+workflow "$pr" $'    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}'"$steps"
+refused "a matrix that is worked out when the workflow runs"
+workflow "$pr" $'    uses: ./.github/workflows/other.yml';             refused "a job that runs another workflow"
+workflow "$pr" $'    steps:\n      - run: "true"';                     refused "a job with no runs-on"
 
-echo "No workflow that starts by itself asks for a runner that is charged for."
+# A second job is read as well as the first.
+workflow "$pr" "$free"$'\n  two:\n'"$mac";                             refused "a Mac runner in a second job"
+
+# What the rule is there to leave alone.
+workflow $'on:\n  workflow_dispatch:' "$mac";                          allowed "a Mac runner started by hand"
+workflow 'on: workflow_dispatch' "$mac";                               allowed "a Mac runner started by hand, written on one line"
+workflow $'on:\n  push:\n    tags: ["v*"]' "$mac";                     allowed "a Mac runner for a release tag"
+workflow $'on:\n  push:\n    tags: ["v*"]\n  workflow_dispatch:' "$mac"; allowed "a Mac runner for a tag or by hand"
+workflow "$pr" "$free";                                                allowed "a free runner on every pull request"
+workflow "$pr" "    runs-on: [ubuntu-24.04]$steps";                    allowed "a free runner as a list of one"
+workflow "$pr" "$(matrix os $'        os: [windows-latest, ubuntu-latest, ubuntu-24.04]')"; allowed "free runners in a matrix"
+workflow "$pr" "$(matrix os $'        os: [ubuntu-latest]\n        include:\n          - os: windows-2025\n          - name: extra')"
+allowed "free runners in a matrix and its include"
+workflow "$pr" $'    # runs-on: xcode-27 is what this used to say\n'"$free"; allowed "a Mac runner named only in a comment"
+workflow "$pr" "    runs-on: ubuntu-latest"$'\n    env:\n      OS: xcode-27\n    steps:\n      - run: "true"'
+allowed "a Mac label that is only a value somewhere else"
+
+# A file that cannot be read is a failure, not a workflow with nothing wrong.
+printf 'on: [pull_request\njobs:\n' > "$scratch/example.yml"
+if said=$(lint "$scratch/example.yml"); then
+    echo "FAIL: a workflow that is not YAML was let through." >&2
+    exit 1
+fi
+printf 'on: pull_request\n' > "$scratch/example.yml"
+if said=$(lint "$scratch/example.yml"); then
+    echo "FAIL: a workflow with no jobs was let through." >&2
+    exit 1
+fi
+
+echo "No workflow that starts by itself asks for a runner that is not shown to be free."
