@@ -22,6 +22,7 @@ public sealed class ModelClients(AssistantKey keys)
 {
     public const string AnthropicAddress = "https://api.anthropic.com";
     public const string OpenAIAddress = "https://api.openai.com/v1";
+    public const int MaxModelsResponseBytes = 4 * 1024 * 1024;
 
     /// <summary>Room for a long answer and the thinking before it. The libraries' own default is about a page.</summary>
     private const int MaxOutput = 16_000;
@@ -191,15 +192,40 @@ public sealed class ModelClients(AssistantKey keys)
             }
         }
 
-        using var response = await Hosted.SendAsync(request, ct);
+        using var response = await Hosted.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
         // Names only, and only from where the format has them: this must not become a way to read
         // whatever else might be at an address.
-        var list = await JsonNode.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        var body = await ReadBoundedAsync(response.Content, MaxModelsResponseBytes, ct);
+        var list = JsonNode.Parse(body);
         return (list?["data"] as JsonArray ?? [])
             .Select(m => m?["id"] is JsonValue id && id.TryGetValue<string>(out var name) ? name : null)
             .OfType<string>().Where(name => name.Length is > 0 and <= 200)
             .Order(StringComparer.OrdinalIgnoreCase).Take(500).ToList();
+    }
+
+    private static async Task<byte[]> ReadBoundedAsync(HttpContent content, int maxBytes, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength > maxBytes)
+        {
+            throw new HttpRequestException("The model server's list of models is too large.");
+        }
+
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16 * 1024];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, ct)) > 0)
+        {
+            if (buffer.Length + read > maxBytes)
+            {
+                throw new HttpRequestException("The model server's list of models is too large.");
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return buffer.ToArray();
     }
 
     /// <summary>

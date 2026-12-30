@@ -61,6 +61,34 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
     }
 
     [SkippableFact]
+    public async Task Settings_reject_unknown_providers_and_oversized_model_lists()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var now = await _admin.GetJson<JsonObject>($"{Assistant}/settings");
+        var version = now["version"]!.GetValue<uint>();
+
+        var badProvider = await _admin.PutAsJsonAsync($"{Assistant}/settings", new
+        {
+            provider = 99, address = _model.Address, model = "small", dailyTokens = 1_000_000, version,
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, badProvider.StatusCode);
+
+        _model.ModelsResponseBytes = 4 * 1024 * 1024 + 4096;
+        try
+        {
+            var oversized = await _admin.PostAsJsonAsync($"{Assistant}/settings/models", new
+            {
+                provider = "Compatible", address = _model.Address, model = "small", dailyTokens = 1_000_000, version,
+            });
+            Assert.Equal(HttpStatusCode.BadGateway, oversized.StatusCode);
+        }
+        finally
+        {
+            _model.ModelsResponseBytes = null;
+        }
+    }
+
+    [SkippableFact]
     public async Task It_is_nowhere_until_it_is_set_up_and_then_answers_from_the_board()
     {
         postgres.SkipUnlessDockerAvailable();

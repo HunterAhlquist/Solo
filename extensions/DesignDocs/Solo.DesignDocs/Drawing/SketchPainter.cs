@@ -12,6 +12,8 @@ namespace Solo.DesignDocs.Drawing;
 internal static class SketchPainter
 {
     private const int SampleBudget = 1 << 22;
+    private const int MaxDimension = 4096;
+    private const int MaxStrokeSize = 128;
 
     // Nothing, then theme, red, blue, green and purple, as on a light page.
     private static readonly (byte R, byte G, byte B)[] Inks =
@@ -20,7 +22,12 @@ internal static class SketchPainter
     /// <summary>The page as three bytes to a pixel.</summary>
     public static byte[] Paint(SketchPage page, TimeSpan time, CancellationToken ct)
     {
-        var (width, height) = (page.Width, page.Height);
+        var (width, height) = (Math.Clamp(page.Width, 1, MaxDimension), Math.Clamp(page.Height, 1, MaxDimension));
+        if (width != page.Width || height != page.Height)
+        {
+            page = page with { Width = width, Height = height };
+        }
+
         var until = Stopwatch.GetTimestamp() + (long)(time.TotalSeconds * Stopwatch.Frequency);
         var ink = new byte[width * height];
         foreach (var stroke in page.Strokes)
@@ -31,7 +38,7 @@ internal static class SketchPainter
         var pixels = Paper(page);
         for (var at = 0; at < ink.Length; at++)
         {
-            if (ink[at] > 0)
+            if (ink[at] > 0 && ink[at] < Inks.Length)
             {
                 Put(pixels, at, Inks[ink[at]], 255);
             }
@@ -41,7 +48,8 @@ internal static class SketchPainter
         {
             var color = Inks[Math.Clamp(run.Ink, 1, Inks.Length - 1)];
             SketchFont.Draw(run.Text, run.X, run.Y, run.Size, run.Bold, width, height, () => Watch(until, ct), (x, y, strength) => Dot(x, y, color, strength));
-            for (var line = 0; run.Underline && line < Math.Max(1, (int)Round(run.Size / 14)); line++)
+            var underlineThickness = Math.Clamp((int)Round(run.Size / 14), 1, 64);
+            for (var line = 0; run.Underline && line < underlineThickness; line++)
             {
                 for (var x = Math.Max(0, (int)run.X); x < Math.Min(width, run.X + run.Width); x++)
                 {
@@ -93,6 +101,7 @@ internal static class SketchPainter
 
     private static void Stroke(byte[] pixels, int width, int height, SketchStroke stroke, long until, CancellationToken ct)
     {
+        var strokeInk = (byte)Math.Clamp(stroke.Ink, 0, Inks.Length - 1);
         var points = stroke.Points;
         int index = 0, budget = SampleBudget;
         var paint = (long)SampleBudget * 4;
@@ -123,7 +132,7 @@ internal static class SketchPainter
                 var stamps = Steps(target.X - start.X, target.Y - start.Y);
                 for (var s = 0; s <= stamps && paint-- > 0; s++)
                 {
-                    Stamp(pixels, width, height, start.X + (target.X - start.X) * s / stamps, start.Y + (target.Y - start.Y) * s / stamps, size, (byte)stroke.Ink);
+                    Stamp(pixels, width, height, start.X + (target.X - start.X) * s / stamps, start.Y + (target.Y - start.Y) * s / stamps, size, strokeInk);
                 }
 
                 previous = target;
@@ -145,14 +154,15 @@ internal static class SketchPainter
 
     private static int Size(SketchStroke stroke, double pressure)
     {
+        var baseWidth = Math.Clamp(stroke.Width, 0, MaxStrokeSize);
         if (stroke.Mouse)
         {
-            return stroke.Width;
+            return baseWidth;
         }
 
-        var top = Math.Max(stroke.Width, stroke.Peak);
+        var top = Math.Max(baseWidth, Math.Clamp(stroke.Peak, 0, MaxStrokeSize));
         // No pressure at all is no width either, there as here.
-        return double.IsNaN(pressure) ? 0 : (int)Round(stroke.Width + (top - stroke.Width) * Math.Clamp(pressure, 0, 1));
+        return double.IsNaN(pressure) ? 0 : (int)Round(baseWidth + (top - baseWidth) * Math.Clamp(pressure, 0, 1));
     }
 
     private static void Stamp(byte[] pixels, int width, int height, double x, double y, int size, byte ink)

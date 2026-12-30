@@ -126,6 +126,7 @@ if [ -d "$server/content" ]; then
 fi
 
 mkdir -p "$output"
+output="$(cd "$output" && pwd)"
 archive="$output/solo-mcp-$version.zip"
 rm -f "$archive"
 # -X drops extra file attributes so the same input produces the same bytes.

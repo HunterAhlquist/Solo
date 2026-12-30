@@ -335,6 +335,42 @@ public sealed class McpExtensionTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.Contains("POST", response.Content.Headers.Allow);
     }
 
+    [SkippableFact]
+    public async Task JsonRpc_batches_enforce_non_empty_flat_and_bounded_arrays()
+    {
+        postgres.SkipUnlessDockerAvailable();
+
+        var token = await MintTokenAsync();
+        var client = McpClient(token.Value);
+
+        async Task<JsonNode> SendRawAsync(string json)
+        {
+            var response = await client.PostAsync(Endpoint, new StringContent(json, System.Text.Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        }
+
+        // Valid flat batch succeeds.
+        var valid = (await SendRawAsync("""[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":2,"method":"ping"}]""")).AsArray();
+        Assert.Equal(2, valid.Count);
+
+        // Empty batch [] is an invalid request (-32600).
+        var empty = (await SendRawAsync("[]")).AsObject();
+        Assert.Equal(-32600, empty["error"]!["code"]!.GetValue<int>());
+
+        // Nested batch [[...]] rejects the inner array as an invalid request (-32600).
+        var nested = (await SendRawAsync("""[[{"jsonrpc":"2.0","id":1,"method":"ping"}]]""")).AsArray();
+        Assert.Single(nested);
+        Assert.Equal(-32600, nested[0]!["error"]!["code"]!.GetValue<int>());
+
+        // Oversized batch (> 64 requests) is rejected up front (-32600).
+        var huge = new JsonArray(Enumerable.Range(1, 65)
+            .Select(i => (JsonNode)new JsonObject { ["jsonrpc"] = "2.0", ["id"] = i, ["method"] = "ping" })
+            .ToArray());
+        var oversized = (await SendRawAsync(huge.ToJsonString())).AsObject();
+        Assert.Equal(-32600, oversized["error"]!["code"]!.GetValue<int>());
+    }
+
     // -----------------------------------------------------------------------
     // Tools. The point of the loopback hop is that a tool call is the same
     // request a browser would make — same authorization, same audit, same

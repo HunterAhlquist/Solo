@@ -36,6 +36,7 @@ public sealed class ModelServer : IAsyncDisposable
     /// by itself after some of these, and a server that can't take a picture can't the second time either. With 0 it hangs up instead, as one that a picture has brought down.
     /// </summary>
     public int? NoPictures { get; set; }
+    public int? ModelsResponseBytes { get; set; }
 
     private ModelServer(WebApplication app) => _app = app;
 
@@ -45,7 +46,23 @@ public sealed class ModelServer : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         var server = new ModelServer(builder.Build());
-        server._app.MapGet("/v1/models", () => new { data = new[] { new { id = "small" }, new { id = "large" } } });
+        server._app.MapGet("/v1/models", async context =>
+        {
+            if (server.ModelsResponseBytes is { } oversized)
+            {
+                context.Response.ContentType = "application/json";
+                var chunk = new byte[16 * 1024];
+                Array.Fill(chunk, (byte)' ');
+                for (var written = 0; written < oversized; written += chunk.Length)
+                {
+                    await context.Response.Body.WriteAsync(chunk.AsMemory(0, Math.Min(chunk.Length, oversized - written)), context.RequestAborted);
+                }
+
+                return;
+            }
+
+            await context.Response.WriteAsJsonAsync(new { data = new[] { new { id = "small" }, new { id = "large" } } });
+        });
         server._app.MapPost("/v1/chat/completions", async context =>
         {
             var asked = (await JsonNode.ParseAsync(context.Request.Body))!;

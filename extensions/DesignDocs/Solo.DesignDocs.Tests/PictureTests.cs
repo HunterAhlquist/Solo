@@ -164,4 +164,29 @@ public sealed partial class VaultTests
         var page = await Picture(note.Id, "page.sketch");
         Assert.Equal((842, 595), (page.Width, page.Height));
     }
+
+    [SkippableFact]
+    public async Task SketchPainter_clamps_out_of_range_inks_and_extreme_stroke_widths()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await Vault();
+        var package = System.Runtime.Loader.AssemblyLoadContext.All.SelectMany(c => c.Assemblies)
+            .First(a => a.GetName().Name == "Solo.DesignDocs");
+        var strokeType = package.GetType("Solo.DesignDocs.Drawing.SketchStroke", true)!;
+        var textType = package.GetType("Solo.DesignDocs.Drawing.SketchText", true)!;
+        var pageType = package.GetType("Solo.DesignDocs.Drawing.SketchPage", true)!;
+        var paint = package.GetType("Solo.DesignDocs.Drawing.SketchPainter", true)!.GetMethod("Paint")!;
+
+        double?[] points = [10.0, 10.0, 0.8, 30.0, 30.0, 0.9];
+        var highInkStroke = Activator.CreateInstance(strokeType, 99, 50_000, 50_000, false, 7, points)!;
+        var negativeInkStroke = Activator.CreateInstance(strokeType, -4, -10, -10, true, 3, points)!;
+        var strokes = Array.CreateInstance(strokeType, 2);
+        strokes.SetValue(highInkStroke, 0);
+        strokes.SetValue(negativeInkStroke, 1);
+        var texts = Array.CreateInstance(textType, 0);
+        var sketchPage = Activator.CreateInstance(pageType, 64, 64, "empty", strokes, texts)!;
+
+        var pixels = (byte[])paint.Invoke(null, [sketchPage, TimeSpan.FromSeconds(5), CancellationToken.None])!;
+        Assert.Equal(64 * 64 * 3, pixels.Length);
+    }
 }

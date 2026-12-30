@@ -37,6 +37,8 @@ public sealed class McpServer(McpToolCatalog catalog, McpPromptCatalog prompts, 
         ?? typeof(McpServer).Assembly.GetName().Version?.ToString()
         ?? "0.0.0";
 
+    public const int MaxBatchSize = 64;
+
     public IReadOnlyCollection<McpTool> Tools => catalog.Tools;
 
     /// <summary>
@@ -49,10 +51,20 @@ public sealed class McpServer(McpToolCatalog catalog, McpPromptCatalog prompts, 
         // earlier revisions, and clients pinned to those send them.
         if (message is JsonArray batch)
         {
+            if (batch.Count == 0)
+            {
+                return Error(null, -32600, "A JSON-RPC batch must not be empty.");
+            }
+
+            if (batch.Count > MaxBatchSize)
+            {
+                return Error(null, -32600, $"A JSON-RPC batch may contain at most {MaxBatchSize} requests.");
+            }
+
             var responses = new JsonArray();
             foreach (var item in batch.ToArray())
             {
-                if (await HandleAsync(item?.DeepClone(), ct) is { } response)
+                if (await HandleSingleAsync(item?.DeepClone(), ct) is { } response)
                 {
                     responses.Add(response);
                 }
@@ -61,9 +73,19 @@ public sealed class McpServer(McpToolCatalog catalog, McpPromptCatalog prompts, 
             return responses.Count > 0 ? responses : null;
         }
 
-        if (message is not JsonObject request)
+        if (message is not JsonObject)
         {
             return Error(null, -32600, "A JSON-RPC message must be an object, or an array of objects.");
+        }
+
+        return await HandleSingleAsync(message, ct);
+    }
+
+    private async Task<JsonNode?> HandleSingleAsync(JsonNode? message, CancellationToken ct)
+    {
+        if (message is not JsonObject request)
+        {
+            return Error(null, -32600, "A JSON-RPC request must be an object.");
         }
 
         var id = request["id"];

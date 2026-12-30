@@ -160,6 +160,11 @@ public sealed class AssistantSettingsController(
 
     private (AssistantSettings Settings, ObjectResult? Refusal) Merge(AssistantSettings? stored, SaveAssistantSettingsRequest request)
     {
+        if (!Enum.IsDefined(request.Provider))
+        {
+            return (new AssistantSettings(), Problem(statusCode: 400, title: "Unknown provider", detail: "Choose one of the supported model providers."));
+        }
+
         var next = new AssistantSettings
         {
             Provider = request.Provider,
