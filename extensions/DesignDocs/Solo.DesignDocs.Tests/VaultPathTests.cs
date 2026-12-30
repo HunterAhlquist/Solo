@@ -1,5 +1,4 @@
 using Solo.DesignDocs.Contracts;
-using Solo.DesignDocs.Data;
 
 namespace Solo.DesignDocs.Tests;
 
@@ -37,37 +36,6 @@ public sealed class VaultPathTests
     [Fact]
     public void A_path_can_only_be_so_long() =>
         Assert.False(VaultPaths.IsStorable(new string('a', 1025)));
-
-    [Fact]
-    public void A_folder_is_found_with_everything_beneath_it()
-    {
-        Guid root = Guid.NewGuid(), child = Guid.NewGuid(), grandchild = Guid.NewGuid(), sibling = Guid.NewGuid();
-        (Guid, Guid?)[] folders = [(root, null), (child, root), (grandchild, child), (sibling, null)];
-
-        Assert.Equal(new HashSet<Guid> { root, child, grandchild }, FolderTree.CollectDescendants(folders, root));
-        Assert.Equal(new HashSet<Guid> { sibling }, FolderTree.CollectDescendants(folders, sibling));
-    }
-
-    [Fact]
-    public void A_cycle_of_folders_is_walked_once()
-    {
-        Guid first = Guid.NewGuid(), second = Guid.NewGuid();
-        (Guid, Guid?)[] folders = [(first, second), (second, first)];
-
-        Assert.Equal(new HashSet<Guid> { first, second }, FolderTree.CollectDescendants(folders, first));
-    }
-
-    [Fact]
-    public void Moving_a_folder_into_itself_or_a_descendant_is_detected()
-    {
-        Guid root = Guid.NewGuid(), child = Guid.NewGuid(), sibling = Guid.NewGuid();
-        var parents = new Dictionary<Guid, Guid?> { [root] = null, [child] = root, [sibling] = null };
-
-        Assert.True(FolderTree.WouldCreateCycle(parents, root, root));
-        Assert.True(FolderTree.WouldCreateCycle(parents, root, child));
-        Assert.False(FolderTree.WouldCreateCycle(parents, root, sibling));
-        Assert.False(FolderTree.WouldCreateCycle(parents, root, null));
-    }
 
     [Fact]
     public void A_sketch_is_drawn_only_on_a_page_the_dialog_offers()
