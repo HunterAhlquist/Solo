@@ -20,7 +20,8 @@ lede: The manifest is the file extension.json at the root of a package. It tells
       "icon": "Timeline", "requires": "Read" }
   ],
   "hooks": ["task.setStatus"],
-  "failOpen": false
+  "failOpen": false,
+  "updates": "https://github.com/me/roadmap/releases/latest/download/release-manifest.json"
 }
 ```
 
@@ -39,6 +40,7 @@ lede: The manifest is the file extension.json at the root of a package. It tells
 | `nav` | No | Entries for the sidebar. See [Navigation entries](#navigation-entries). |
 | `hooks` | With hooks | The operations that your hooks run on. See [Hooks](#hooks). |
 | `failOpen` | No | `true` lets a request continue when a hook fails. The default is `false`. |
+| `updates` | No | The address of the file that offers new versions of your package. See [Updates](#updates). |
 
 A package must have a `server` assembly, a `client` assembly, or the two.
 
@@ -125,6 +127,35 @@ The Admin settings show the list as **Intercepts**, so an administrator can see 
 ### failOpen
 
 By default, a request fails when one of your hooks throws an exception or takes too long. Set `"failOpen": true` only if your hooks give advice and a request can safely continue without them.
+
+## Updates
+
+Contract 1.12 added `updates`. With it, the **Admin settings** offer a new version of your extension, as they do for a bundled extension. Without it, an administrator installs each new package by hand.
+
+Set `updates` to the `https` address of a `release-manifest.json` file. The file has one `extensions` entry for your ID:
+
+```json
+{
+  "schema": 1,
+  "extensions": [
+    {
+      "id": "roadmap",
+      "version": "1.4.0",
+      "asset": "solo-roadmap-1.4.0.zip",
+      "url": "https://github.com/me/roadmap/releases/download/v1.4.0/solo-roadmap-1.4.0.zip",
+      "size": 148231,
+      "sha512": "<the SHA-512 hash of the asset, in base64>",
+      "soloApiVersion": ">=1.12 <2.0",
+      "soloClientVersion": ">=1.12 <2.0"
+    }
+  ]
+}
+```
+
+- **Use an address that does not change.** On GitHub, `releases/latest/download/release-manifest.json` gives the file of the newest release that is not a prerelease.
+- **Solo checks the download.** Solo refuses a package that does not have the `sha512` hash of the entry.
+- **Set the two ranges correctly.** Solo does not offer an entry when the instance does not satisfy its `soloApiVersion` or its `soloClientVersion`. The ranges prevent an update that the instance cannot load.
+- **A package that sets `updates` needs `1.12` in `soloApiVersion`.**
 
 ## What Solo checks at load
 

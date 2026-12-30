@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- The public contract extensions compile against. Versioned independently of
-       the app (see docs/extension-plan.md §10): the host checks a package's
+       the app (see docs/plans/extension-plan.md §10): the host checks a package's
        declared range against ContractVersion and refuses to load out-of-range.
        Published as HunterAhlquist.Solo.Extensibility; the version and package
        metadata live in build/contract-package.props, shared with Solo.Shared.

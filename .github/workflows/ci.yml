@@ -105,20 +105,11 @@ jobs:
         with:
           node-version: 24
 
-      - name: Check browser input, offline caching, file transfers and release assembly
-        run: node --test build/test-tooltip-input.mjs build/test-offline-cache.mjs build/test-file-transfer.mjs build/test-release-artifacts.mjs
-
-      - name: Check release channels, manifest baselines and release gating
-        run: |
-          bash build/test-release-channel.sh
-          bash build/test-release-baseline.sh
-          bash build/test-release-inputs.sh
-          bash build/test-verify-on-main.sh
-          bash build/test-release-gating.sh
-          bash build/test-prune-prereleases.sh
-          bash build/test-testflight-gate.sh
-          bash build/test-nuget-behind.sh
-          bash build/test-changelog.sh
+      # Everything that is not a .NET project: the release scripts under
+      # build/, and the client's own scripts (tests/client-scripts). The
+      # runner finds them by name, so a new test needs no line here.
+      - name: Test the build scripts and the client's scripts
+        run: build/test.sh
 
       - name: Restore
         run: dotnet restore Solo.slnx

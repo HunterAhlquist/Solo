@@ -15,7 +15,8 @@ The contract version is the version of the two contract packages. Declare the lo
 | 1.1 | Client | `ISoloClientApi`. |
 | 1.2 | Server | `ISoloQuery.TaskAssigneeIdentitiesAsync`, `IExtensionFieldStore.SetVersionedAsync`, `ISoloAuditContributor`. |
 | 1.2 | Client | `[TaskDetailExtension]`. |
-| 1.3 | Server | `TaskDto.StartAt`, the operation `task.setSchedule`, `ISoloQuery.CallerAsync`. |
+| 1.3 | Server, client | `TaskDto.StartAt`. |
+| 1.3 | Server | The operation `task.setSchedule`, `ISoloQuery.CallerAsync`. |
 | 1.3 | Client | `[ProjectNavSection]`, `ISoloTaskDrawer`, `[ExtensionSettings]`. |
 | 1.4 | Server | `ISoloLiveUpdates`. |
 | 1.4 | Client | `[ProjectHomeSection]`, `[ProjectCardSection]`, `ISoloLiveTopics`. |
@@ -25,8 +26,15 @@ The contract version is the version of the two contract packages. Declare the lo
 | 1.8 | Server | `ISoloBackground`, `ISoloQuery.MembersAsync`, `CommentAsync` and `TaskCommentsAsync`, `ISoloLiveUpdates.PublishToUserAsync`, and the operations `task.setBoard`, `task.setAssignees` and `epic.setAssignees`. |
 | 1.8 | Client | `[TaskCardExtension]`, `[BoardColumnExtension]`, `[ProjectSettingsSection]`, `[BoardSettingsSection]`, `[AppBarExtension]`, `ISoloTaskMenuContributor`, `ISoloLiveTopics.SubscribeUserAsync`. |
 | 1.9 | Server, client | No new interface. `AuthConfigDto` and `InstanceSettingsDto` have the display name and the tagline of the instance, and `InstanceBranding` has their limits and defaults. |
-
-| 1.10 | Server, client | Client-sent live messages with refreshed sender roles; markdown insertion actions and link labels; authenticated binary API calls; blob images. |
+| 1.10 | Server | [Messages from a page](hooks-and-events.md#messages-from-a-page): `ISoloLiveMessageHandler` and `AddLiveMessageHandler`. |
+| 1.10 | Client | `ISoloLiveTopics.SendAsync`, `IsConnected` and `ConnectionChanged`. [`ISoloMarkdownEditorAction`](client.md#add-buttons-to-the-markdown-editor) and [`ISoloMarkdownLinkProvider`](client.md#give-labels-to-links). [`ISoloClientApi.GetBytesAsync` and `SendBytesAsync`](client.md#binary-data). |
+| 1.11 | Client | [`ISoloWorkspace`](client.md#use-the-full-page). `TaskPickerOptions.IncludeFinished` and `IncludeClosedBoards`. |
+| 1.12 | Server | The manifest field [`updates`](manifest.md#updates). |
+| 1.13 | Server | [`ISoloQuery.AssignedTasksAsync`](server.md#the-tasks-of-one-person). |
+| 1.13 | Client | `[DashboardSection]`, the endpoint `GET api/users/me/tasks`, and the user topic [`BoardHubConstants.AssignedTasksTopic`](hooks-and-events.md#user-topics-of-solo). |
+| 1.14 | Client | [`ISoloTaskPicker.PickAssignedAsync`](client.md#let-a-person-select-a-task). |
+| 1.15 | Server, client | `AssignedTasksDto.Epics` and `AssignedTasksDto.EpicGroups`. |
+| 1.16 | Server, client | No new interface. The shared assembly has the notification and email DTOs that Solo uses. An extension cannot send a notification. |
 | 1.17 | Client | [The kit](client.md#the-kit), `Solo.Shared.Kit`, and [`[WebPage]`](client.md#pages-and-webpage). |
 | 1.18 | Server and client | [File storage](server.md#store-files): `ISoloFiles`, `ISoloFileReferences`, `AddFileReferences`, and [`solo.files`](client.md#move-files) in the browser. |
 | 1.19 | Client | [`ISoloClientApi.StreamAsync`](client.md#read-an-answer-as-it-arrives) and [`ISoloMarkdownRenderer`](client.md#show-markdown). |
@@ -66,7 +74,7 @@ Notes:
 
 ### Task dates
 
-A task has an optional start date, `TaskDto.StartAt`, and an optional deadline, `TaskDto.DeadlineAt`.
+A task has an optional start date, `TaskDto.StartAt`, and an optional deadline, `TaskDto.DeadlineAt`. `StartAt` is a `DateOnly?`, and it is the last parameter of the record.
 
 - A start date needs a deadline, and cannot be after the deadline.
 - `PUT api/tasks/{taskId}/schedule` with `{ startAt, deadlineAt, version }` sets the two dates. It answers `400` for a rule violation and `409` for an old version.
@@ -96,6 +104,8 @@ Call these in `ISoloExtension.ConfigureServices`.
 | `services.AddOperationHook<T>()` | An `ISoloOperationHook`. |
 | `services.AddEventHandler<T>()` | An `ISoloEventHandler`. |
 | `services.AddCredentialIssuer<T>()` | An `ISoloCredentialIssuer`. |
+| `services.AddLiveMessageHandler<T>()` | An `ISoloLiveMessageHandler`. An extension can register only one. |
+| `services.AddFileReferences<T>()` | An `ISoloFileReferences`. |
 
 ## Services from Solo
 
@@ -107,6 +117,7 @@ Call these in `ISoloExtension.ConfigureServices`.
 | `ISoloLiveUpdates` | Directly | [Publish live updates](hooks-and-events.md#live-updates). |
 | `IExtensionFieldStore` | `[FromKeyedServices("<id>")]` | [Fields on core records](server.md#fields-on-core-records). |
 | `ISoloBackground` | `[FromKeyedServices("<id>")]` | [Background work](hooks-and-events.md#background-work). |
+| `ISoloFiles` | `[FromKeyedServices("<id>")]` | [Store files](server.md#store-files). |
 
 ### Client half
 
@@ -117,6 +128,8 @@ Call these in `ISoloExtension.ConfigureServices`.
 | `ISoloLiveTopics` | [Get live updates](hooks-and-events.md#subscribe-in-the-client-half). |
 | `ISoloTaskPicker` | [Let a person select a task](client.md#let-a-person-select-a-task). |
 | `ISoloContextMenu` | [Show a menu](client.md#show-a-menu). |
+| `ISoloWorkspace` | [Use the full page](client.md#use-the-full-page). |
+| `ISoloMarkdownRenderer` | [Show Markdown](client.md#show-markdown). |
 
 ## Addresses
 
@@ -144,8 +157,14 @@ Call these in `ISoloExtension.ConfigureServices`.
 | Time for `OnBeforeAsync` of a hook | 2 seconds |
 | Time for `OnAfterAsync` of a hook, and for an event handler | 10 seconds |
 | Time for `ItemsAsync` of a task menu contributor | 1 second |
+| Time for `ButtonsAsync` of a Markdown editor action | 1 second |
+| Time for `LabelsAsync` of a Markdown link provider | 1 second |
+| Time for a live message handler | 5 seconds |
 | Length of a live topic | 200 characters |
 | Live topics on one connection | 64 |
+| Length of the kind of a message from a page | 1 to 64 characters |
+| Length of the data of a message from a page | 48,000 characters |
+| Messages from one connection | A burst of 200, then 50 for each second |
 
 ## Instance settings for extensions
 

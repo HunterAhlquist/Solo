@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 
-const source=fs.readFileSync(new URL('../src/Solo.Client/wwwroot/js/solo-interop.js',import.meta.url),'utf8');
+const source=fs.readFileSync(new URL('../../src/Solo.Client/wwwroot/js/solo-interop.js',import.meta.url),'utf8');
 function page(){
     const listeners=new Map(),dataset={};
     vm.runInNewContext(source,{

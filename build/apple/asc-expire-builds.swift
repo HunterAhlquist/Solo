@@ -1,5 +1,5 @@
 // Expires all but the newest builds of the preview app on TestFlight:
-// `swift build/asc-expire-builds.swift <key.p8> <IOS|MAC_OS> [keep]`, with
+// `swift build/apple/asc-expire-builds.swift <key.p8> <IOS|MAC_OS> [keep]`, with
 // ASC_KEY_ID and ASC_ISSUER_ID set. `keep` is how many stay, 3 unless said.
 // `--check` in place of the arguments tries the choosing against made-up
 // builds and touches nothing.

@@ -7,8 +7,9 @@ description: Build a Solo extension — a self-contained package adding endpoint
 
 **Read [docs/writing-extensions.md](../../../docs/writing-extensions.md) before writing
 code.** It is the authoring recipe: project setup, manifest, entry point, data,
-endpoints, hooks, events, client pages, packaging, and a table of common
-mistakes. `docs/extension-plan.md` is the design record explaining *why* the
+endpoints, hooks, events, client pages, packaging, a table of common
+mistakes, and an index of every later seam with the page under
+`site/extensions/` that documents it. `docs/plans/extension-plan.md` is the design record explaining *why* the
 system is shaped this way — not what you need in order to build one.
 
 ## The failure this exists to prevent
