@@ -353,7 +353,7 @@ struct NoteView: View {
         }
         guard let url = URL(string: destination, relativeTo: session.api.baseURL)?.absoluteURL else { return }
         // A note's own address: stay in this design doc when it is one of its notes.
-        if url.host() == session.api.baseURL.host(), let address = NoteAddress.read(url.path()), store.note(address.id) != nil {
+        if RedirectGuard.sameOrigin(url, as: session.api.baseURL), let address = NoteAddress.read(url.path()), store.note(address.id) != nil {
             if address.id == note.id {
                 scroll(toHeading: url.fragment(percentEncoded: false))
             } else {

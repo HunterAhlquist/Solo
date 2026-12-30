@@ -1,10 +1,6 @@
 import Foundation
 
-/// Keeps a request that carries the session from following a redirect off the
-/// instance it was made to. Left to itself the system follows any redirect, and
-/// what it does then with the request's own headers is its to decide: the
-/// session is the instance's and nobody else's, so the request stops there and
-/// the redirect is its answer. A request with no session is followed as ever.
+/// Keeps authenticated requests on the instance, allowing a local HTTP to HTTPS upgrade.
 nonisolated final class RedirectGuard: NSObject, URLSessionTaskDelegate {
     // The form with a completion handler: the compiler falls over on the async one in a class like this.
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -13,13 +9,24 @@ nonisolated final class RedirectGuard: NSObject, URLSessionTaskDelegate {
         completionHandler(!carriesSession || Self.staysHome(from: task.originalRequest?.url, to: request.url) ? request : nil)
     }
 
-    /// Whether a redirect leads to the same server: the same scheme, host and port, or
-    /// the same host over https, which is a proxy sending plain http on to its secure port.
+    static func sameOrigin(_ url: URL, as instance: URL) -> Bool {
+        guard let scheme = instance.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              url.scheme?.lowercased() == scheme, port(of: url) == port(of: instance) else { return false }
+        return sameHost(url, as: instance)
+    }
+
     static func staysHome(from origin: URL?, to destination: URL?) -> Bool {
-        guard let origin, let destination, let from = origin.host()?.lowercased(), let to = destination.host()?.lowercased(),
-              from == to, let scheme = destination.scheme?.lowercased() else { return false }
-        if scheme == "https", origin.scheme?.lowercased() == "http" { return true }
-        return scheme == origin.scheme?.lowercased() && port(of: destination) == port(of: origin)
+        guard let origin, let destination else { return false }
+        if sameOrigin(destination, as: origin) { return true }
+        // A reverse proxy can upgrade to its TLS port. Other ports can serve unrelated apps.
+        return origin.scheme?.lowercased() == "http" && destination.scheme?.lowercased() == "https"
+            && (port(of: destination) == 443 || port(of: destination) == port(of: origin))
+            && sameHost(destination, as: origin)
+    }
+
+    private static func sameHost(_ url: URL, as instance: URL) -> Bool {
+        guard let host = instance.host(), !host.isEmpty, url.user() == nil, url.password() == nil else { return false }
+        return url.host()?.lowercased() == host.lowercased()
     }
 
     private static func port(of url: URL) -> Int {

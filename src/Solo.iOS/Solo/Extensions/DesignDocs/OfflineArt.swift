@@ -568,7 +568,7 @@ final class OfflineArt {
                 continue
             }
             room -= file.size
-            var request = api.request("GET", "api/files/\(file.id.api)")
+            guard var request = try? api.request("GET", "api/files/\(file.id.api)") else { continue }
             request.setValue("*/*", forHTTPHeaderField: "Accept")
             courier.fetch(file.id, request)
         }
@@ -624,7 +624,7 @@ final class OfflineArt {
                 for number in roomy ? waiting[...] : waiting.prefix(3) {
                     let part = try await FilePieces.read(file, upload.range(number))
                     guard !stopped, !isKept(change) else { return !stopped }
-                    var request = api.request("PUT", "api/files/uploads/\(upload.id.api)/pieces/\(number)")
+                    var request = try api.request("PUT", "api/files/uploads/\(upload.id.api)/pieces/\(number)")
                     request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
                     try courier.send(part, of: upload.id, number, request)
                 }

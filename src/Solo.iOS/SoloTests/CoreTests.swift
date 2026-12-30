@@ -1556,12 +1556,30 @@ private func symbolExists(_ name: String) -> Bool {
         RedirectGuard.staysHome(from: URL(string: from), to: URL(string: to))
     }
 
+    @MainActor @Test func requestsAndLinksUseTheInstanceOrigin() throws {
+        let instance = URL(string: "https://solo.example.com/studio/")!
+        let client = APIClient(baseURL: instance, token: "test-session")
+        let request = try client.request("GET", "/api/projects")
+        #expect(request.url?.absoluteString == "https://solo.example.com/studio/api/projects")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-session")
+        #expect(RedirectGuard.sameOrigin(URL(string: "https://SOLO.example.com:443/projects")!, as: instance))
+        for target in ["https://elsewhere.example/", "http://solo.example.com/",
+                       "https://solo.example.com:8443/", "https://other@solo.example.com/",
+                       "file://solo.example.com/api/projects"] {
+            #expect(!RedirectGuard.sameOrigin(URL(string: target)!, as: instance))
+            #expect(throws: URLError.self) { try client.request("GET", target) }
+        }
+        #expect(throws: URLError.self) { try client.request("POST", "//elsewhere.example/api/") }
+    }
+
     @Test func aRedirectIsFollowedOnlyOnTheSameServer() {
         #expect(stays("https://solo.example.com/api/a", "https://solo.example.com/api/b"))
         #expect(stays("https://Solo.Example.com/api/a", "https://solo.example.com:443/api/a"))
         #expect(stays("http://10.0.0.4:5155/api/a", "http://10.0.0.4:5155/api/b"))
         // A proxy sending plain http on to its secure port is the same server.
         #expect(stays("http://solo.example.com/api/a", "https://solo.example.com/api/a"))
+        #expect(!stays("http://solo.example.com/api/a", "https://solo.example.com:8443/api/a"))
+        #expect(!stays("https://solo.example.com/api/a", "https://user@solo.example.com/api/b"))
 
         #expect(!stays("https://solo.example.com/api/a", "https://elsewhere.example/api/a"))
         #expect(!stays("https://solo.example.com/api/a", "https://solo.example.com.elsewhere.example/api/a"))

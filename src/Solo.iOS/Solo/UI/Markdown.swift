@@ -164,7 +164,7 @@ private struct FetchesPictures: ViewModifier {
 /// app's own routes, pasted into a description by someone on a desktop.
 enum SoloLinks {
     static func route(for url: URL, instance: URL) -> Route? {
-        guard url.host() == instance.host(), url.port == instance.port else { return nil }
+        guard RedirectGuard.sameOrigin(url, as: instance) else { return nil }
         let parts = url.pathComponents.filter { $0 != "/" }
         guard parts.count >= 2, parts[0].lowercased() == "projects" else { return nil }
         let project = Aliases.normalize(parts[1])
