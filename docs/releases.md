@@ -126,6 +126,16 @@ refused would still get a release, with the installers and a manifest carried
 forward. A tag that fails the check publishes nothing from either. The check at
 assembly stays where it was, with nothing left for it to find.
 
+A refused tag stays where it was pushed, with no release, and would then be the
+previous tag of the next one: the nearest stable tag in the history, with the
+lowered version in it and no manifest to compare with, so that the next tag
+passed whatever it held. The gate therefore refuses a tag whose previous tag
+has no published manifest, and names it. **After a tag is refused, delete it**
+(`git push origin :refs/tags/<tag>`) before tagging again; the same goes for a
+stable tag whose release never happened for any other reason. Until then a pull
+request is still measured against it, since a pull request has only the
+checkout, and can pass a version the next tag will be refused for.
+
 Refusing a tag in the first job only works while the workflows keep their
 shape, so that is [linted](../build/test-release-first-job.sh) for both: the
 check is a step of that job and is given the tag, every other job needs that
