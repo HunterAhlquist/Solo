@@ -1,6 +1,3 @@
-// Minimal interop surface: browser storage Blazor can't reach on its own.
-// The one-shot pulse/shake animations are driven by adding and removing a CSS
-// class from C#, so they need nothing here. Drag & drop has its own file.
 window.solo = {
     storage: {
         get: key => localStorage.getItem(key),
@@ -11,9 +8,7 @@ window.solo = {
         removeSession: key => sessionStorage.removeItem(key),
     },
 
-    // The instance's display name, kept for js/theme-boot.js to put on the boot
-    // splash and the tab before the next load has reached the API. Null when
-    // the instance has no name of its own, which clears it.
+    // Persisted for js/theme-boot.js to paint the splash and tab before the API responds.
     branding: {
         key: 'solo.displayName',
 
@@ -26,12 +21,10 @@ window.solo = {
         },
     },
 
-    // Keeps a keyboard-highlighted row in view, as the task picker's arrow keys
-    // move it. MudBlazor's helper centres the row, which jumps the list each press.
+    // Use nearest alignment instead of MudBlazor's centering, which jumps on arrow keys.
     scrollIntoView: selector => document.querySelector(selector)?.scrollIntoView({ block: 'nearest' }),
 
-    // Read synchronously at startup so a "match system" user never sees one
-    // frame of the wrong scheme. solo.theme watches for later changes.
+    // Read synchronously at startup so "match system" avoids a wrong-scheme flash.
     systemPrefersDark: () => window.matchMedia('(prefers-color-scheme: dark)').matches,
 
     theme: {
@@ -39,21 +32,15 @@ window.solo = {
         _systemListener: null,
         _watchId: 0,
 
-        // The web build has no desktop bridge, so this is intentionally a no-op
-        // there. Electron validates the source again in its main process.
         setSource: source => window.soloDesktop?.setThemeSource?.(source),
 
-        // data-color-scheme also controls the cached overscroll/boot colors.
-        // Keep it current after startup, including Match system changes.
         setResolvedScheme: isDark => {
             const scheme = isDark ? 'dark' : 'light';
             document.documentElement.dataset.colorScheme = scheme;
             document.documentElement.style.colorScheme = scheme;
         },
 
-        // MudBlazor's helper does not consistently deliver Electron-driven
-        // nativeTheme changes. Own this single media listener so macOS changes
-        // and explicit desktop source changes reach ThemeState the same way.
+        // MudBlazor misses some Electron nativeTheme updates; keep one media listener here.
         watchSystem: dotnetRef => {
             const theme = window.solo.theme;
             if (theme._systemListener) {
@@ -75,18 +62,11 @@ window.solo = {
         },
     },
 
-    // Tells DayRollover when the person comes back to the page — window focus,
-    // or the tab showing again — so a page left open overnight can redraw
-    // around the new day. Focus and visibility both fire on a tab switch; the
-    // second call finds the day already caught up.
     dayRollover: {
         _listener: null,
         _watchId: 0,
 
-        // Remounting the page would drop an open dialog's page underneath it, a
-        // held markdown draft (.markdown-locked, see SoloMarkdown.razor) or
-        // whatever is half-typed in a focused field. Skip the call; the next
-        // return asks again.
+        // Skip remounting while a dialog, locked markdown draft, or focused input is active.
         _busy: () =>
             document.querySelector('.mud-dialog-container, .markdown-locked') !== null ||
             document.activeElement?.matches?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])') === true,
@@ -119,11 +99,6 @@ window.solo = {
         },
     },
 
-    // Rendered markdown link plumbing (see SoloMarkdown.razor). A capture-phase
-    // listener at the bottom of this file records link clicks inside
-    // .markdown-clickable containers, so click-to-edit hosts can tell a link
-    // click from a click on the text around it, and swallows clicks inside
-    // .markdown-locked so an editor's preview can't navigate a draft away.
     markdown: {
         selection: root => {
             const input = root?.querySelector('textarea');
@@ -145,11 +120,7 @@ window.solo = {
     },
 
     auth: {
-        // The API expects the OIDC *ID token* (its ValidAudience is the client
-        // id, and Google's access tokens aren't even JWTs). Blazor's token
-        // provider only exposes the access token, so read the ID token straight
-        // out of the store oidc-client-ts keeps it in. The key is
-        // `oidc.user:{authority}:{clientId}`; scanning avoids re-deriving it.
+        // Blazor only exposes the OAuth access token; API validates the OIDC ID token in oidc-client-ts storage.
         idToken: () => {
             for (const store of [sessionStorage, localStorage]) {
                 for (let i = 0; i < store.length; i++) {
@@ -164,7 +135,6 @@ window.solo = {
                             return token;
                         }
                     } catch {
-                        // Corrupt entry — keep scanning.
                     }
                 }
             }
@@ -173,32 +143,19 @@ window.solo = {
         },
     },
 
-    // -----------------------------------------------------------------------
-    // Desktop shell (Solo.Desktop). window.soloDesktop exists only inside the
-    // Electron app, exposed by its preload. Google refuses to run its sign-in
-    // pages in Electron, so the shell signs in through the system browser on
-    // the instance's own origin; the instance verifies the sign-in, mints a
-    // long-lived Solo session (see `session`), and the shell delivers it to
-    // `deliverSession` below — no provider credential ever reaches the app.
-    // -----------------------------------------------------------------------
+    // Electron exposes window.soloDesktop; Google blocks OAuth in Electron, so sign-in runs in the system browser.
     desktop: {
         _dotnet: null,
 
         available: () => Boolean(window.soloDesktop),
 
-        // Registers the .NET receiver the shell's delivery notifies.
         init: dotnetRef => { window.solo.desktop._dotnet = dotnetRef; },
 
         beginSignIn: () => window.soloDesktop.beginSignIn(),
 
-        // The instance this shell is pointed at, or null on the web build where
-        // the page origin already is the instance. Defensive about the bridge
-        // being absent: this is called unconditionally at startup.
         instanceUrl: async () =>
             (window.soloDesktop?.instanceUrl ? await window.soloDesktop.instanceUrl() : null),
 
-        // Called by the shell when the browser flow completes: the session is
-        // already live server-side, so store it, then tell .NET.
         deliverSession(token, user) {
             window.solo.session.store(token, user);
             if (window.solo.desktop._dotnet) {
@@ -209,27 +166,12 @@ window.solo = {
             return 'stored';
         },
 
-        // Called by the shell when the browser flow could not complete — a
-        // silent return leaves the user staring at the login screen.
         signInFailed(message) {
             window.solo.desktop._dotnet?.invokeMethodAsync('OnSignInFailed', message);
         },
     },
 
-    // -----------------------------------------------------------------------
-    // An app that hosts the client in a web view of its own (HostShell in the
-    // client; Solo's iOS app showing an extension's page). The app puts
-    // window.soloHost in the page before any script runs:
-    //
-    //   routes  regular expressions, as strings, for the paths the app has
-    //           screens of its own for;
-    //   post    a function taking one JSON string, the only way to the app.
-    //
-    // and a session beside it, in sessionStorage under `session`'s keys. The
-    // page is handed nothing else, and can ask for nothing: what it says to
-    // the app is that it is up, that its session was refused, and where it
-    // would like to go, and the app does with each what it sees fit.
-    // -----------------------------------------------------------------------
+    // Native apps hosting an extension page inject window.soloHost ({ routes, post }).
     host: {
         available: () => Boolean(window.soloHost),
 
@@ -237,12 +179,9 @@ window.solo = {
             try {
                 window.soloHost?.post?.(JSON.stringify({ type, ...(detail ?? {}) }));
             } catch {
-                // The app stopped listening; nothing here waits on an answer.
             }
         },
 
-        // Whether the app has a screen of its own for a path relative to the
-        // instance. If so it has been asked to show it, and the caller stays put.
         claim(path) {
             const routes = Array.isArray(window.soloHost?.routes) ? window.soloHost.routes : [];
             const owned = routes.some(route => {
@@ -259,16 +198,8 @@ window.solo = {
         },
     },
 
-    // -----------------------------------------------------------------------
-    // The host context menu (ISoloContextMenu). Inside the desktop shell it is
-    // the operating system's own, through the preload's bridge. Anywhere else
-    // ContextMenuHost draws it, and these place it and walk it by keyboard.
-    // -----------------------------------------------------------------------
     contextMenu: {
-        // { id } once the native menu closes, id null if nothing was chosen; or
-        // null when there's no native menu to show, which leaves it to .NET.
-        // Checked per call rather than via desktop.available(): a shell built
-        // before the bridge had this still has the rest of it.
+        // Check per call so older desktop shells without showContextMenu fall back to the web menu.
         native: async items => {
             if (!window.soloDesktop?.showContextMenu) {
                 return null;
@@ -277,9 +208,6 @@ window.solo = {
             return { id: (await window.soloDesktop.showContextMenu(items)) ?? null };
         },
 
-        // Opens at the point, flipped to the other side of it on either axis
-        // where it would run off the viewport, as a native menu does, then
-        // focuses the first item so the keyboard can take it from there.
         place(menu, x, y) {
             const margin = 8;
             const fit = (at, size, room) => at + size + margin <= room
@@ -310,28 +238,25 @@ window.solo = {
             }
 
             const at = items.indexOf(document.activeElement);
-            const next = step === -Infinity ? 0
-                : step === Infinity ? items.length - 1
-                : at < 0 ? 0
-                : (at + step + items.length) % items.length;
+            let next;
+            if (step === -Infinity) {
+                next = 0;
+            } else if (step === Infinity) {
+                next = items.length - 1;
+            } else if (at < 0) {
+                next = 0;
+            } else {
+                next = (at + step + items.length) % items.length;
+            }
             items[next].focus();
         },
     },
 
-    // -----------------------------------------------------------------------
-    // Solo API sessions. A sign-in buys a long-lived `solo_` session from the
-    // instance, and the server slides its expiry on use. The desktop app holds
-    // it as a bearer token. The web app gets it as an HttpOnly cookie no script
-    // can read, sent only beside the X-Solo-Client header (Solo.Api's
-    // SessionCookie), so only the profile delivered with it is kept here, for
-    // display and as the sign that a session exists.
-    // -----------------------------------------------------------------------
+    // Web stores only the profile beside an HttpOnly session cookie (sent with X-Solo-Client); desktop holds a bearer token.
     session: {
         tokenKey: 'solo.session.token',
         userKey: 'solo.session.user',
 
-        // "Stay signed in" routing: localStorage survives restarts,
-        // sessionStorage scopes to the window. The web passes no token.
         store(token, user) {
             const [into, outOf] = window.solo.google.remember()
                 ? [localStorage, sessionStorage]
@@ -359,9 +284,6 @@ window.solo = {
             }
         },
 
-        // Web: trades a Google credential for the session cookie. Resolves the
-        // profile as JSON, or null when the instance wouldn't mint a session
-        // (an identity nobody invited) or couldn't be reached.
         async begin(credential) {
             try {
                 const response = await fetch(
@@ -376,8 +298,6 @@ window.solo = {
             }
         },
 
-        // Web: whether the instance still honours a session cookie this page
-        // has no profile for. Same result shape as begin().
         async probe() {
             try {
                 const response = await fetch('api/users/me', {
@@ -395,25 +315,27 @@ window.solo = {
             return JSON.stringify(user);
         },
 
-        // The signed-in devices list's label for this session.
         _browserName() {
             const agent = navigator.userAgent;
-            const browser = /Edg\//.test(agent) ? 'Edge'
-                : /Firefox\/|FxiOS/.test(agent) ? 'Firefox'
-                : /Chrome\/|CriOS/.test(agent) ? 'Chrome'
-                : /Safari\//.test(agent) ? 'Safari'
-                : 'Browser';
-            const os = /iPhone|iPad/.test(agent) ? 'iOS'
-                : /Android/.test(agent) ? 'Android'
-                : /Mac OS X/.test(agent) ? 'macOS'
-                : /Windows/.test(agent) ? 'Windows'
-                : /Linux/.test(agent) ? 'Linux'
-                : null;
+            const match = (table, fallback = null) =>
+                table.find(([pattern]) => pattern.test(agent))?.[1] ?? fallback;
+
+            const browser = match([
+                [/Edg\//, 'Edge'],
+                [/Firefox\/|FxiOS/, 'Firefox'],
+                [/Chrome\/|CriOS/, 'Chrome'],
+                [/Safari\//, 'Safari'],
+            ], 'Browser');
+            const os = match([
+                [/iPhone|iPad/, 'iOS'],
+                [/Android/, 'Android'],
+                [/Mac OS X/, 'macOS'],
+                [/Windows/, 'Windows'],
+                [/Linux/, 'Linux'],
+            ]);
             return os ? `${browser} on ${os}` : browser;
         },
 
-        // Sign-out: revoke server-side, then forget locally regardless. With
-        // no token this is the web's cookie, which the response also clears.
         async revoke() {
             const token = this.token();
             try {
@@ -422,28 +344,20 @@ window.solo = {
                     headers: token ? { Authorization: `Bearer ${token}` } : { 'X-Solo-Client': '1' },
                 });
             } catch {
-                // Instance unreachable — the server sweep will expire it.
             }
 
             this.clear();
         },
     },
 
-    // -----------------------------------------------------------------------
-    // Google Identity Services. Google's "Web application" OAuth clients require
-    // a client_secret at the token endpoint even with PKCE, which a browser
-    // cannot hold — so we never touch the token endpoint. GIS returns the ID
-    // token (the `credential`) straight from the authorization step, and the
-    // instance trades it for a session (see `session`); it is never stored.
-    // -----------------------------------------------------------------------
+    // Web OAuth clients require a client_secret at the token endpoint even with PKCE, so GIS returns the ID token directly.
     google: {
         tokenKey: 'solo.google.idtoken',
         rememberKey: 'solo.google.remember',
         _dotnet: null,
         _loading: null,
 
-        // Loaded on demand: an instance signed in with Microsoft should never
-        // fetch a script from Google.
+        // Loaded on demand so Microsoft-only instances never fetch Google scripts.
         _load() {
             if (window.google?.accounts?.id) {
                 return Promise.resolve();
@@ -477,9 +391,6 @@ window.solo = {
             window.solo.google._dotnet?.invokeMethodAsync('OnCredentialReceived', credential);
         },
 
-        // "Stay signed in": the session cookie and the profile survive a
-        // browser restart, or go with the browser session. Defaults to on: this
-        // is a small-team tool. Applies from the next sign-in.
         remember: () => localStorage.getItem(window.solo.google.rememberKey) !== '0',
 
         setRemember(value) {
@@ -488,8 +399,6 @@ window.solo = {
 
         async renderButton(element, theme) {
             await this._load();
-            // Cleared first: this also redraws an existing button when the
-            // scheme changes.
             element.replaceChildren();
             window.google.accounts.id.renderButton(element, {
                 type: 'standard',
@@ -502,13 +411,10 @@ window.solo = {
             });
         },
 
-        // Where sign-ins from before sessions kept the credential. Read once,
-        // to trade a live one for a session, then retired.
         token: () => sessionStorage.getItem(window.solo.google.tokenKey)
             ?? localStorage.getItem(window.solo.google.tokenKey),
 
-        // Dropping a dead credential is not signing out: leave auto-select
-        // alone so the next sign-in can still be silent.
+        // Leave auto-select enabled when retiring a stale credential so silent sign-in still works.
         retire() {
             sessionStorage.removeItem(this.tokenKey);
             localStorage.removeItem(this.tokenKey);
@@ -521,8 +427,7 @@ window.solo = {
     },
 };
 
-// Capture phase, so it runs before Blazor's router and event delegation see
-// the click (see window.solo.markdown above).
+// Capture phase so this runs before Blazor's router handles the click.
 document.addEventListener('click', e => {
     const anchor = e.target instanceof Element ? e.target.closest('a') : null;
     if (!anchor) {
@@ -553,7 +458,7 @@ document.addEventListener('click', e => {
     }, true);
 })();
 
-// Hosted by an app (see `host` above): the styles that leave the app bar's room out key on this.
+// Native host apps key layout adjustments off .solo-hosted.
 if (window.soloHost) {
     document.documentElement.classList.add('solo-hosted');
 }
