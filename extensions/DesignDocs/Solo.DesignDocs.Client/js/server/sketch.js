@@ -31,7 +31,7 @@ export function readSketch(updates,sketch,measure){
         if(!runs)box.text=fit(box.text);
         const layout=textLayout(context,box,'');
         return {text:layout.text,runs:!Number.isFinite(box.x)||!Number.isFinite(box.y)?[]:layout.lines.flatMap(line=>line.runs.map(run=>({
-            text:run.text,x:box.x+run.x,y:box.y+line.top+run.top,width:run.width,size:run.size,bold:!!run.bold,underline:!!run.underline,ink:inks[run.ink]??inks[box.ink]??1})))};
+            text:run.text,x:box.x+run.x,y:box.y+line.top+run.top,width:run.width,size:run.size,bold:Boolean(run.bold),underline:Boolean(run.underline),ink:inks[run.ink]??inks[box.ink]??1})))};
     });
     return JSON.stringify({width,height,pattern:String(meta.pattern??''),strokes,texts});
 }

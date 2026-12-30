@@ -49,7 +49,7 @@ function overlapping(state,style,{from,to}){
 export function formatState(state){
     const range=state.selection.main;if(range.empty)return null;
     const parts=segments(state,range);
-    return Object.fromEntries(FORMAT_KINDS.map(kind=>[kind,parts.length>0&&parts.every(part=>!!enclosing(state,STYLES[kind],part))]));
+    return Object.fromEntries(FORMAT_KINDS.map(kind=>[kind,parts.length>0&&parts.every(part=>Boolean(enclosing(state,STYLES[kind],part)))]));
 }
 
 /**

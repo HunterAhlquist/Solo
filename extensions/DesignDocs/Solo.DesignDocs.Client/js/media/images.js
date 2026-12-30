@@ -39,7 +39,7 @@ export class Images {
     get canWrite(){return this._canWrite;}
     set canWrite(value){this._canWrite=value;for(const entry of this.cards??[]){entry.button.draggable=value;for(const image of entry.button.querySelectorAll('img'))image.draggable=value;}
         const remove=this.dialog?.querySelector('[aria-label="Remove attachment"]');if(remove)remove.hidden=!value||this.viewerFixed;
-        const replace=this.dialog?.querySelector('.design-docs-viewer-replace');if(replace)replace.hidden=!value||!!this.viewerSketch;
+        const replace=this.dialog?.querySelector('.design-docs-viewer-replace');if(replace)replace.hidden=!value||Boolean(this.viewerSketch);
         const conflict=this.dialog?.querySelector('.design-docs-viewer-conflict');if(conflict&&!value)conflict.hidden=true;
     }
     // Concept art is known by its title, which can change; its path, which can't, only starts out the same.
@@ -49,17 +49,17 @@ export class Images {
         if(!this.canWrite||this.disposed)return false;
         // Taken before the dialog opens: what the person is looking at is what they delete.
         const shown=this.identities.get(reference.path),version=isArt(reference.path)?this.art.get(reference.path)?.version:null;
-        const choice=await this.bridge.invokeMethodAsync('ConfirmRemoveAttachment',reference.path,!!reference.sketch);
+        const choice=await this.bridge.invokeMethodAsync('ConfirmRemoveAttachment',reference.path,Boolean(reference.sketch));
         if(choice!=='remove'&&choice!=='delete'||!this.canWrite||this.disposed)return false;
         if(choice==='delete'){
             // Check the embed first: deleting and then failing to remove it would leave a broken embed.
             if(this.actions.removable&&!this.actions.removable(reference)){this.status('Attachment changed elsewhere. Reopen the viewer to remove it.');return false;}
-            if(!await this.bridge.invokeMethodAsync('DeleteAttachment',reference.path,!!reference.sketch,shown??null,version??null)||this.disposed)return false;
+            if(!await this.bridge.invokeMethodAsync('DeleteAttachment',reference.path,Boolean(reference.sketch),shown??null,version??null)||this.disposed)return false;
             // Other embeds of the same file show it as unavailable; the open viewer moves on by itself.
             this.refresh(path=>path===reference.path,false);
             this.actions.remove?.(reference);return true;
         }
-        return !!this.actions.remove?.(reference);
+        return Boolean(this.actions.remove?.(reference));
     }
     async resolve(path) {
         if(!this.cache.has(path)){const loading=(async()=>{
@@ -213,7 +213,7 @@ export class Images {
             await dismiss();if(!this.disposed)await this.bridge.invokeMethodAsync('OpenNote',target.url);
         });owner.hidden=true;
         const showOwner=async(item,serial)=>{
-            let found=null;try{found=await this.bridge.invokeMethodAsync('AttachmentOwner',item.path,!!item.sketch,this.identities.get(item.path)??null);}catch{}
+            let found=null;try{found=await this.bridge.invokeMethodAsync('AttachmentOwner',item.path,Boolean(item.sketch),this.identities.get(item.path)??null);}catch{}
             if(serial!==request||closed)return;
             ownerNote=found;owner.hidden=!found;
             const label=found?`Open “${found.name}”`:'Open owning note';owner.setAttribute('aria-label',label);owner.title=label;
@@ -311,7 +311,7 @@ export class Images {
     }
     spinner(){
         const color=globalThis.document?getComputedStyle(document.body).getPropertyValue('--mud-palette-primary').trim():'';
-        const still=!!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        const still=Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
         return loadingPreview(/^[#\w(),.%\s-]+$/.test(color)?color:undefined,still);
     }
     // Until the preview is ready the slot shows a spinner, not the browser's broken-image icon.

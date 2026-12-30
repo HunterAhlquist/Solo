@@ -306,6 +306,11 @@ public sealed class AssistantController(McpDbContext db, AssistantKey keys, ISol
         }
 
         var end = line.LastIndexOf(' ', 79);
-        return line[..(end > 40 ? end : char.IsHighSurrogate(line[78]) ? 78 : 79)] + "…";
+        if (end <= 40)
+        {
+            end = char.IsHighSurrogate(line[78]) ? 78 : 79;
+        }
+
+        return line[..end] + "…";
     }
 }

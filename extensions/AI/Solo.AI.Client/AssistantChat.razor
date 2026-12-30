@@ -283,7 +283,12 @@
 
     // --- opening, closing and looking back
 
-    private Task ToggleAsync() => !_open ? OpenAsync() : _busy ? Task.CompletedTask : CloseAsync();
+    private Task ToggleAsync()
+    {
+        if (!_open) return OpenAsync();
+        if (_busy) return Task.CompletedTask;
+        return CloseAsync();
+    }
 
     private async Task OpenAsync()
     {
@@ -682,7 +687,8 @@
                 told.TryWrite(next);
             }
 
-            return (ended ? End.Told : stop.IsCancellationRequested ? End.Stopped : End.Lost, null);
+            if (ended) return (End.Told, null);
+            return (stop.IsCancellationRequested ? End.Stopped : End.Lost, null);
         }
         catch (Exception) when (stop.IsCancellationRequested)
         {
@@ -790,7 +796,12 @@
 
         await FaceAsync("mouth", false);
 
-        static int Breath(char c) => c is '.' or '!' or '?' ? 320 : c is ',' or ';' or ':' ? 150 : 0;
+        static int Breath(char c) => c switch
+        {
+            '.' or '!' or '?' => 320,
+            ',' or ';' or ':' => 150,
+            _ => 0,
+        };
     }
 
     // --- the face

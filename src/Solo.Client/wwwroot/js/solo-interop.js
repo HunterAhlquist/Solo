@@ -184,7 +184,7 @@ window.solo = {
     desktop: {
         _dotnet: null,
 
-        available: () => !!window.soloDesktop,
+        available: () => Boolean(window.soloDesktop),
 
         // Registers the .NET receiver the shell's delivery notifies.
         init: dotnetRef => { window.solo.desktop._dotnet = dotnetRef; },
@@ -231,7 +231,7 @@ window.solo = {
     // would like to go, and the app does with each what it sees fit.
     // -----------------------------------------------------------------------
     host: {
-        available: () => !!window.soloHost,
+        available: () => Boolean(window.soloHost),
 
         post(type, detail) {
             try {

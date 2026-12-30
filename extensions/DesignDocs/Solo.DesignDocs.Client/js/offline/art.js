@@ -232,7 +232,7 @@ export class ArtTransfers {
             if(!await this.store.get('art',op.id))return;
             const file=op.sent.file,preview=op.sent.preview??op.previewId??null;
             const result=await this.session.request('POST',op.kind==='add'?`${root}/art/notes/${op.noteId}`:`${root}/art/${op.artId}/versions`,
-                op.kind==='add'?{fileId:file,previewFileId:preview,path:op.path}:{fileId:file,previewFileId:preview,baseVersionId:op.baseVersionId,again:!!op.again});
+                op.kind==='add'?{fileId:file,previewFileId:preview,path:op.path}:{fileId:file,previewFileId:preview,baseVersionId:op.baseVersionId,again:Boolean(op.again)});
             await this.session.store.changeVault(op.vaultId,vault=>{
                 const list=vault.base.art??={available:true,maxFileBytes:0,art:[]};list.art=list.art.filter(a=>a.id!==result.id).concat(result);
             });
@@ -294,7 +294,7 @@ export class ArtTransfers {
             Object.assign(op,{kind:'add',artId:crypto.randomUUID(),noteId:sub,title,path:attachmentPath(sub,`${title.slice(0,180)}-${op.id.slice(0,6)}.art`)});
         }else{
             const artId=this.aliases.get(id)??id,art=(await this.list(vault,view.tree.notes)).art.find(a=>a.id===artId);if(!art)throw new Error('This concept art no longer exists.');
-            Object.assign(op,{kind:'replace',artId,noteId:art.noteId,title:art.title,path:art.path,baseVersionId:this.aliases.get(body.baseVersionId)??body.baseVersionId,again:!!body.again});
+            Object.assign(op,{kind:'replace',artId,noteId:art.noteId,title:art.title,path:art.path,baseVersionId:this.aliases.get(body.baseVersionId)??body.baseVersionId,again:Boolean(body.again)});
             // Saved again before the last save was sent: that one never has to be.
             if(op.again){
                 const last=(await this.ops(vault.id)).filter(o=>o.artId===artId).at(-1);
@@ -317,7 +317,7 @@ export class ArtTransfers {
     }
     async status(vault,files,ops){
         const done=new Map(files.map(f=>[f.id,f])),left=wanted(vault).filter(f=>!done.get(f.id)?.done);
-        return {originals:!!vault.originals,left:left.length,leftBytes:left.reduce((sum,f)=>sum+Math.max(0,f.size-(done.get(f.id)?.held??0)*PIECE),0),pending:ops.filter(op=>op.vaultId===vault.id).length,
+        return {originals:Boolean(vault.originals),left:left.length,leftBytes:left.reduce((sum,f)=>sum+Math.max(0,f.size-(done.get(f.id)?.held??0)*PIECE),0),pending:ops.filter(op=>op.vaultId===vault.id).length,
             total:(vault.base.art?.art??[]).length,totalBytes:(vault.base.art?.art??[]).reduce((sum,a)=>sum+a.current.size,0)};
     }
     async discard(id){

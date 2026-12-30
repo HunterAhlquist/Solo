@@ -54,7 +54,7 @@ export function mountEditor(root, bridge, options) {
         editArt:(shown,choose,beneath)=>editArt({projectId:options.projectId,vaultId:options.vaultId},shown,choose,beneath),
         reference:entry=>mediaReference(text,entry),
         text:(from,to)=>view.state.doc.sliceString(from,to),
-        removable:reference=>provider.canWrite&&!!mediaRange(provider.doc,text,reference),
+        removable:reference=>provider.canWrite&&Boolean(mediaRange(provider.doc,text,reference)),
         remove:reference=>{
             if(!provider.canWrite)return false;
             const range=mediaRange(provider.doc,text,reference);
@@ -177,7 +177,7 @@ export function mountEditor(root, bridge, options) {
     themeObserver.observe(document.body,{attributes:true,attributeFilter:['class','style']});
     const removeSaveGuard=globalThis.solo?.offline?.guard(async()=>{if(root.contains(document.activeElement))document.activeElement.blur();return provider.waitForSave();});
     return {
-        suspend(value){suspended=!!value;root.inert=suspended;if(suspended&&root.contains(document.activeElement))document.activeElement.blur();applyAccess();},
+        suspend(value){suspended=Boolean(value);root.inert=suspended;if(suspended&&root.contains(document.activeElement))document.activeElement.blur();applyAccess();},
         connected:async value=>{await provider.connected(value);if(provider.offline)await bridge.invokeMethodAsync('Ready');},
         permissions(value){images.canWrite=value;provider.options.canWrite=value;provider.connected(provider.online);},
         async receive(kind,data) {

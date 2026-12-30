@@ -138,7 +138,7 @@ export class Provider {
         else chunks.forEach((data,index)=>this.send('compact-part',{id,uptoSeq:this.checkpoint,index,count:chunks.length,data}));
     }
     setWritable(value) {
-        this.canWrite = value && !this.deleted && (this.online||!!this.offline) && !!this.options.canWrite;
+        this.canWrite = value && !this.deleted && (this.online||Boolean(this.offline)) && Boolean(this.options.canWrite);
         // setLocalStateField is a no-op after disconnect cleared the local state.
         if (this.canWrite) this.awareness.setLocalState({...this.awareness.getLocalState(),user:this.options.user});
         else this.awareness.setLocalState(null);

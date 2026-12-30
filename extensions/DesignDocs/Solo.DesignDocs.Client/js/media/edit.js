@@ -38,7 +38,7 @@ export class ArtEdits {
             // What an app saved beside the file goes with it as well, and may be the only copy of somebody's work.
             // One that is being written at this moment is about to be a change.
             if(edit?.changed||moved&&(edit.busy||edit.beside?.length)){
-                const choice=await beneath(()=>this.bridge.invokeMethodAsync('ChooseEdit',art.title,!!edit.changed||!!edit.busy,edit.beside??[]));if(!choice)return;
+                const choice=await beneath(()=>this.bridge.invokeMethodAsync('ChooseEdit',art.title,Boolean(edit.changed)||Boolean(edit.busy),edit.beside??[]));if(!choice)return;
                 if(choice==='current'){await this.drop(edit.id);edit=null;}
             }else if(moved){await this.drop(edit.id);edit=null;}
             if(!edit){
@@ -97,7 +97,7 @@ export class ArtEdits {
         ui.cancel.hidden=true;signal.addEventListener('abort',()=>ui.row.remove(),{once:true});
         const store=async(blob,name,progress)=>{
             const stored=await files.upload(blob,{projectId:tag.projectId,extensionId:'design-docs',name,signal,resume:started.get(blob),onStarted:id=>{started.set(blob,id);pending.add(id);},onProgress:progress});
-            pending.delete(started.get(blob));if(blob===file)kept=!!stored.local;return stored.id;
+            pending.delete(started.get(blob));if(blob===file)kept=Boolean(stored.local);return stored.id;
         };
         try{
             while (true) {
@@ -128,7 +128,7 @@ export class ArtEdits {
                     // Asking for a picture at every save would be unbearable, so the one there is stays.
                     if(preview)picture??=await store(preview,'preview.'+(preview.type.split('/')[1]??'png'));else picture=from.previewFileId??null;
                     say('Finishing…');signal.throwIfAborted();
-                    const attempt=tag.trying??{file:source,preview:picture,basis,again:!!tag.since&&(tag.beside||Date.now()-tag.since<SITTING)};
+                    const attempt=tag.trying??{file:source,preview:picture,basis,again:Boolean(tag.since)&&(tag.beside||Date.now()-tag.since<SITTING)};
                     // What is kept on this device first is never in doubt. For want of room it may have gone straight to the instance after all.
                     if(!tag.trying&&!kept){tag={...tag,trying:attempt};await this.native.tag(edit.id,JSON.stringify(tag));}
                     posting=true;const result=await post(attempt);posting=false;
@@ -160,7 +160,7 @@ export class ArtEdits {
         // Someone may have put another in its place before the answer came. That one is still to be seen, and isn't gone on from;
         // nor is what this was made from, which they may have gone back to.
         const own=answer?.conflicts.find(v=>v.fileId===file),made=own??(answer?.current.fileId===file?answer.current:null);
-        const next={...tag,trying:undefined,artId:answer?.id??tag.artId,title:answer?.title??tag.title,basis:made?.id??ELSEWHERE,since:again&&!tag.beside?tag.since:Date.now(),beside:!!own};
+        const next={...tag,trying:undefined,artId:answer?.id??tag.artId,title:answer?.title??tag.title,basis:made?.id??ELSEWHERE,since:again&&!tag.beside?tag.since:Date.now(),beside:Boolean(own)};
         if(hash)await this.native.sent(edit.id,hash,JSON.stringify(next));else await this.native.tag(edit.id,JSON.stringify(next));
         if(answer)dispatchEvent(new CustomEvent('solo-docs-art',{detail:{vaultId:tag.vaultId,path:answer.path}}));
         if(own&&!tag.beside)await this.bridge.invokeMethodAsync('EditProblem',`Someone else replaced “${next.title}” while you were working on it. Both versions are kept. Open it to choose one.`);
@@ -180,7 +180,7 @@ export class ArtEdits {
 }
 
 let edits=null;
-export const canEditArt=()=>!!edits;
+export const canEditArt=()=>Boolean(edits);
 export const editArt=(place,art,choose,beneath)=>edits?.edit(place,art,choose,beneath);
 export async function startEditing(bridge,options) {
     edits?.dispose();edits=null;if(!globalThis.soloDesktop?.editFile)return null;

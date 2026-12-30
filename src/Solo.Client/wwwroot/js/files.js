@@ -37,7 +37,7 @@
         const problem = await response.json().catch(() => null);
         const error = new Error(problem?.detail ?? problem?.title ?? `The instance answered ${response.status}.`);
         error.status = response.status;
-        error.explained = !!problem?.title;
+        error.explained = Boolean(problem?.title);
         return error;
     }
 

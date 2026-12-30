@@ -196,7 +196,7 @@ export class OfflineSession {
         if(!this.active||options.canceled?.())return null;
         let local;
         if(record){const before=new Y.Doc();Y.applyUpdate(before,record.state);local=Y.encodeStateAsUpdate(doc,Y.encodeStateVector(before));before.destroy();Y.applyUpdate(doc,record.state,remote);}
-        entry={doc,id:options.documentId,vaultId:options.vaultId,projectId:options.projectId,canWrite:projected.canWrite&&!vault.unavailable&&!record?.deleted,deleted:!!record?.deleted,access,status,pending:[],writing:Promise.resolve(),releaseLock,removed:options.removed};
+        entry={doc,id:options.documentId,vaultId:options.vaultId,projectId:options.projectId,canWrite:projected.canWrite&&!vault.unavailable&&!record?.deleted,deleted:Boolean(record?.deleted),access,status,pending:[],writing:Promise.resolve(),releaseLock,removed:options.removed};
         const flush=()=>{
             clearTimeout(entry.timer);entry.timer=null;if(!entry.pending.length)return entry.writing;
             const updates=entry.pending.splice(0);
@@ -207,7 +207,7 @@ export class OfflineSession {
         doc.on('update',changed);entry.flush=flush;this.documents.set(entry.id,entry);
         entry.close=()=>{clearTimeout(entry.timer);doc.off('update',changed);if(this.documents.get(entry.id)===entry)this.documents.delete(entry.id);entry.releaseLock();};
         if(local?.length>2){entry.pending.push(local);flush().catch(()=>{});}
-        return {get canWrite(){return entry.canWrite;},save:async()=>{try{await flush();return !entry.pending.length;}catch{return false;}},hasDraft:()=>!!entry.pending.length||!!entry.saving,
+        return {get canWrite(){return entry.canWrite;},save:async()=>{try{await flush();return !entry.pending.length;}catch{return false;}},hasDraft:()=>Boolean(entry.pending.length)||Boolean(entry.saving),
             apply:async update=>{Y.applyUpdate(doc,update,remote);await this.store.updateDocument(entry.id,entry.projectId,entry.vaultId,[update]);},close:entry.close,flush};
         }finally{if(!entry)await releaseLock();}
     }
@@ -255,7 +255,7 @@ export class OfflineSession {
         const archive=await recoveryArchive(this.store,vaultId,this.art);
         const url=URL.createObjectURL(archive.blob);const a=document.createElement('a');a.href=url;a.download=archive.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }
-    async problems(vaultId){return (await this.store.all('queue')).filter(q=>q.vaultId===vaultId&&q.error).map(q=>({id:q.id,message:q.error,name:q.command?.name??q.documentId,metadata:!!q.command}))
+    async problems(vaultId){return (await this.store.all('queue')).filter(q=>q.vaultId===vaultId&&q.error).map(q=>({id:q.id,message:q.error,name:q.command?.name??q.documentId,metadata:Boolean(q.command)}))
         .concat((await this.art.ops(vaultId)).filter(op=>op.error).map(op=>({id:op.id,message:op.error,name:op.title,metadata:true})));}
     async resolve(id,keepLocal){
         if(await this.art.store.get('art',id)){
@@ -285,7 +285,7 @@ export async function startOffline(bridge,options){
 }
 export const offlineDocument=async(options,doc,access,status)=>(await current())?.openDocument(options,doc,access,status)??null;
 export const offlineAction=async(action,projectId,vaultId,originals=false)=>{if(!session)throw new Error('The offline service is not ready.');if(action==='pin')return session.pin(projectId,vaultId,originals);if(action==='originals')return session.keepOriginals(vaultId,originals);if(action==='forget')return session.forget(vaultId);if(action==='export')return session.exportRecovery(vaultId);if(action==='problems')return session.problems(vaultId);if(action==='retry')return session.resolve(vaultId,true);if(action==='discard')return session.resolve(vaultId,false);};
-export const offlineStatus=async vaultId=>{const vault=await session?.store.get('vaults',vaultId);return {available:!!globalThis.solo?.offline,ready:!!vault?.ready,left:vault?.ready?(await session.art.status(vault,await session.art.store.all('files'),[])).left:0};};
+export const offlineStatus=async vaultId=>{const vault=await session?.store.get('vaults',vaultId);return {available:Boolean(globalThis.solo?.offline),ready:Boolean(vault?.ready),left:vault?.ready?(await session.art.status(vault,await session.art.store.all('files'),[])).left:0};};
 // How much more this site may keep on this device, or null when the browser won't say.
 export const offlineRoom=async()=>{try{const {quota,usage}=await navigator.storage.estimate();return quota?Math.round(quota-usage):null;}catch{return null;}};
 

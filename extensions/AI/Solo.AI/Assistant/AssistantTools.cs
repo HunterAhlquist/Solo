@@ -213,7 +213,18 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
         }
 
         var end = text.LastIndexOf("},", limit - 1, StringComparison.Ordinal);
-        end = end > limit / 2 ? end + 1 : char.IsHighSurrogate(text[limit - 1]) ? limit - 1 : limit;
+        if (end > limit / 2)
+        {
+            end++;
+        }
+        else if (char.IsHighSurrogate(text[limit - 1]))
+        {
+            end = limit - 1;
+        }
+        else
+        {
+            end = limit;
+        }
         return text[..end] + $"\n[Cut off here: {end:N0} of {text.Length:N0} characters. The rest is missing from this result, " +
             "not from Solo. Ask for less at a time, such as one board or one task, and say so if the answer may depend on it.]";
     }

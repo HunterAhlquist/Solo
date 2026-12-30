@@ -8,7 +8,7 @@
 @inject ISnackbar Snackbar
 @inject AuthenticationStateProvider Auth
 @inject NavigationManager Navigation
-<MudMenu Icon="@(_status.Conflicts>0?Icons.Material.Filled.SyncProblem:!_status.Online&&_status.Vaults.Count>0?Icons.Material.Filled.CloudOff:Icons.Material.Filled.Cloud)" aria-label="Offline vault synchronization"
+<MudMenu Icon="@StatusIcon" aria-label="Offline vault synchronization"
          AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
     <MudText Class="px-4 py-2" Typo="Typo.body2">@Label</MudText>
     @if(!string.IsNullOrEmpty(_status.Message)){<MudText Class="px-4 py-2" Typo="Typo.caption">@_status.Message</MudText>}
@@ -17,7 +17,7 @@
     <MudMenuItem Icon="@Icons.Material.Filled.Sync" OnClick="Sync">Sync now</MudMenuItem>
     @foreach(var vault in _status.Vaults){
         <MudMenuItem Href="@($"/docs/{vault.ProjectAlias}/{vault.Id}")" Disabled="@(!vault.Ready)">Open downloaded vault</MudMenuItem>
-        <MudText Class="px-4 pt-2" Typo="Typo.subtitle2">@vault.Name @(!vault.Ready?"· download incomplete":vault.Pending>0?$"· {vault.Pending} pending":"· ready offline")</MudText>
+        <MudText Class="px-4 pt-2" Typo="Typo.subtitle2">@vault.Name @VaultStateLabel(vault)</MudText>
         @if(vault.Ready&&vault.Art is {Total:>0} art){
             @if(art.Left>0){<MudText Class="px-4 d-block" Typo="Typo.caption">@(art.Left==1?"1 art file":$"{art.Left} art files") still to download@(art.LeftBytes>0?$", {AttachmentCatalog.FileSize(art.LeftBytes)}":"")</MudText>}
             <MudMenuItem OnClick="@(()=>Originals(vault.Id,!art.Originals))">@(art.Originals?"Keep only previews of concept art":$"Download original art files ({AttachmentCatalog.FileSize(art.TotalBytes)})")</MudMenuItem>
@@ -32,7 +32,31 @@
     private readonly CancellationTokenSource _stop=new();
     private string? _email,_removing;
     private SyncStatus _status=new();private IJSObjectReference? _module,_agent,_edits;private DotNetObjectReference<OfflineSync>? _reference;private bool _disposed;
-    private string Label=>_status.Vaults.Count==0?"No downloaded vaults.":_status.Conflicts>0?$"{_status.Conflicts} changes need attention. Local work is retained.":_status.Pending>0?$"{(_status.Online?"Syncing":"Offline")} · {_status.Pending} pending changes":_status.Online?"Downloaded vaults are synced":"Offline · saved on this device";
+    private string StatusIcon
+    {
+        get
+        {
+            if (_status.Conflicts > 0) return Icons.Material.Filled.SyncProblem;
+            if (!_status.Online && _status.Vaults.Count > 0) return Icons.Material.Filled.CloudOff;
+            return Icons.Material.Filled.Cloud;
+        }
+    }
+    private string Label
+    {
+        get
+        {
+            if (_status.Vaults.Count == 0) return "No downloaded vaults.";
+            if (_status.Conflicts > 0) return $"{_status.Conflicts} changes need attention. Local work is retained.";
+            if (_status.Pending > 0) return $"{(_status.Online ? "Syncing" : "Offline")} · {_status.Pending} pending changes";
+            return _status.Online ? "Downloaded vaults are synced" : "Offline · saved on this device";
+        }
+    }
+    private static string VaultStateLabel(DownloadedVault vault)
+    {
+        if (!vault.Ready) return "· download incomplete";
+        if (vault.Pending > 0) return $"· {vault.Pending} pending";
+        return "· ready offline";
+    }
     protected override async Task OnInitializedAsync(){Auth.AuthenticationStateChanged+=AccountChanged;await Start();}
     private async Task Start(){
         _email=(await Auth.GetAuthenticationStateAsync()).User.FindFirst("email")?.Value;

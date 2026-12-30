@@ -68,7 +68,7 @@ export function textLayout(context,box,family){
 export function uniformFace(layout){
     let face=null;
     for(const line of layout.lines)for(const run of line.runs){
-        const current={size:run.size,bold:!!run.bold,italic:!!run.italic};
+        const current={size:run.size,bold:Boolean(run.bold),italic:Boolean(run.italic)};
         if(!face)face=current;
         else if(face.size!==current.size||face.bold!==current.bold||face.italic!==current.italic)return null;
     }

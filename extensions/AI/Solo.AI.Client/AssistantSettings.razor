@@ -197,8 +197,18 @@ else
         // One provider's model and key mean nothing to another.
         _provider = provider;
         (_key, _test, _modelsProblem) = (null, null, null);
-        _model = provider == _saved!.Provider && _saved.Model.Length > 0 ? _saved.Model : provider == AssistantProvider.Anthropic ? SuggestedModel : null;
+        _model = DefaultModelFor(provider);
         _context ??= Own ? 32_768 : null;
+    }
+
+    private string? DefaultModelFor(AssistantProvider provider)
+    {
+        if (provider == _saved!.Provider && _saved.Model.Length > 0)
+        {
+            return _saved.Model;
+        }
+
+        return provider == AssistantProvider.Anthropic ? SuggestedModel : null;
     }
 
     private SaveAssistantSettingsRequest Request(string? key = null) => new(
