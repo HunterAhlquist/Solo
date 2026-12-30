@@ -25,6 +25,12 @@ public sealed class PreferenceLifecycleTests : ComponentTestBase
         Services.AddScoped<ISoloWorkspace>(sp=>sp.GetRequiredService<WorkspaceState>());Services.AddScoped<ISoloContextMenu>(sp=>sp.GetRequiredService<ContextMenuService>());
         ComponentFactories.AddStub<NoteEditor>();ComponentFactories.AddStub<DocHierarchy>();
         var module=JSInterop.SetupModule(_=>true);var loading=module.Setup<VaultViewPreferences>("loadVaultPreferences",_=>true);module.SetupVoid("saveVaultPreferences",_=>true).SetVoidResult();
+        // The preferences are left unanswered on purpose until the rerender is through, and bUnit
+        // fails a script call that has had no answer for DefaultWaitTimeout, one second unless told
+        // otherwise. A runner that took longer than that over the lines between failed this test
+        // with JSRuntimeInvocationNotSetException, which is about the runner and not about the page.
+        var waitTimeout=BunitContext.DefaultWaitTimeout;BunitContext.DefaultWaitTimeout=TimeSpan.FromMinutes(1);
+        try{
         var cut=Render<DesignDocsPage>(p=>p.Add(x=>x.ProjectAlias,"DOCS").Add(x=>x.VaultId,vault));
         cut.WaitForState(()=>module.Invocations.Any(i=>i.Identifier=="loadVaultPreferences"));
         try{
@@ -32,6 +38,7 @@ public sealed class PreferenceLifecycleTests : ComponentTestBase
             Assert.DoesNotContain(module.Invocations,i=>i.Identifier=="saveVaultPreferences");
         }finally{loading.SetResult(new([folder],note,150));}
         cut.WaitForAssertion(()=>Assert.Contains("--design-docs-font-scale:150%",cut.Markup));
+        }finally{BunitContext.DefaultWaitTimeout=waitTimeout;}
     }
 
     [Fact]
