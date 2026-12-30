@@ -38,7 +38,7 @@ public sealed class VaultsController(DesignDocsDbContext db, ISoloQuery query, I
     private async Task<Vault?> Lock(Guid projectId, Guid vaultId, CancellationToken ct)
     {
         await db.Database.BeginTransactionAsync(ct);
-        return (await db.Vaults.FromSqlInterpolated($"SELECT *, xmin FROM ext_design_docs.\"Vaults\" WHERE \"Id\"={vaultId} AND \"ProjectId\"={projectId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault();
+        return await db.LockVaultAsync(projectId, vaultId, ct);
     }
     private async Task Changed(Guid projectId, Guid vaultId, string kind, CancellationToken ct)
     {
@@ -118,8 +118,8 @@ public sealed class VaultsController(DesignDocsDbContext db, ISoloQuery query, I
         if(r.ParentId is {} p && !folders.ContainsKey(p)) return NotFound();
         if(kind=="folders") {
             if(!folders.TryGetValue(id,out var f)) return NotFound();
-            for(var parent=r.ParentId;parent is {} current;parent=folders[current].ParentId)
-                if(current==id) return Problem(statusCode:409,title:"A folder cannot contain itself");
+            if(FolderTree.WouldCreateCycle(folders.ToDictionary(x=>x.Key,x=>x.Value.ParentId),id,r.ParentId))
+                return Problem(statusCode:409,title:"A folder cannot contain itself");
             f.Name=r.Name.Trim(); f.ParentId=r.ParentId; db.Entry(f).Property(x=>x.Version).OriginalValue=r.Version;
         } else {
             var n=await db.Notes.SingleOrDefaultAsync(n=>n.Id==id&&n.VaultId==vaultId,ct); if(n is null) return NotFound();
@@ -138,8 +138,7 @@ public sealed class VaultsController(DesignDocsDbContext db, ISoloQuery query, I
         if(kind=="folders") {
             var folders=await db.Folders.Where(f=>f.VaultId==vaultId).ToListAsync(ct);
             var f=folders.SingleOrDefault(f=>f.Id==id); if(f is null) return NotFound();
-            var removed=new HashSet<Guid>{id}; bool grew;
-            do { grew=false; foreach(var child in folders.Where(x=>x.ParentId.HasValue&&removed.Contains(x.ParentId.Value))) grew|=removed.Add(child.Id); } while(grew);
+            var removed=FolderTree.CollectDescendants(folders.Select(x=>(x.Id,x.ParentId)),id);
             noteIds=await db.Notes.Where(n=>n.VaultId==vaultId&&n.FolderId.HasValue&&removed.Contains(n.FolderId.Value)).Select(n=>n.Id).ToListAsync(ct);
             db.Entry(f).Property(x=>x.Version).OriginalValue=version;db.Remove(f);
         } else {

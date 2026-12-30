@@ -19,10 +19,10 @@ namespace Solo.DesignDocs.Controllers;
 public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, ISoloLiveUpdates live, [FromKeyedServices("design-docs")] ISoloFiles files):ControllerBase
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
-    private async Task<Vault?> Lock(Guid projectId,Guid vaultId,CancellationToken ct)
+    private async Task<Vault?> Lock(Guid projectId, Guid vaultId, CancellationToken ct)
     {
         await db.Database.BeginTransactionAsync(ct);
-        return (await db.Vaults.FromSqlInterpolated($"SELECT *, xmin FROM ext_design_docs.\"Vaults\" WHERE \"Id\"={vaultId} AND \"ProjectId\"={projectId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault();
+        return await db.LockVaultAsync(projectId, vaultId, ct);
     }
     private async Task<Vault?> ReadVault(Guid projectId,Guid vaultId,CancellationToken ct)
     {
@@ -118,7 +118,7 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
         if(r.Action=="create"&&r.Entity is "note" or "sketch")await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({"design-docs:document:"+r.TargetId},0))",ct);
         var receipt=await db.OfflineReceipts.FindAsync([caller.UserId,r.Id],ct);
         if(receipt is not null)return receipt.ProjectId==projectId&&receipt.VaultId==vaultId&&receipt.Hash==hash?Content(receipt.Result,"application/json"):Conflict(new{title="Command ID already used"});
-        var vault=(await db.Vaults.FromSqlInterpolated($"SELECT *, xmin FROM ext_design_docs.\"Vaults\" WHERE \"Id\"={vaultId} AND \"ProjectId\"={projectId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault();
+        var vault = await db.LockVaultAsync(projectId, vaultId, ct);
         if(r.Entity=="vault"){if(!VaultsController.CanManage(caller))return Forbid();if(r.TargetId!=vaultId)return BadRequest();}
         else{if(!await CanWrite(ct))return Forbid();if(vault is null)return NotFound();if(vault.IsClosed)return Conflict(new{title="Design doc is closed"});}
         if(r.Action=="delete"&&r.BaseVersions is not null&&!await DeletionUnchanged(vaultId,r,ct))return Conflict(new{title="Content changed elsewhere. Review it before deleting."});
@@ -142,8 +142,11 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
                     if(f is null)return NotFound();if(f.Version!=r.Version)return Conflict(new{title="Folder changed elsewhere"});
                     if(r.Action=="delete"){deletedDocs=await DocumentIds(vaultId,ct,f.Id);db.Remove(f);}
                     else{
-                        var parents=await db.Folders.Where(x=>x.VaultId==vaultId).ToDictionaryAsync(x=>x.Id,x=>x.ParentId,ct);
-                        for(var p=r.ParentId;p.HasValue;p=parents[p.Value])if(p==f.Id)return Conflict(new{title="A folder cannot contain itself"});
+                        var parents = await db.Folders.Where(x => x.VaultId == vaultId).ToDictionaryAsync(x => x.Id, x => x.ParentId, ct);
+                        if (FolderTree.WouldCreateCycle(parents, f.Id, r.ParentId))
+                        {
+                            return Conflict(new { title = "A folder cannot contain itself" });
+                        }
                         f.Name=r.Name!.Trim();f.ParentId=r.ParentId;
                     }
                 }
@@ -180,9 +183,9 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
                     if(!VaultsController.ValidName(r.Name)||!await db.Notes.AnyAsync(n=>n.Id==owner&&n.VaultId==vaultId,ct))return BadRequest();
                     path=AttachmentPaths.ForNote(owner,r.Name!);
                 }else{
-                    if(!VaultsController.CanManage(caller))return Forbid();
-                    if(string.IsNullOrWhiteSpace(r.Name)||r.Name.Length>1024||r.Name.StartsWith('/')||r.Name.Contains('\\')||r.Name.Split('/').Any(p=>p is "" or "." or ".."||p.Any(char.IsControl)))return BadRequest();
-                    path=r.Name;
+                    if (!VaultsController.CanManage(caller)) return Forbid();
+                    if (!AttachmentPaths.IsValidRelativePath(r.Name)) return BadRequest();
+                    path = r.Name!;
                 }
                 image=new(){Id=r.TargetId,VaultId=vaultId,Path=path};
                 if(await db.Images.AnyAsync(i=>i.VaultId==vaultId&&i.Path==image.Path,ct)){var slash=path.LastIndexOf('/');image.Path=path[..(slash+1)]+r.TargetId.ToString("N")+"-"+path[(slash+1)..];}
@@ -216,8 +219,7 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
             foreach(var f in folders)versions[f.Id]=f.Version;
             foreach(var image in await db.Images.Where(i=>i.VaultId==vaultId).Select(i=>new{i.Id,i.Version}).ToListAsync(ct))versions[image.Id]=image.Version;
         }else if(command.Entity=="folder"){
-            ids.Add(command.TargetId);bool grew;
-            do{grew=false;foreach(var f in folders)if(f.ParentId is {} p&&ids.Contains(p))grew|=ids.Add(f.Id);}while(grew);
+            ids = FolderTree.CollectDescendants(folders.Select(f => (f.Id, f.ParentId)), command.TargetId);
             foreach(var f in folders.Where(f=>ids.Contains(f.Id)))versions[f.Id]=f.Version;
         }
         foreach(var n in notes.Where(n=>command.Entity=="vault"||command.Entity=="folder"&&n.FolderId is {} p&&ids.Contains(p)||command.Entity=="note"&&n.Id==command.TargetId))versions[n.Id]=n.Version;
@@ -232,10 +234,9 @@ public sealed class OfflineController(DesignDocsDbContext db, ISoloQuery query, 
     {
         var notes=db.Notes.Where(n=>n.VaultId==vaultId);
         if(folderId is {} root){
-            var folders=await db.Folders.Where(f=>f.VaultId==vaultId).Select(f=>new{f.Id,f.ParentId}).ToListAsync(ct);
-            var ids=new HashSet<Guid>{root};bool grew;
-            do{grew=false;foreach(var f in folders)if(f.ParentId is {} parent&&ids.Contains(parent))grew|=ids.Add(f.Id);}while(grew);
-            notes=notes.Where(n=>n.FolderId.HasValue&&ids.Contains(n.FolderId.Value));
+            var folders = await db.Folders.Where(f => f.VaultId == vaultId).Select(f => new { f.Id, f.ParentId }).ToListAsync(ct);
+            var ids = FolderTree.CollectDescendants(folders.Select(f => (f.Id, f.ParentId)), root);
+            notes = notes.Where(n => n.FolderId.HasValue && ids.Contains(n.FolderId.Value));
         }
         var noteIds=notes.Select(n=>n.Id);
         return await noteIds.Concat(db.Sketches.Where(s=>noteIds.Contains(s.NoteId)).Select(s=>s.Id)).ToListAsync(ct);

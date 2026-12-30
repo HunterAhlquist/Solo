@@ -128,10 +128,10 @@ public sealed class ArtController(DesignDocsDbContext db,ISoloQuery query,ISoloL
         await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);await Publish(projectId,art,ct);return NoContent();
     }
 
-    private async Task<ActionResult?> Lock(Guid projectId,Guid vaultId,CancellationToken ct)
+    private async Task<ActionResult?> Lock(Guid projectId, Guid vaultId, CancellationToken ct)
     {
-        var vault=(await db.Vaults.FromSqlInterpolated($"SELECT *, xmin FROM ext_design_docs.\"Vaults\" WHERE \"Id\"={vaultId} AND \"ProjectId\"={projectId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault();
-        return vault is null?NotFound():vault.IsClosed?Problem(statusCode:409,title:"Design doc is closed"):null;
+        var vault = await db.LockVaultAsync(projectId, vaultId, ct);
+        return vault is null ? NotFound() : vault.IsClosed ? Problem(statusCode: 409, title: "Design doc is closed") : null;
     }
     // The version a stored file becomes. Only its uploader may attach a file: its id alone is no
     // proof that it was meant for this. A replacement can also keep the preview the art has.

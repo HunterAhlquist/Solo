@@ -21,7 +21,7 @@ public sealed class ImportController(DesignDocsDbContext db,ISoloQuery query,ISo
         if(!caller.IsSuperAdmin&&!caller.IsProjectOwner&&caller.Role!=ProjectRole.ReadWrite)return Forbid();
         if(request.Notes.Any(n=>Encoding.UTF8.GetByteCount(n.Markdown)>1048576||!n.Path.EndsWith(".md",StringComparison.OrdinalIgnoreCase)||n.Path.StartsWith('/')||n.Path.Contains('\\')||n.Path.Split('/')[..^1].Any(p=>!VaultsController.ValidName(p)||p!=p.Trim())||!VaultsController.ValidName(n.Path.Split('/')[^1][..^3])))return BadRequest();
         await using var tx=await db.Database.BeginTransactionAsync(ct);
-        var vault=(await db.Vaults.FromSqlInterpolated($"SELECT *, xmin FROM ext_design_docs.\"Vaults\" WHERE \"Id\"={vaultId} AND \"ProjectId\"={projectId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault();
+        var vault = await db.LockVaultAsync(projectId, vaultId, ct);
         if(vault is null)return NotFound();if(vault.IsClosed)return Problem(statusCode:409,title:"Design doc is closed");
         var folders=await db.Folders.Where(f=>f.VaultId==vaultId).ToListAsync(ct);
         foreach(var imported in request.Notes){

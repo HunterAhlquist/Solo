@@ -18,6 +18,15 @@ public sealed class DesignDocsDbContext(DbContextOptions<DesignDocsDbContext> op
 
     public DbSet<OfflineReceipt> OfflineReceipts => Set<OfflineReceipt>();
 
+    /// <summary>
+    /// Locks a vault row with <c>FOR UPDATE</c> inside the active transaction to serialize
+    /// close/delete with concurrent writes and folder moves.
+    /// </summary>
+    internal async Task<Vault?> LockVaultAsync(Guid projectId, Guid vaultId, CancellationToken ct) =>
+        (await Vaults.FromSqlInterpolated(
+            $"SELECT *, xmin FROM ext_design_docs.\"Vaults\" WHERE \"Id\"={vaultId} AND \"ProjectId\"={projectId} FOR UPDATE")
+            .ToListAsync(ct)).SingleOrDefault();
+
     protected override void OnModelCreating(ModelBuilder b)
     {
         b.HasDefaultSchema(Schema);

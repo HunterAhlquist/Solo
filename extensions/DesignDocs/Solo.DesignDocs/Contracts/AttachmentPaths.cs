@@ -5,6 +5,13 @@ public static class AttachmentPaths
 {
     public static string ForNote(Guid noteId, string name) => $"attachments/{NoteAddress.Encode(noteId)}/{name}";
     public static string FileName(string path) => path[(path.LastIndexOf('/') + 1)..];
+
+    public static bool IsValidRelativePath(string? path) =>
+        !string.IsNullOrWhiteSpace(path) &&
+        path.Length <= 1024 &&
+        !path.StartsWith('/') &&
+        !path.Contains('\\') &&
+        !path.Split('/').Any(segment => segment is "" or "." or ".." || segment.Any(char.IsControl));
     // The note an attachment was created in, read from its path. Imported files keep their
     // original paths and have none.
     public static Guid? Owner(string path)
