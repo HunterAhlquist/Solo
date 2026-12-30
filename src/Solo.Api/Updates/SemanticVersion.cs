@@ -56,7 +56,7 @@ public sealed record SemanticVersion(
         {
             prerelease = span[(dash + 1)..];
             span = span[..dash];
-            if (prerelease.Length == 0)
+            if (!IsPrereleaseText(prerelease))
             {
                 return false;
             }
@@ -80,6 +80,16 @@ public sealed record SemanticVersion(
         version = new SemanticVersion(numbers[0], numbers[1], numbers[2], prerelease);
         return true;
     }
+
+    /// <summary>
+    /// Dot-separated identifiers of ASCII letters, digits and hyphens, as the
+    /// spec has them. A version comes from a feed and ends up in a file name
+    /// (see <c>ExtensionUpdateInstaller</c>), so anything else is not a
+    /// version rather than a version with an odd suffix.
+    /// </summary>
+    private static bool IsPrereleaseText(string prerelease) =>
+        prerelease.Split('.').All(identifier =>
+            identifier.Length > 0 && identifier.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'));
 
     public int CompareTo(SemanticVersion? other)
     {
