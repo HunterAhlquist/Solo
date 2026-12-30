@@ -42,7 +42,10 @@ public sealed class SketchPreviewComponentTests : ComponentTestBase
         await cut.InvokeAsync(()=>live.SendAsync(project,DocTopics.Vault(vault),"sketch",JsonSerializer.Serialize(new{noteId=other,name="Map",path=AttachmentPaths.ForNote(other,"Map.sketch")})));
         Assert.DoesNotContain(editor.Invocations,i=>i.Identifier=="refreshSketches");
         await cut.InvokeAsync(()=>live.SendAsync(project,DocTopics.Vault(vault),"sketch",JsonSerializer.Serialize(new{noteId=note,name="Map",path})));
-        var names=await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(3));Assert.Contains("Map",names);Assert.Contains(path[..^7],names);
+        // Thirty seconds, not three: on a CI runner that had already taken six to get this far, three
+        // ran out and the test failed with TimeoutException. A refresh that is never sent still
+        // fails, only later.
+        var names=await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(30));Assert.Contains("Map",names);Assert.Contains(path[..^7],names);
     }
     [Theory]
     [InlineData(0u)]
