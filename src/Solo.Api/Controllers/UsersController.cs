@@ -43,7 +43,7 @@ public sealed class UsersController : ApiControllerBase
             return Forbid();
         }
 
-        var hasAnyAccess = user.IsSuperAdmin ||
+        var hasAnyAccess = currentUser.IsSuperAdmin ||
             await db.ProjectMembers.AsNoTracking().AnyAsync(m => m.UserId == user.Id, ct);
         return hasAnyAccess ? user.ToDto() : Forbid();
     }

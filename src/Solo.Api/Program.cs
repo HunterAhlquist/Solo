@@ -190,6 +190,8 @@ builder.Services.AddSingleton<ThemeCatalog>();
 builder.Services.AddHttpClient(AvatarConstants.HttpClient, client =>
 {
     client.Timeout = TimeSpan.FromSeconds(10);
+    // Only UserInfo is buffered. Pictures stream under AvatarBytes' separate limit.
+    client.MaxResponseContentBufferSize = 256 * 1024;
     client.DefaultRequestHeaders.UserAgent.ParseAdd("Solo-Avatar-Proxy/1.0");
 })
     // The picture claim out of an OIDC token is a URL the server did not choose,

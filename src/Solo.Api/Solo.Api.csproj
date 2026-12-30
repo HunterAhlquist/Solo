@@ -50,6 +50,10 @@
     <SourceRevisionId>$(SoloSourceRevision)</SourceRevisionId>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Solo.Api.Tests" />
+  </ItemGroup>
+
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>

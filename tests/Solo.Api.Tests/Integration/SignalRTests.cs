@@ -415,6 +415,7 @@ public sealed class SignalRTests(PostgresFixture postgres) : IAsyncLifetime
     /// desktop app it was stolen with keeps listening.
     /// </summary>
     [SkippableTheory]
+    [InlineData("current")]
     [InlineData("device")]
     [InlineData("other devices")]
     [InlineData("everywhere")]
@@ -445,6 +446,7 @@ public sealed class SignalRTests(PostgresFixture postgres) : IAsyncLifetime
 
         var revoked = how switch
         {
+            "current" => await desktop.DeleteAsync("/api/auth/sessions/current"),
             "device" => await _admin.DeleteAsync(
                 $"/api/auth/sessions/{(await _admin.GetJson<List<AuthSessionDto>>("/api/auth/sessions")).Single().Id}"),
             "other devices" => await _admin.DeleteAsync("/api/auth/sessions"),

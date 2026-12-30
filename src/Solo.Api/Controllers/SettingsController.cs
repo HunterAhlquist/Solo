@@ -98,37 +98,23 @@ public sealed class SettingsController(SoloDbContext db, ThemeCatalog themes) : 
             return NotFound();
         }
 
-        if (file is null || file.Length == 0)
+        var upload = await ImageUploads.ReadAsync(
+            file,
+            InstanceBranding.MaxBackgroundBytes,
+            $"A background must be {InstanceBranding.MaxBackgroundBytes / (1024 * 1024)} MB or smaller.",
+            InstanceBranding.BackgroundContentTypes,
+            "A background can be a JPEG, PNG or WebP picture.",
+            ct);
+        if (upload.Bytes is null)
         {
-            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "No file",
-                detail: "Attach an image file in the 'file' field.");
-        }
-
-        if (file.Length > InstanceBranding.MaxBackgroundBytes)
-        {
-            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Too large",
-                detail: $"A background must be {InstanceBranding.MaxBackgroundBytes / (1024 * 1024)} MB or smaller.");
-        }
-
-        var contentType = file.ContentType.ToLowerInvariant();
-        if (!InstanceBranding.BackgroundContentTypes.Contains(contentType))
-        {
-            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Unsupported type",
-                detail: "A background can be a JPEG, PNG or WebP picture.");
-        }
-
-        using var buffer = new MemoryStream();
-        await file.CopyToAsync(buffer, ct);
-        var bytes = buffer.ToArray();
-        // Every later response says it is the type it was sent as: check the bytes agree.
-        if (!ImagesController.LooksLike(contentType, bytes))
-        {
-            return Problem(statusCode: StatusCodes.Status400BadRequest, title: "Not an image",
-                detail: "The file contents don't match the declared image type.");
+            return Problem(
+                statusCode: StatusCodes.Status400BadRequest,
+                title: upload.ErrorTitle,
+                detail: upload.ErrorDetail);
         }
 
         var settings = await db.InstanceSettings.FirstAsync(s => s.Id == InstanceSettings.SingletonId, ct);
-        var image = new ImageAsset { ContentType = contentType, Data = bytes };
+        var image = new ImageAsset { ContentType = upload.ContentType!, Data = upload.Bytes };
         db.ImageAssets.Add(image);
         var replaced = scheme == BackgroundScheme.Dark ? settings.BackgroundImageId : settings.BackgroundLightImageId;
         if (scheme == BackgroundScheme.Dark)
