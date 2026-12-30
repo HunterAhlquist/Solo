@@ -31,7 +31,7 @@ public class ProviderDiscovery(Func<CancellationToken, Task<string?>>? userInfoE
 /// none is stored.</para>
 ///
 /// <para>The token goes to the UserInfo endpoint, and to the picture only when
-/// the picture is on UserInfo's own host: the provider's, as Graph is for
+/// the picture is on UserInfo's own origin, as Graph is for
 /// Entra. A picture anywhere else is a plain address, kept as the ID token's
 /// would be and fetched without a credential by the avatar proxy. UserInfo's
 /// <c>sub</c> has to be the signed-in one, as the OIDC spec requires of a
@@ -152,7 +152,8 @@ public sealed class ProviderPictures(
             return new(Outcome.Updated, "userinfo has no picture now: the kept one was removed");
         }
 
-        if (!string.Equals(pictureUri.Host, userInfo.Host, StringComparison.OrdinalIgnoreCase))
+        if (pictureUri.Port != userInfo.Port ||
+            !string.Equals(pictureUri.IdnHost, userInfo.IdnHost, StringComparison.OrdinalIgnoreCase))
         {
             // A public address, which the avatar proxy fetches as it does the ID token's.
             if (user.AvatarUrl == picture)
@@ -233,11 +234,14 @@ public static class AvatarBytes
     {
         try
         {
-            if (response.Content.Headers.ContentLength > 16 * 1024)
+            const int maxErrorBytes = 16 * 1024;
+            // UserInfo may already be buffered. The picture response can still be streaming.
+            if (response.Content.Headers.ContentLength > maxErrorBytes)
             {
                 return "";
             }
 
+            await response.Content.LoadIntoBufferAsync(maxErrorBytes, ct);
             using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
             var error = body.RootElement.ValueKind == JsonValueKind.Object && body.RootElement.TryGetProperty("error", out var e) ? e : default;
             var code = error.ValueKind switch
@@ -248,7 +252,7 @@ public static class AvatarBytes
             };
             return code is { Length: > 0 and <= 100 } ? $" {code}" : "";
         }
-        catch (Exception e) when (e is JsonException or HttpRequestException or IOException or TaskCanceledException)
+        catch (Exception e) when (e is JsonException or HttpRequestException or IOException or OperationCanceledException)
         {
             return "";
         }
@@ -266,6 +270,10 @@ public static class AvatarBytes
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
             }
 
+            // ResponseHeadersRead ends HttpClient's timeout before the first body byte.
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(client.Timeout);
+            ct = timeout.Token;
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!response.IsSuccessStatusCode)
             {
@@ -301,7 +309,7 @@ public static class AvatarBytes
 
             return buffer.Length == 0 ? (null, "empty") : (new Picture(buffer.ToArray(), contentType), null);
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException)
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException)
         {
             return (null, $"couldn't be fetched: {e.GetType().Name}");
         }

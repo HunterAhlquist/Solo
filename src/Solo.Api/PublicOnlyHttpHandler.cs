@@ -27,6 +27,10 @@ internal static class PublicOnlyHttpHandler
 {
     public static SocketsHttpHandler Create() => new()
     {
+        // Check the destination socket itself. A forward proxy would resolve the target for us.
+        UseProxy = false,
+        // The handler is pooled across users and external hosts.
+        UseCookies = false,
         MaxAutomaticRedirections = 5,
         ConnectCallback = async (context, ct) =>
         {

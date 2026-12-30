@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Solo.Api.Controllers;
+using Solo.Api.Updates;
 using Xunit;
 
 namespace Solo.Api.Tests.Integration;
@@ -30,6 +32,25 @@ public sealed class SecurityHeaderTests(PostgresFixture postgres) : IAsyncLifeti
     {
         _factory?.Dispose();
         return Task.CompletedTask;
+    }
+
+    [SkippableTheory]
+    [InlineData(AvatarConstants.HttpClient)]
+    [InlineData(UpdateOptions.HttpClient)]
+    public void Public_fetches_check_the_destination_directly_and_never_share_cookies(string name)
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var factory = _factory.Services.GetRequiredService<IHttpMessageHandlerFactory>();
+        var handler = factory.CreateHandler(name);
+        while (handler is DelegatingHandler wrapper)
+        {
+            handler = wrapper.InnerHandler!;
+        }
+
+        var transport = Assert.IsType<SocketsHttpHandler>(handler);
+        Assert.NotNull(transport.ConnectCallback);
+        Assert.False(transport.UseProxy);
+        Assert.False(transport.UseCookies);
     }
 
     [SkippableTheory]

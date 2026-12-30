@@ -26,6 +26,7 @@ public sealed class ReleaseFeedClient(
     ILogger<ReleaseFeedClient> logger)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private const int MaxManifestBytes = 1024 * 1024;
 
     /// <summary>
     /// Long enough that a down feed is not hammered, short enough that fixing
@@ -81,7 +82,7 @@ public sealed class ReleaseFeedClient(
             cts.CancelAfter(_options.Timeout);
 
             var client = factory.CreateClient(UpdateOptions.HttpClient);
-            using var response = await client.GetAsync(uri, cts.Token);
+            using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cts.Token);
 
             // A release with no manifest asset is a plain 404 through the
             // /releases/latest/download/ redirect. Worth its own sentence: it
@@ -93,6 +94,7 @@ public sealed class ReleaseFeedClient(
 
             response.EnsureSuccessStatusCode();
 
+            await response.Content.LoadIntoBufferAsync(MaxManifestBytes, cts.Token);
             await using var stream = await response.Content.ReadAsStreamAsync(cts.Token);
             var feed = await JsonSerializer.DeserializeAsync<ReleaseFeed>(stream, Json, cts.Token);
 
