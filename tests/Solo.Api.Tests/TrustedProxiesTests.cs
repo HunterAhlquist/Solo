@@ -34,6 +34,12 @@ public class TrustedProxiesTests
     [InlineData("224.0.0.1")]
     [InlineData("255.255.255.255")]
     [InlineData("ff02::1")]
+    // An IPv4 address a translator or tunnel would deliver the connection to.
+    [InlineData("64:ff9b::a00:4")] // NAT64 for 10.0.0.4.
+    [InlineData("64:ff9b::a9fe:a9fe")] // NAT64 for the metadata address.
+    [InlineData("64:ff9b:1::7f00:1")] // The local-use NAT64 prefix, for 127.0.0.1.
+    [InlineData("2002:c0a8:101::1")] // 6to4 for 192.168.1.1.
+    [InlineData("::10.0.0.4")] // IPv4-compatible, retired but still parsed.
     public void Internal_addresses_are_recognised(string address)
     {
         Assert.True(TrustedProxies.IsPrivate(IPAddress.Parse(address)));
@@ -51,6 +57,9 @@ public class TrustedProxiesTests
     [InlineData("192.0.1.1")]
     [InlineData("198.17.255.255")]
     [InlineData("2606:4700::1111")]
+    // What DNS64 answers with for an IPv4-only site on an IPv6-only host.
+    [InlineData("64:ff9b::808:808")]
+    [InlineData("2002:808:808::1")]
     public void Public_addresses_are_not(string address)
     {
         Assert.False(TrustedProxies.IsPrivate(IPAddress.Parse(address)));

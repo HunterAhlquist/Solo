@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 
 namespace Solo.Api;
 
@@ -82,7 +83,47 @@ public static class TrustedProxies
             return IsPrivate(address.MapToIPv4());
         }
 
+        if (EmbeddedIPv4(address) is { } embedded)
+        {
+            return IsPrivate(embedded);
+        }
+
         return Networks.Any(network => network.Contains(address))
                || NonPublicNetworks.Any(network => network.Contains(address));
     }
+
+    /// <summary>
+    /// The IPv4 address an IPv6 one stands for, where a translator or a tunnel
+    /// would deliver it there: NAT64 (RFC 6052's well-known prefix and RFC
+    /// 8215's local one), 6to4 (RFC 3056) and the retired IPv4-compatible form.
+    /// </summary>
+    /// <remarks>
+    /// Unwrapped rather than refused outright: on an IPv6-only host DNS64
+    /// answers for every IPv4-only site with a NAT64 address, so the public
+    /// ones have to keep working. The private ones are the hole. A name
+    /// resolving to <c>64:ff9b::a00:4</c> is 10.0.0.4 by the time the
+    /// translator has finished with it.
+    /// </remarks>
+    private static IPAddress? EmbeddedIPv4(IPAddress address)
+    {
+        if (address.AddressFamily != AddressFamily.InterNetworkV6)
+        {
+            return null;
+        }
+
+        return IPv4Translation.FirstOrDefault(form => form.Prefix.Contains(address)) is { } form
+            ? new IPAddress(address.GetAddressBytes().AsSpan(form.Offset, 4))
+            : null;
+    }
+
+    /// <summary>Each prefix that carries an IPv4 address, and the byte it starts at.</summary>
+    private static readonly IReadOnlyList<EmbeddedForm> IPv4Translation =
+    [
+        new(new IPNetwork(IPAddress.Parse("64:ff9b::"), 96), 12),
+        new(new IPNetwork(IPAddress.Parse("64:ff9b:1::"), 48), 12),
+        new(new IPNetwork(IPAddress.Parse("2002::"), 16), 2),
+        new(new IPNetwork(IPAddress.Parse("::"), 96), 12),
+    ];
+
+    private sealed record EmbeddedForm(IPNetwork Prefix, int Offset);
 }
