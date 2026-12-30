@@ -81,7 +81,7 @@ Update the server first, and then its extensions. The database is upgraded on th
 
 ### Extensions
 
-#### Solo AI (1.10.0)
+#### Solo AI (1.10.1)
 - **The Assistant**: ask in the app bar what to do next, what blocks a task or what a design doc says. It looks things up in Solo with your own access, says what it looked up, and changes nothing. You can add to a question while it is being answered, or stop the answer. Your chats are yours alone, and are deleted 90 days after their last message. It appears once a super admin gives it a model under **Extensions → Solo AI** in Admin settings: Anthropic or OpenAI with the instance's own API key, or a server of your own that speaks OpenAI's Chat Completions, such as LM Studio or Ollama. There is a daily limit for each person, and projects can be excluded. The key is encrypted at rest, or comes from `Mcp__Assistant__ApiKey`. Requires Solo with contract 1.19.
 - Before their first question, everyone reads what the Assistant sends and to whom, and accepts it. When the provider or its address changes to one they haven't accepted, they are asked again. Earlier chats can be read without accepting. The chat keeps a line in view with the model's name, that it can be wrong, and where questions go.
 - The Assistant no longer sends the model anyone's email address, avatar or super admin status. MCP clients still get them, from `get_me` and `list_members`. `get_project_overview` gives a user ID instead of an address for a member who has no name.
@@ -96,11 +96,11 @@ Update the server first, and then its extensions. The database is upgraded on th
 - Rebuilt on contract 1.19.0 and with current versions of its libraries. The Assistant uses Microsoft.Extensions.AI 10.11.1.
 - Only someone signed in to Solo can generate, rotate or revoke an MCP token. A lesser credential that Solo issues for a session, such as the short-lived one an app gives a page it shows, is refused.
 
-#### Roadmaps (1.10.6)
+#### Roadmaps (1.10.7)
 - Rebuilt on contract 1.19.0 and with current versions of its libraries.
 - A project's owners can create and delete its roadmaps, not only a super admin.
 
-#### Design Docs (1.9.0)
+#### Design Docs (1.9.1)
 - Security fixes to how documents created offline are checked, and to notes written to keep the server busy. They affect earlier versions too, so update when you can.
 - Endpoints for reading design docs from outside the editor: a project's notes by path, a search over names and text, and a note's text in pieces. The Solo AI extension uses them.
 - An endpoint for the picture behind an embed in a note: an image or concept art as it is stored, and a sketch drawn on the server as its preview is, on white paper, with its text in one typeface and without italics.
