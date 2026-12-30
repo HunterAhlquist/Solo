@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Solo.Api.Controllers;
+using Solo.Api.Services;
 using Solo.Data;
 using Solo.Data.Entities;
 
@@ -298,7 +299,7 @@ public static class AvatarBytes
                 return (null, "empty");
             }
 
-            if (!ImagesController.LooksLike(contentType, bytes))
+            if (!ImageUploads.Matches(contentType, bytes))
             {
                 return (null, $"bytes don't match {contentType}");
             }
