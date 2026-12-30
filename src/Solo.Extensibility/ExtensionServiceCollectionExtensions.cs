@@ -7,20 +7,9 @@ namespace Solo.Extensibility;
 public static class ExtensionServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers the extension's own <see cref="DbContext"/> and records it for
-    /// startup migration.
+    /// Registers the extension's <see cref="DbContext"/> with its isolated migrations history
+    /// table and schedules startup migration. Requires <see cref="IExtensionContext.Schema"/>.
     /// </summary>
-    /// <remarks>
-    /// <para>Not plain <c>AddDbContext</c>: the host supplies the connection
-    /// string and pins the migrations history table into the extension's schema,
-    /// so two extensions can never share or contend a history table, and core's
-    /// stays untouched.</para>
-    ///
-    /// <para>The context must declare <c>HasDefaultSchema</c> matching the
-    /// manifest's schema. Migrations are scaffolded by the extension author at
-    /// build time exactly as core's are — they cannot be generated at runtime —
-    /// so the project needs its own <c>IDesignTimeDbContextFactory</c>.</para>
-    /// </remarks>
     public static IServiceCollection AddExtensionDbContext<TContext>(
         this IServiceCollection services, IExtensionContext context)
         where TContext : DbContext
