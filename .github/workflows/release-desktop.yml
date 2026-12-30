@@ -78,13 +78,14 @@ jobs:
 
           # Everything that ends up inside an installer: the shell itself, the
           # Blazor client it serves (plus the shared contracts that client
-          # compiles against), and the icon source. Deliberately excludes
-          # src/Solo.Api, src/Solo.Data, the Dockerfile, and docs — none of
-          # them are packaged.
+          # compiles against, and the versions of the packages it is built
+          # with), and the icon source. Deliberately excludes src/Solo.Api,
+          # src/Solo.Data, the Dockerfile, and docs — none of them are packaged.
           PATHS=(
             src/Solo.Desktop
             src/Solo.Client
             src/Solo.Shared
+            Directory.Packages.props
             Icons
             .github/workflows/release-desktop.yml
           )
@@ -103,6 +104,25 @@ jobs:
             git diff --name-only "${PREVIOUS}" HEAD -- "${PATHS[@]}"
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: github.event_name == 'push'
+        with:
+          node-version: 24
+
+      # Nothing an installer is built from, but this workflow writes to the
+      # same release as ci.yml, from the same tag, and waits for none of it. A
+      # tag that ci.yml refuses because an extension's version went down would
+      # otherwise still get a release from here, with the installers in it and
+      # a manifest carried forward: half of what was tagged. So the same
+      # command runs in both first jobs, and both refuse the tag.
+      - name: Check that no extension's version went down
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ steps.diff.outputs.previous }}
+          TAG: ${{ github.ref_name }}
+        run: bash build/extension-version-gate.sh "$PREVIOUS" "$TAG"
 
   build:
     name: Build (${{ matrix.os }})
@@ -395,7 +415,15 @@ jobs:
     # same reason; the run still reports the failure. A failed Mac build is
     # waited for and then done without: the release goes out with no Mac
     # download, and that job is what reports it.
-    if: always() && github.event_name == 'push' && needs.changes.outputs.version != ''
+    #
+    # None of that is for a tag the first job refused. `always()` would carry
+    # this past that failure too, with the outputs written before the failing
+    # step still there to be read, so the job's result is asked for by name.
+    if: >-
+      always() &&
+      github.event_name == 'push' &&
+      needs.changes.result == 'success' &&
+      needs.changes.outputs.version != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write

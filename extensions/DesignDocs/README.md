@@ -16,7 +16,7 @@ From the repository root:
 
 ```sh
 build/pack-contract.sh
-build/pack-design-docs-extension.sh
+build/pack-extension.sh DesignDocs
 dotnet test extensions/DesignDocs/Solo.DesignDocs.slnx
 ```
 

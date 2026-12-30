@@ -8,8 +8,9 @@ on:
     # not bury one behind the other, and exactly one release holds "latest".
     # `preview-v*` is the same thing published as a prerelease.
     tags: ["v*", "preview-v*"]
+  # Every pull request, whatever it targets: one stacked on another branch is
+  # tested like one into main.
   pull_request:
-    branches: [main]
 
 # Every job starts read-only. The few that publish (the image, the release)
 # ask for exactly what they write, in their own permissions block.
@@ -34,9 +35,10 @@ jobs:
       prerelease: ${{ steps.channel.outputs.prerelease }}
       preview_channel: ${{ steps.channel.outputs.preview_channel }}
       package_label: ${{ steps.channel.outputs.package_label }}
-      mcp: ${{ steps.diff.outputs.mcp }}
-      roadmap: ${{ steps.diff.outputs.roadmap }}
-      design_docs: ${{ steps.diff.outputs.design_docs }}
+      # JSON lists of folder names under extensions/: every extension, and the
+      # ones whose package this release rebuilds.
+      extensions: ${{ steps.diff.outputs.extensions }}
+      changed_extensions: ${{ steps.diff.outputs.changed_extensions }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,130 +72,54 @@ jobs:
           # Nearest earlier stable tag in this series that HEAD descends from.
           # The --exclude keeps the tag being pushed from matching itself; when a
           # second tag sits on the same commit the diff is correctly empty.
-          # Resolved before the short-circuits below because the release job
-          # needs it whatever this one decides: it is where an unchanged
-          # component's manifest entry is carried forward from.
+          # Resolved whatever is decided below, because the release job needs
+          # it either way: it is where an unchanged component's manifest entry
+          # is carried forward from.
           PREVIOUS=$(git describe --tags --abbrev=0 --match "${TAG_PREFIX}*" \
             --exclude "${GITHUB_REF_NAME}" --exclude "${TAG_PREFIX}*-*" HEAD 2>/dev/null || true)
           echo "previous=${PREVIOUS}" >> "$GITHUB_OUTPUT"
 
+          # Pull requests and prereleases build everything. A stable tag is
+          # diffed against PREVIOUS, each component over the inputs that can
+          # change it: the image, and each extension found under extensions/.
+          # With no earlier tag there is nothing to measure against, and the
+          # first release builds everything, which is also what establishes the
+          # complete manifest every later release carries forward from.
           if [ "${GITHUB_EVENT_NAME}" != "push" ] || [ "$IS_PRERELEASE" = "true" ]; then
-            echo "server=true" >> "$GITHUB_OUTPUT"
-            echo "mcp=true" >> "$GITHUB_OUTPUT"
-            echo "roadmap=true" >> "$GITHUB_OUTPUT"
-            echo "design_docs=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # The project-reference closure published by Solo.Api, plus the two
-          # files that define the container. Tests, extensions/, Desktop
-          # sources, the solution file, workflow changes, and local launch
-          # settings cannot alter the final image.
-          SERVER_PATHS=(
-            Dockerfile
-            .dockerignore
-            src/Solo.Api
-            src/Solo.Client
-            src/Solo.Data
-            src/Solo.Extensibility
-            src/Solo.Extensions
-            src/Solo.Shared
-            ":(exclude)src/Solo.Api/Properties/launchSettings.json"
-          )
-
-          # Source and packaging inputs that can change the installable MCP
-          # package. Both halves build from the contract packages, which are
-          # packed from src/Solo.Extensibility and src/Solo.Shared on every run,
-          # so those stay inputs. Its tests and READMEs are not copied into the
-          # package.
-          MCP_PATHS=(
-            src/Solo.Extensibility
-            src/Solo.Shared
-            extensions/nuget.config
-            extensions/AI/Solo.AI
-            extensions/AI/Solo.AI.Client
-            build/pack-ai-extension.sh
-            ":(exclude)extensions/AI/Solo.AI/README.md"
-            ":(exclude)extensions/AI/Solo.AI.Client/README.md"
-            ":(exclude)extensions/AI/Solo.AI.Client/js/sandbox"
-            ":(exclude)extensions/AI/Solo.AI.Client/js/test"
-          )
-
-          # The same, for the Roadmaps package.
-          ROADMAP_PATHS=(
-            src/Solo.Extensibility
-            src/Solo.Shared
-            extensions/nuget.config
-            extensions/Roadmap/Solo.Roadmap
-            extensions/Roadmap/Solo.Roadmap.Client
-            build/pack-roadmap-extension.sh
-            ":(exclude)extensions/Roadmap/Solo.Roadmap/README.md"
-          )
-
-          DESIGN_DOCS_PATHS=(
-            src/Solo.Extensibility src/Solo.Shared extensions/nuget.config
-            extensions/DesignDocs/Solo.DesignDocs extensions/DesignDocs/Solo.DesignDocs.Client
-            build/pack-design-docs-extension.sh
-            ":(exclude)extensions/DesignDocs/Solo.DesignDocs/README.md"
-            ":(exclude)extensions/DesignDocs/Solo.DesignDocs.Client/README.md"
-          )
-
-          # The first release of this unified series has no earlier `v*` tag to
-          # measure against, so it builds and attaches everything. That is also
-          # what establishes the complete manifest every later release carries
-          # its unchanged components forward from.
-          if [ -z "${PREVIOUS}" ]; then
-            echo "No earlier ${TAG_PREFIX}* tag in this history — building."
-            echo "server=true" >> "$GITHUB_OUTPUT"
-            echo "mcp=true" >> "$GITHUB_OUTPUT"
-            echo "roadmap=true" >> "$GITHUB_OUTPUT"
-            echo "design_docs=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if git diff --quiet "${PREVIOUS}" HEAD -- "${SERVER_PATHS[@]}"; then
-            echo "::notice::No server image inputs changed since ${PREVIOUS}; skipping image publication."
-            echo "server=false" >> "$GITHUB_OUTPUT"
+            bash build/release-inputs.sh --all >> "$GITHUB_OUTPUT"
           else
-            echo "Server image inputs changed since ${PREVIOUS}:"
-            git diff --name-only "${PREVIOUS}" HEAD -- "${SERVER_PATHS[@]}"
-            echo "server=true" >> "$GITHUB_OUTPUT"
+            bash build/release-inputs.sh "${PREVIOUS}" >> "$GITHUB_OUTPUT"
           fi
 
-          if git diff --quiet "${PREVIOUS}" HEAD -- "${MCP_PATHS[@]}"; then
-            echo "::notice::No MCP package inputs changed since ${PREVIOUS}; skipping extension publication."
-            echo "mcp=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "MCP package inputs changed since ${PREVIOUS}:"
-            git diff --name-only "${PREVIOUS}" HEAD -- "${MCP_PATHS[@]}"
-            echo "mcp=true" >> "$GITHUB_OUTPUT"
-          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
 
-          if git diff --quiet "${PREVIOUS}" HEAD -- "${ROADMAP_PATHS[@]}"; then
-            echo "::notice::No Roadmaps package inputs changed since ${PREVIOUS}; skipping extension publication."
-            echo "roadmap=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "Roadmaps package inputs changed since ${PREVIOUS}:"
-            git diff --name-only "${PREVIOUS}" HEAD -- "${ROADMAP_PATHS[@]}"
-            echo "roadmap=true" >> "$GITHUB_OUTPUT"
-          fi
-
-          if git diff --quiet "${PREVIOUS}" HEAD -- "${DESIGN_DOCS_PATHS[@]}"; then
-            echo "::notice::No Design Docs package inputs changed since ${PREVIOUS}; skipping extension publication."
-            echo "design_docs=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "Design Docs package inputs changed since ${PREVIOUS}:"
-            git diff --name-only "${PREVIOUS}" HEAD -- "${DESIGN_DOCS_PATHS[@]}"
-            echo "design_docs=true" >> "$GITHUB_OUTPUT"
-          fi
+      # A package below the version the previous release published is one no
+      # server would be offered. The release job refuses it when it assembles
+      # the manifest, but that is after the image has been pushed, which would
+      # leave a release half made. Asked here, in the job every other job waits
+      # for, a tag with this fault publishes nothing; and asked on pull
+      # requests, the fault does not reach main to be tagged.
+      #
+      # A pull request is compared with the manifests at the previous tag,
+      # which needs nothing but the checkout. A tag is compared as well with
+      # the manifest its release will be merged over, found the way the release
+      # job finds it, so that what passes here is what that job would pass.
+      # Desktop Release starts from the same tag and runs the same command, so
+      # that neither workflow publishes for a tag the other refused over this.
+      - name: Check that no extension's version went down
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ steps.diff.outputs.previous }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: bash build/extension-version-gate.sh "$PREVIOUS" "$TAG"
 
   build-test:
     needs: changes
     if: >-
       needs.changes.outputs.server == 'true' ||
-      needs.changes.outputs.mcp == 'true' ||
-      needs.changes.outputs.roadmap == 'true' ||
-      needs.changes.outputs.design_docs == 'true'
+      needs.changes.outputs.changed_extensions != '[]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -206,12 +132,15 @@ jobs:
           node-version: 24
 
       - name: Check browser input, offline caching, file transfers and release assembly
-        run: node --test build/test-tooltip-input.mjs build/test-offline-cache.mjs build/test-file-transfer.mjs build/test-release-artifacts.mjs
+        run: node --test build/test-tooltip-input.mjs build/test-offline-cache.mjs build/test-file-transfer.mjs build/test-release-artifacts.mjs build/test-extension-versions.mjs
 
       - name: Check release channels, manifest baselines and release gating
         run: |
           bash build/test-release-channel.sh
           bash build/test-release-baseline.sh
+          bash build/test-release-inputs.sh
+          bash build/test-extension-version-gate.sh
+          bash build/test-release-first-job.sh
           bash build/test-release-gating.sh
           bash build/test-prune-prereleases.sh
           bash build/test-testflight-gate.sh
@@ -254,60 +183,44 @@ jobs:
       # Solo.slnx. Its tests load the package into the real host, so they run
       # whenever this job does: a change to core can break an extension that
       # did not change.
-      - name: Test the Solo AI extension
-        run: dotnet test extensions/AI/Solo.AI.slnx -c Release --logger "trx" --results-directory TestResults
+      #
+      # Each ships as a package rather than inside the image: an operator drops
+      # it into the extensions volume and restarts. It is packed before it is
+      # tested, on every run, which proves the package still assembles and
+      # bundles the scripts Solo AI and Design Docs carry, some of which Design
+      # Docs' tests read. Only a package this release rebuilds lands where the
+      # upload below looks; an unchanged one is built and left behind.
+      #
+      # The extensions are whatever build/release-inputs.sh found, so a new
+      # one is tested, packed and released without a step of its own here.
+      - name: Package and test the extensions
+        env:
+          EXTENSIONS: ${{ needs.changes.outputs.extensions }}
+          CHANGED: ${{ needs.changes.outputs.changed_extensions }}
+        run: |
+          set -euo pipefail
+          for name in $(jq -r '.[]' <<< "$EXTENSIONS"); do
+            if jq -e --arg name "$name" 'index($name) != null' <<< "$CHANGED" > /dev/null; then
+              output=artifacts/packages
+            else
+              output="$RUNNER_TEMP/unreleased-packages"
+            fi
 
-      - name: Test the Roadmaps extension
-        run: dotnet test extensions/Roadmap/Solo.Roadmap.slnx -c Release --logger "trx" --results-directory TestResults
+            echo "::group::Package $name"
+            build/pack-extension.sh "$name" "$output"
+            echo "::endgroup::"
 
-      # Solo AI and Design Docs both bundle scripts as they are packed.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
+            echo "::group::Test $name"
+            dotnet test "extensions/$name/Solo.$name.slnx" -c Release --logger "trx" --results-directory TestResults
+            echo "::endgroup::"
+          done
 
-      # Solo AI, with the MCP server, ships as an extension package rather than inside the
-      # image: an operator drops it into the extensions volume and restarts.
-      # Every PR proves the package still assembles. A tagged build only packs
-      # it when an input changed since the previous server release.
-      - name: Package the Solo AI extension
-        if: github.event_name == 'pull_request' || needs.changes.outputs.mcp == 'true'
-        run: build/pack-ai-extension.sh
-
-      - name: Upload the Solo AI extension package
-        if: github.event_name == 'pull_request' || needs.changes.outputs.mcp == 'true'
+      - name: Upload the extension packages
+        if: needs.changes.outputs.changed_extensions != '[]'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mcp-extension
-          path: artifacts/solo-mcp-*.zip
-          if-no-files-found: error
-          retention-days: 7
-
-      # The Roadmaps extension, packaged and gated the same way.
-      - name: Package the Roadmaps extension
-        if: github.event_name == 'pull_request' || needs.changes.outputs.roadmap == 'true'
-        run: build/pack-roadmap-extension.sh
-
-      - name: Upload the Roadmaps extension package
-        if: github.event_name == 'pull_request' || needs.changes.outputs.roadmap == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: roadmap-extension
-          path: artifacts/solo-roadmap-*.zip
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Package the Design Docs extension
-        run: build/pack-design-docs-extension.sh
-
-      - name: Test the Design Docs extension
-        run: dotnet test extensions/DesignDocs/Solo.DesignDocs.slnx -c Release --logger "trx" --results-directory TestResults
-
-      - name: Upload the Design Docs extension package
-        if: github.event_name == 'pull_request' || needs.changes.outputs.design_docs == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: design-docs-extension
-          path: artifacts/solo-design-docs-*.zip
+          name: extension-packages
+          path: artifacts/packages/solo-*.zip
           if-no-files-found: error
           retention-days: 7
 
@@ -390,9 +303,15 @@ jobs:
     # lets a train that changed nothing on the server still publish the release
     # and carry its manifest forward. A changed server must have published to
     # GHCR successfully before its release is created.
+    #
+    # `always()` also lets it past a first job that failed, and that job's
+    # outputs up to the step that failed are still there to satisfy the rest of
+    # this. So its result is asked for by name: a tag the first job refused
+    # publishes nothing.
     if: >-
       always() &&
       github.event_name == 'push' &&
+      needs.changes.result == 'success' &&
       needs.changes.outputs.version != '' &&
       (needs.build-test.result == 'success' || needs.build-test.result == 'skipped') &&
       (needs.changes.outputs.server != 'true' || needs.publish-image.result == 'success')
@@ -412,21 +331,9 @@ jobs:
           node-version: 24
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.changes.outputs.mcp == 'true'
+        if: needs.changes.outputs.changed_extensions != '[]'
         with:
-          name: mcp-extension
-          path: artifacts
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.changes.outputs.roadmap == 'true'
-        with:
-          name: roadmap-extension
-          path: artifacts
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.changes.outputs.design_docs == 'true'
-        with:
-          name: design-docs-extension
+          name: extension-packages
           path: artifacts
 
       - name: Label agent preview packages
@@ -469,16 +376,25 @@ jobs:
           ' "$VERSION" "$TAG" "$IMAGE" "$contract" > server.json
           cat server.json
 
+      # --sources and --names say which extensions the repository holds now.
+      # The entry of one that was deleted would otherwise be carried forward
+      # for good: nothing rebuilds it, so nothing ever replaces or removes it.
       - name: Assemble the release manifest
         env:
           VERSION: ${{ needs.changes.outputs.version }}
           PRERELEASE: ${{ needs.changes.outputs.prerelease }}
           BASELINE: ${{ steps.baseline.outputs.path }}
+          EXTENSIONS: ${{ needs.changes.outputs.extensions }}
+          PACKAGE_LABEL: ${{ needs.changes.outputs.package_label }}
         run: |
           set -euo pipefail
           args=(--out release-manifest.json --tag "$TAG" --version "$VERSION" --prerelease "$PRERELEASE"
                 --packages artifacts
+                --sources extensions --names "$EXTENSIONS"
                 --base "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG}/")
+          # Each package's name is checked against the manifest inside it, and
+          # an agent's preview has its word in the name (the step above).
+          if [ -n "$PACKAGE_LABEL" ]; then args+=(--package-label "$PACKAGE_LABEL"); fi
           if [ -n "$BASELINE" ]; then args+=(--baseline "$BASELINE"); fi
           if [ -f server.json ]; then args+=(--fragment server.json); fi
           node build/release-manifest.mjs "${args[@]}"

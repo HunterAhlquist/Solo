@@ -279,7 +279,7 @@ the extension is still loaded.
 **`solo-mcp`** ([extensions/AI](extensions/AI)) lets an LLM client read and edit Solo's boards. It is a package like any
 other, not part of the image: download `solo-mcp-<version>.zip` from the
 [releases](../../releases), copy it into the extensions directory, and restart.
-`build/pack-ai-extension.sh` builds the same archive locally.
+`build/pack-extension.sh AI` builds the same archive locally.
 
 The package carries both halves: the server ([Solo.AI](extensions/AI/Solo.AI)) and
 the pages ([Solo.AI.Client](extensions/AI/Solo.AI.Client)), whose **MCP access**
@@ -323,7 +323,7 @@ under the grid, which is how the eleven-minute battle theme got caught.
 Whoever else has the roadmap open shows in the header.
 
 Install it like the MCP package: `solo-roadmap-<version>.zip` from the
-[releases](../../releases), or `build/pack-roadmap-extension.sh` locally. The
+[releases](../../releases), or `build/pack-extension.sh Roadmap` locally. The
 full feature list is in [its README](extensions/Roadmap/Solo.Roadmap/README.md).
 
 ![The Road to Next Fest roadmap: bars for tasks across the Vertical Slice, Art & Audio and Bugs boards, today's column highlighted, dotted milestone lines for the vertical slice playtest and the publisher pitch, the overdue battle-theme bar in red, and the Missed deadlines table below](docs/images/screenshots/roadmap.png)
@@ -438,9 +438,11 @@ dotnet test extensions/AI/Solo.AI.slnx
 dotnet test extensions/Roadmap/Solo.Roadmap.slnx
 
 # Design Docs embeds scripts that its packaging step bundles, so pack it first.
-build/pack-design-docs-extension.sh
+build/pack-extension.sh DesignDocs
 dotnet test extensions/DesignDocs/Solo.DesignDocs.slnx
 ```
+
+Package versions are written once, in [Directory.Packages.props](Directory.Packages.props) (and [tests/TestPackages.props](tests/TestPackages.props) for what only tests use, [extensions/Directory.Packages.props](extensions/Directory.Packages.props) for what only extensions use), so a `PackageReference` in a project names the package and no version.
 
 Migrations are applied automatically on startup. To add one:
 
@@ -451,7 +453,7 @@ dotnet ef migrations add <Name> --project src/Solo.Data --startup-project src/So
 
 ## CI & image publishing
 
-[.github/workflows/ci.yml](.github/workflows/ci.yml) builds and tests every PR into `main`. Pushing a **`v<version>`** tag releases the whole train: this workflow publishes the container image and the extension packages, [release-desktop.yml](.github/workflows/release-desktop.yml) publishes the installers, and both attach to **one** GitHub release for that tag, using the workflow's `GITHUB_TOKEN` — no extra secrets needed. One release per train means marking it latest is unambiguous. A changed container image goes to **`ghcr.io/hunterahlquist/solo`**; the tag is stripped to produce the image tags, so `v1.18.0` publishes `1.18.0`, `1.18`, `latest`, and `sha-…`, while a prerelease like `v1.18.0-rc.1` skips the floating `1.18`.
+[.github/workflows/ci.yml](.github/workflows/ci.yml) builds and tests every pull request. Pushing a **`v<version>`** tag releases the whole train: this workflow publishes the container image and the extension packages, [release-desktop.yml](.github/workflows/release-desktop.yml) publishes the installers, and both attach to **one** GitHub release for that tag, using the workflow's `GITHUB_TOKEN` — no extra secrets needed. One release per train means marking it latest is unambiguous. A changed container image goes to **`ghcr.io/hunterahlquist/solo`**; the tag is stripped to produce the image tags, so `v1.18.0` publishes `1.18.0`, `1.18`, `latest`, and `sha-…`, while a prerelease like `v1.18.0-rc.1` skips the floating `1.18`.
 
 Each component is diffed separately against the previous `v*` tag the commit descends from, over the inputs that can actually change it, and only what changed is built and attached — a test-, documentation- or workflow-only commit releases nothing but notes, and an unchanged extension doesn't get a second identical zip. Because a release therefore holds only part of the product, every release also carries a `release-manifest.json` describing *all* of it, with each unchanged component still pointing at the release that holds its asset. That file is the update feed for the server's update indicator, in-place extension updates, and third-party extension packages. **[docs/releases.md](docs/releases.md) is the full account**, including the desktop updater feed and the two constraints that are easy to break by accident; **[docs/updates.md](docs/updates.md)** covers the other half — how an instance, a desktop app and an installed extension find out they are behind, and what applying an update actually does.
 

@@ -333,13 +333,13 @@ See [writing-extensions.md](../../docs/writing-extensions.md#contract-16).
 ## Building the package
 
 ```bash
-build/pack-roadmap-extension.sh
+build/pack-extension.sh Roadmap
 ```
 
 Produces `artifacts/solo-roadmap-<version>.zip`, containing `extension.json`,
 `server/Solo.Roadmap.dll`, `client/Solo.Roadmap.Client.dll` and `content/`.
-The script refuses to run if the manifest and either csproj disagree about the
-version; bump all three together.
+The version is the manifest's, and is written only there:
+`extensions/Directory.Build.props` stamps it on both assemblies.
 
 CI builds this package on every pull request. For a `v*` tag, it attaches
 the package to the GitHub release only when the Roadmaps sources, shared

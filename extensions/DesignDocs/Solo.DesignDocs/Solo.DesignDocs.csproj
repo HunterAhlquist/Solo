@@ -5,7 +5,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <Version>1.9.0</Version>
     <!-- Into bin/, so the tests can stage what the package carries. -->
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <!-- The font library is a port of C, pointers included. -->
@@ -14,21 +13,21 @@
 
   <ItemGroup>
     <!-- Keep the contract package out of host tests, which must bind to the host's assembly. -->
-    <PackageReference Include="HunterAhlquist.Solo.Extensibility" Version="1.19.0" PrivateAssets="all" />
+    <PackageReference Include="HunterAhlquist.Solo.Extensibility" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- For drawing a sketch on the server: Jint runs the client's own code to read one, and the other
          draws its text. All of it is managed code, which the host's loader needs: it loads assemblies
          from the package's bytes and has nowhere to put a native library. -->
-    <PackageReference Include="Jint" Version="4.19.0" />
-    <PackageReference Include="StbTrueTypeSharp" Version="1.26.13" />
+    <PackageReference Include="Jint" />
+    <PackageReference Include="StbTrueTypeSharp" />
     <!-- Made by npm run build in Solo.DesignDocs.Client/js. Without it everything works but that. -->
     <EmbeddedResource Include="Drawing\Generated\*" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>

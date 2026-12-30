@@ -1,0 +1,60 @@
+<Project>
+
+  <!-- The one place a package version is written for core, its tests and the
+       bundled extensions. A project names the packages it uses; the version
+       comes from here, so a servicing update is one line and two projects
+       cannot drift onto different versions of the same library.
+
+       extensions/Directory.Packages.props imports this file and adds what only
+       the extensions use. samples/, templates/ and the native app's test
+       plugin opt out with a file of their own: each has to build outside this
+       repository, where this file does not exist, so they keep their versions
+       inline.
+
+       This file is an input to everything built from src/: the server image
+       (the Dockerfile copies it in), the desktop installers and every
+       extension package, so changing it rebuilds all of them at the next
+       release. See build/release-inputs.sh and docs/releases.md. -->
+
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- ASP.NET Core, EF Core and Microsoft.Extensions.* ship together, and the
+         contract assembly and Solo.Data have to unify on one EF Core. Npgsql's
+         provider follows its own patch numbers within the same major. -->
+    <DotNetPackagesVersion>10.0.16</DotNetPackagesVersion>
+  </PropertyGroup>
+
+  <ItemGroup Label="ASP.NET Core, EF Core and the framework's libraries">
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components.Authorization" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components.Web" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.Authentication" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Microsoft.AspNetCore.SignalR.Client" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Microsoft.Extensions.Http" Version="$(DotNetPackagesVersion)" />
+    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+  </ItemGroup>
+
+  <ItemGroup Label="The app">
+    <PackageVersion Include="MailKit" Version="5.2.1" />
+    <!-- An extension's client half compiles against MudBlazor too, and binds to
+         the copy the host loaded: the sample and the template pin this version. -->
+    <PackageVersion Include="MudBlazor" Version="9.17.0" />
+    <PackageVersion Include="MudBlazor.Markdown" Version="9.15.0" />
+  </ItemGroup>
+
+  <!-- What only test projects use is in its own file, so that updating a test
+       library does not count as a change to anything a release ships. Absent
+       from the image build, which copies in no tests. -->
+  <Import Project="$(MSBuildThisFileDirectory)tests/TestPackages.props"
+          Condition="Exists('$(MSBuildThisFileDirectory)tests/TestPackages.props')" />
+
+</Project>
