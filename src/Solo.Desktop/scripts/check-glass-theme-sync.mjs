@@ -135,8 +135,8 @@ try {
         ].join('');
         document.body.append(fixture);
         const [appbar, boardHeader, kanbanHeader, drawer, epicLane, adHocLane] = fixture.children;
-        const read = element => {
-            const style = getComputedStyle(element);
+        const read = (element, pseudo = null) => {
+            const style = getComputedStyle(element, pseudo);
             return {
                 background: style.backgroundColor,
                 blur: style.backdropFilter || style.webkitBackdropFilter
@@ -146,6 +146,7 @@ try {
             appbar: read(appbar),
             boardHeader: read(boardHeader),
             kanbanHeader: read(kanbanHeader),
+            headerBackdrop: read(kanbanHeader, '::before'),
             drawer: read(drawer),
             epicLane: read(epicLane),
             adHocLane: read(adHocLane)
@@ -180,12 +181,12 @@ try {
             item.expectedScheme !== item.resolvedScheme),
         ...bootTransitions.filter(item => item.expectedDark !== item.effectiveDark),
     ];
-    // The app bar is the window's title bar and drag strip, so it alone keeps
-    // the theme's opaque background; every surface below it is a material.
+    // Only the sticky column strip and pinned group share a blur layer.
     if (surfaceEffects.appbar.blur !== 'none' ||
         !/^rgb\(/.test(surfaceEffects.appbar.background) ||
-        surfaceEffects.boardHeader.blur === 'none' ||
-        surfaceEffects.kanbanHeader.blur === 'none' ||
+        surfaceEffects.boardHeader.blur !== 'none' ||
+        surfaceEffects.kanbanHeader.blur !== 'none' ||
+        surfaceEffects.headerBackdrop.blur === 'none' ||
         surfaceEffects.boardHeader.background !== 'rgba(0, 0, 0, 0)' ||
         surfaceEffects.kanbanHeader.background !== 'rgba(0, 0, 0, 0)' ||
         surfaceEffects.drawer.blur === 'none' ||
@@ -195,13 +196,13 @@ try {
         failed.push({ source: 'glass surface effects' });
     }
     if (backdropDefocus.actualContrastRatio > 0.15) {
-        failed.push({ source: 'appbar backdrop defocus' });
+        failed.push({ source: 'sticky header backdrop defocus' });
     }
     if (backdropDefocus.exposedContrast < 80) {
-        failed.push({ source: 'appbar defocus reference capture' });
+        failed.push({ source: 'sticky header defocus reference capture' });
     }
     if (backdropDefocus.formerContrastRatio < 0.3) {
-        failed.push({ source: 'appbar defocus regression sensitivity' });
+        failed.push({ source: 'sticky header defocus regression sensitivity' });
     }
     if (failed.length) {
         throw new Error(`${failed.map(item => item.source ?? item.preference).join(', ')} did not synchronize the app and Electron appearance.`);
@@ -277,7 +278,7 @@ async function measureBackdropDefocus(socketUrl, directory) {
     await evaluate(socketUrl, `new Promise(resolve => {
         document.body.innerHTML = [
             '<div id="defocus-pattern"></div>',
-            '<div class="board-header" id="defocus-appbar"></div>'
+            '<div class="kanban-header" id="defocus-header"></div>'
         ].join('');
         document.documentElement.style.background = '#808080';
         document.body.style.cssText = 'margin:0;background:#808080;overflow:hidden';
@@ -287,9 +288,11 @@ async function measureBackdropDefocus(socketUrl, directory) {
             'z-index:1',
             'background:repeating-linear-gradient(90deg,#000 0 64px,#fff 64px 128px)'
         ].join(';');
-        const appbar = document.getElementById('defocus-appbar');
-        appbar.style.cssText = [
-            'position:fixed', 'inset:0 auto auto 0', 'width:480px', 'height:160px',
+        // Cover both the strip and the pinned group below it with one backdrop.
+        const header = document.getElementById('defocus-header');
+        header.style.cssText = [
+            'position:fixed', 'inset:0 auto auto 0', 'width:480px', 'height:80px',
+            '--solo-glass-header-extent:80px',
             'z-index:2', 'box-shadow:none', 'border:0'
         ].join(';');
         requestAnimationFrame(() => requestAnimationFrame(resolve));
@@ -297,14 +300,13 @@ async function measureBackdropDefocus(socketUrl, directory) {
 
     const actualBitmap = await captureBitmap(socketUrl, directory, 'defocus-actual');
     await evaluate(socketUrl, `new Promise(resolve => {
-        const appbar = document.getElementById('defocus-appbar');
-        appbar.style.webkitBackdropFilter = 'blur(22px) saturate(125%)';
-        appbar.style.backdropFilter = 'blur(22px) saturate(125%)';
+        const header = document.getElementById('defocus-header');
+        header.style.setProperty('--solo-glass-page-defocus', 'blur(22px) saturate(125%)');
         requestAnimationFrame(() => requestAnimationFrame(resolve));
     })`);
     const formerBitmap = await captureBitmap(socketUrl, directory, 'defocus-former');
     await evaluate(socketUrl, `new Promise(resolve => {
-        document.getElementById('defocus-appbar').remove();
+        document.getElementById('defocus-header').remove();
         requestAnimationFrame(() => requestAnimationFrame(resolve));
     })`);
     const exposedBitmap = await captureBitmap(socketUrl, directory, 'defocus-exposed');

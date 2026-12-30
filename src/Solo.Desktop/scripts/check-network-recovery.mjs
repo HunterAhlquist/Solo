@@ -58,6 +58,10 @@ async function runChild({ connectionReset }) {
     }
 
     class FakeBrowserWindow extends EventEmitter {
+        static fromWebContents(sender) {
+            return mainWindow.webContents === sender ? mainWindow : null;
+        }
+
         constructor() {
             super();
             this.webContents = new FakeWebContents();
@@ -66,7 +70,7 @@ async function runChild({ connectionReset }) {
 
         focus() { this.emit('focus'); }
         isMinimized() { return false; }
-        loadURL() {}
+        loadURL(url) { this.webContents.mainFrame = { url }; }
         setMenuBarVisibility() {}
         setTitle() {}
         setWindowButtonVisibility() {}
@@ -88,11 +92,12 @@ async function runChild({ connectionReset }) {
         close: callback => callback(),
         listen: (_port, _host, callback) => callback(),
     });
+    const handlers = new Map();
     const electron = {
         app,
         BrowserWindow: FakeBrowserWindow,
         dialog: { showErrorBox() {} },
-        ipcMain: { handle() {}, on() {} },
+        ipcMain: { handle: (channel, handler) => handlers.set(channel, handler), on() {} },
         Menu: { setApplicationMenu() {} },
         nativeTheme: { shouldUseDarkColors: false, themeSource: 'system' },
         net: { fetch() { throw new Error('Unexpected fetch in recovery check.'); } },
@@ -133,6 +138,23 @@ async function runChild({ connectionReset }) {
 
     require('../main.js');
     await waitFor(() => mainWindow, 'Solo did not create its main window.');
+
+    const sender = mainWindow.webContents;
+    const current = sender.mainFrame;
+    const instanceUrl = handlers.get('instance:url');
+    assert.equal(instanceUrl({ sender, senderFrame: current }), 'http://127.0.0.1:9');
+    for (const senderFrame of [null, { url: current.url }]) {
+        assert.equal(instanceUrl({ sender, senderFrame }), null);
+        assert.throws(() => handlers.get('edit-file:list')({ sender, senderFrame }), /only available to an instance/);
+    }
+    for (const url of ['http://localhost:41322/', 'https://other.example/']) {
+        let blocked = false;
+        sender.emit('will-redirect', { preventDefault() { blocked = true; } }, url);
+        assert.equal(blocked, true);
+        sender.mainFrame = { url };
+        assert.equal(instanceUrl({ sender, senderFrame: sender.mainFrame }), null);
+    }
+    sender.mainFrame = current;
 
     if (!connectionReset) {
         setImmediate(() => { throw new Error('unexpected recovery-check failure'); });
