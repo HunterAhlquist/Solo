@@ -315,12 +315,12 @@ public sealed class ExtensionUpdateInstallerTests : IDisposable
 
     /// <summary>
     /// Build metadata takes no part in a version and is free text, so it takes
-    /// no part in the file name either.
+    /// no part in the file name either, and path characters are rejected by the loader.
     /// </summary>
     [Fact]
     public async Task NamesThePackageForTheVersionItParsed()
     {
-        const string version = "1.1.0+a/../../escape";
+        const string version = "1.1.0+build.42";
         var installed = Install("1.0.0");
         var update = Package(version);
 
@@ -329,6 +329,20 @@ public sealed class ExtensionUpdateInstallerTests : IDisposable
         Assert.Null(outcome.Error);
         var written = Directory.GetFiles(_extensionsDir, "*.zip").Single();
         Assert.Equal($"solo-{Id}-1.1.0.zip", Path.GetFileName(written));
+        Assert.Empty(Directory.GetFiles(_root, "*.zip", SearchOption.TopDirectoryOnly));
+    }
+
+    [Fact]
+    public async Task RefusesBuildMetadataContainingPathTraversal()
+    {
+        const string version = "1.1.0+a/../../escape";
+        var installed = Install("1.0.0");
+        var update = Package(version);
+
+        var outcome = await RunAsync(installed, update, Feed(version, update, asset: ""));
+
+        Assert.Contains("not a valid extension", outcome.Error);
+        Assert.True(File.Exists(installed));
         Assert.Empty(Directory.GetFiles(_root, "*.zip", SearchOption.TopDirectoryOnly));
     }
 

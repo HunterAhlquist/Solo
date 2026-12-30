@@ -3,7 +3,7 @@ namespace Solo.DesignDocs.Data;
 /// <summary>
 /// Tree queries over a vault's folder list: descendant expansion and cycle detection.
 /// </summary>
-internal static class FolderTree
+public static class FolderTree
 {
     public static HashSet<Guid> CollectDescendants(IEnumerable<(Guid Id, Guid? ParentId)> folders, Guid rootId)
     {
