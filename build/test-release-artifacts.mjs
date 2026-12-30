@@ -240,6 +240,10 @@ test('an extension that left the repository leaves the manifest, and only that o
     await source('Cut', '{ "id": "cu');
     await assert.rejects(extensionIds({ sources, names: '["AI","NoId"]' }), /no id/);
     await assert.rejects(extensionIds({ sources, names: '["AI","Cut"]' }));
+    // Two folders, one id: one package would stand in for both.
+    await source('Copy', JSON.stringify({ id: 'roadmap', version: '2.0.0' }));
+    await assert.rejects(extensionIds({ sources, names: '["AI","Copy","Roadmap"]' }), /Copy\/ and .*Roadmap\/ both have the id roadmap/);
+    await assert.rejects(extensionIds({ sources, names: '["AI","AI"]' }), /both have the id mcp/);
 
     // The whole run: the entry leaves the file, the run says so, and the rest is as it was.
     await fs.writeFile(path.join(cwd, 'previous.json'), JSON.stringify(baseline));

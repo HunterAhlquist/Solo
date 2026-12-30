@@ -75,6 +75,8 @@ export function merge(baseline, fragment) {
 // keyed by that id, not by the folder (extensions/AI is `mcp`). A list that is
 // empty or not a list of folder names, and a manifest that cannot be read or
 // gives no id, are errors: an id left out here is an entry taken out below.
+// So are two folders with one id, which build/release-inputs.sh refuses first:
+// their packages have one name, and the manifest one entry for the two.
 export async function extensionIds({ sources, names }) {
     let list;
     try {
@@ -86,14 +88,15 @@ export async function extensionIds({ sources, names }) {
         || !list.every(name => typeof name === 'string' && /^[A-Za-z0-9._-]+$/.test(name))) {
         throw new Error(`--names has to be a list of one or more extension folders: ${names}`);
     }
-    const ids = new Set();
+    const folders = new Map();
     for (const name of list) {
         const file = `${sources}/${name}/Solo.${name}/extension.json`;
         const { id } = await readJson(file);
         if (typeof id !== 'string' || id === '') throw new Error(`${file} has no id.`);
-        ids.add(id);
+        if (folders.has(id)) throw new Error(`${sources}/${folders.get(id)}/ and ${sources}/${name}/ both have the id ${id}.`);
+        folders.set(id, name);
     }
-    return ids;
+    return new Set(folders.keys());
 }
 
 // Takes out the entries of extensions the repository no longer holds. The
