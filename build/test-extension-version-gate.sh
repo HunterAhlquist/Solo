@@ -158,6 +158,10 @@ commit_empty "something else"
 passes "after a refused tag, on a pull request, which cannot tell" bash "$gate" v1.1.0
 refuses "the tag after a refused tag" "v1.1.0 is the stable tag before v1.1.1, and neither has a release" \
     bash "$gate" v1.1.0 v1.1.1
+# It has to say both halves of getting rid of it: the one on origin alone
+# leaves the tag in the clone for build/changelog.sh sync to date a section by.
+refuses "the tag after a refused tag, told how to delete it" "git push origin :refs/tags/v1.1.0 && git tag -d v1.1.0" \
+    bash "$gate" v1.1.0 v1.1.1
 git tag --delete v1.1.0 > /dev/null
 refuses "the same tag once the refused one is deleted" "below the 1.4.2 that v1.0.0 offers" bash "$gate" v1.0.0 v1.1.1
 manifest Roadmap roadmap 1.4.3
