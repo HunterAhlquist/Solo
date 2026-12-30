@@ -45,13 +45,13 @@ public sealed class ProviderPictures(
     IMemoryCache cache,
     ILogger<ProviderPictures> logger)
 {
+    private const int MaxUserInfoBytes = 256 * 1024;
+
     /// <summary>
     /// What <see cref="User.AvatarUrl"/> holds for a picture kept here: the
     /// image's id behind this prefix. Every client reads the column only as
     /// "has a picture" and loads <c>api/users/{id}/avatar</c>, which serves it.
     /// </summary>
-    private const int MaxUserInfoBytes = 256 * 1024;
-
     public const string StoredPrefix = "image:";
 
     public enum Outcome { Updated, Unchanged, Refused, Unavailable }
@@ -108,20 +108,20 @@ public sealed class ProviderPictures(
             // ResponseHeadersRead ends HttpClient's timeout before the first body byte.
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(client.Timeout);
-            ct = timeout.Token;
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            var userInfoCt = timeout.Token;
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, userInfoCt);
             if (!response.IsSuccessStatusCode)
             {
-                return new(Outcome.Refused, $"userinfo answered {(int)response.StatusCode}{await AvatarBytes.ErrorCodeAsync(response, ct)}");
+                return new(Outcome.Refused, $"userinfo answered {(int)response.StatusCode}{await AvatarBytes.ErrorCodeAsync(response, userInfoCt)}");
             }
 
-            var bytes = await BoundedHttpContent.ReadBytesAsync(response.Content, MaxUserInfoBytes, ct);
+            var bytes = await BoundedHttpContent.ReadBytesAsync(response.Content, MaxUserInfoBytes, userInfoCt);
             if (bytes is null)
             {
                 return new(Outcome.Unavailable, "userinfo response was too large");
             }
 
-            using var claims = JsonDocument.Parse(bytes);
+            using var claims = JsonDocument.Parse(BoundedHttpContent.StripUtf8Bom(bytes));
             var root = claims.RootElement;
             if (root.ValueKind != JsonValueKind.Object ||
                 !root.TryGetProperty("sub", out var sub) || sub.ValueKind != JsonValueKind.String ||
@@ -134,7 +134,8 @@ public sealed class ProviderPictures(
                 ? value.GetString()
                 : null;
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException or JsonException)
+        catch (Exception e) when (e is HttpRequestException or IOException or JsonException ||
+                                  (e is OperationCanceledException && !ct.IsCancellationRequested))
         {
             return new(Outcome.Unavailable, $"userinfo couldn't be read: {e.GetType().Name}");
         }

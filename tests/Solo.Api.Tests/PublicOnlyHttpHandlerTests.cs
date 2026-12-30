@@ -4,9 +4,11 @@ using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Solo.Api;
+using Solo.Api.Auth;
 using Solo.Api.Controllers;
 using Solo.Api.Email;
 using Solo.Api.Updates;
@@ -123,6 +125,92 @@ public sealed class PublicOnlyHttpHandlerTests
         Assert.Null(headers[2].Auth);
     }
 
+    [Fact]
+    public async Task RedirectHandler_RefusesMalformedRelativeLocation_AsHttpRequestException()
+    {
+        var disposed = false;
+        using var inner = new StubHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.Found)
+            {
+                Content = new DisposableContent(() => disposed = true),
+            };
+            response.Headers.Location = new Uri("//:80/foo", UriKind.Relative);
+            return response;
+        });
+        using var client = new HttpClient(new HttpsRedirectHandler(inner));
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.GetAsync("https://origin.example.com/start"));
+
+        Assert.Contains("invalid location", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.True(disposed);
+    }
+
+    [Fact]
+    public async Task ReleaseFeedClient_ParsesManifestWithUtf8Bom()
+    {
+        var json = """{"schema":1,"server":{"version":"1.2.0"},"extensions":[]}""";
+        var payload = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(json)).ToArray();
+        using var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(payload),
+        });
+
+        var options = new UpdateOptions { ManifestUrl = "https://feed.invalid/release-manifest.json" };
+        var feeds = new ReleaseFeedClient(
+            new SingleHandlerFactory(handler),
+            Options.Create(options),
+            TimeProvider.System,
+            NullLogger<ReleaseFeedClient>.Instance);
+
+        var result = await feeds.GetAsync(options.ManifestUrl, force: true, CancellationToken.None);
+
+        Assert.Null(result.Error);
+        Assert.NotNull(result.Feed);
+        Assert.Equal("1.2.0", result.Feed.Server?.Version);
+    }
+
+    [Fact]
+    public void BoundedHttpContent_StripUtf8Bom_RemovesLeadingBomOnly()
+    {
+        byte[] withBom = [0xEF, 0xBB, 0xBF, (byte)'{', (byte)'}'];
+        byte[] withoutBom = [(byte)'{', (byte)'}'];
+
+        Assert.Equal(withoutBom, BoundedHttpContent.StripUtf8Bom(withBom).ToArray());
+        Assert.Equal(withoutBom, BoundedHttpContent.StripUtf8Bom(withoutBom).ToArray());
+    }
+
+    [Fact]
+    public async Task ExtensionRegistry_Purge_RefusesSchemaExceedingPostgresIdentifierLimit()
+    {
+        var options = new DbContextOptionsBuilder<SoloDbContext>().Options;
+        await using var db = new SoloDbContext(options);
+        var registry = new ExtensionRegistry(db, NullLogger<ExtensionRegistry>.Instance);
+        var id = new string('a', 60);
+        var registration = new ExtensionRegistration
+        {
+            ExtensionId = id,
+            SchemaName = ExtensionPackageLoader.ExpectedSchema(id),
+        };
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => registry.PurgeAsync(registration));
+        Assert.Contains("63-byte", error.Message);
+    }
+
+    [Theory]
+    [InlineData("2.0.0.1", "1.0.0-rc.1", true)]
+    [InlineData("1.0.0.1", "1.0.0-rc.1", true)]
+    [InlineData("1.0.0-rc.1", "1.0.0.1", false)]
+    [InlineData("1.0.0-rc.1", "0.9.0.1", true)]
+    [InlineData("2.0.0", "not-a-version", true)]
+    [InlineData("legacy", "legacy", false)]
+    public void ExtensionRegistry_IsDowngrade_HandlesMixedAssemblyAndSemVerFormats(
+        string seen, string offered, bool expected)
+    {
+        Assert.Equal(expected, ExtensionRegistry.IsDowngrade(seen, offered));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -230,6 +318,64 @@ public sealed class PublicOnlyHttpHandlerTests
         var response = new HttpResponseMessage(status);
         response.Headers.Location = new Uri(location, UriKind.RelativeOrAbsolute);
         return response;
+    }
+
+    [Fact]
+    public async Task ProviderPictures_UserInfoBodyTimeout_ReturnsUnavailable()
+    {
+        using var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new HangingStream()),
+        });
+        var discovery = new ProviderDiscovery(_ => Task.FromResult<string?>("https://login.example.com/userinfo"));
+        var importer = new ProviderPictures(
+            discovery,
+            new TimeoutHandlerFactory(handler, TimeSpan.FromMilliseconds(50)),
+            null!,
+            new MemoryCache(new MemoryCacheOptions()),
+            NullLogger<ProviderPictures>.Instance);
+        var principal = new System.Security.Claims.ClaimsPrincipal(
+            new System.Security.Claims.ClaimsIdentity([new("sub", "user-1")]));
+
+        var result = await importer.ImportAsync(principal, Guid.NewGuid(), "token", CancellationToken.None);
+
+        Assert.Equal(ProviderPictures.Outcome.Unavailable, result.Outcome);
+    }
+
+    private sealed class HangingStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return 0;
+        }
+    }
+
+    private sealed class TimeoutHandlerFactory(HttpMessageHandler handler, TimeSpan timeout) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) =>
+            new(handler, disposeHandler: false) { Timeout = timeout };
+    }
+
+    private sealed class DisposableContent(Action onDispose) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => Task.CompletedTask;
+        protected override bool TryComputeLength(out long length) { length = 0; return true; }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) onDispose();
+            base.Dispose(disposing);
+        }
     }
 
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler

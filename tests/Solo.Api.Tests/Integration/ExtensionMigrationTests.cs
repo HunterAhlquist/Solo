@@ -43,6 +43,7 @@ public sealed class ExtensionMigrationTests(PostgresFixture postgres)
     [InlineData(true, "2.0.0-rc.1")]
     [InlineData(false, "2.0.0+build")]
     [InlineData(true, "1.0.0.1")]
+    [InlineData(true, "2.0.0.1")]
     public async Task Downgrade_remains_disabled_across_restarts(bool autoMigrate, string migratedVersion)
     {
         postgres.SkipUnlessDockerAvailable();

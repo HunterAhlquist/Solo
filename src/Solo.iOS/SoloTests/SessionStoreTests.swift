@@ -125,4 +125,118 @@ import Testing
         Keychain.delete(account: account)
         #expect(Keychain.read(account: account) == nil)
     }
+
+    private final class FakeBackend: KeychainBackend {
+        struct Key: Hashable {
+            let service: String
+            let account: String
+            let dp: Bool
+        }
+        var items: [Key: Data] = [:]
+        var writeStatuses: [Key: OSStatus] = [:]
+        var deleteStatuses: [Key: OSStatus] = [:]
+        var deletedKeys: [(Key, allowInteraction: Bool)] = []
+
+        func copy(account: String, service: String, useDataProtection: Bool, allowInteraction: Bool) -> (status: OSStatus, token: String?) {
+            let key = Key(service: service, account: account, dp: useDataProtection)
+            guard let data = items[key] else { return (errSecItemNotFound, nil) }
+            return (errSecSuccess, String(data: data, encoding: .utf8))
+        }
+
+        func write(_ data: Data, account: String, service: String, useDataProtection: Bool) -> OSStatus {
+            let key = Key(service: service, account: account, dp: useDataProtection)
+            if let status = writeStatuses[key], status != errSecSuccess { return status }
+            items[key] = data
+            return errSecSuccess
+        }
+
+        func delete(account: String, service: String, useDataProtection: Bool, allowInteraction: Bool) -> OSStatus {
+            let key = Key(service: service, account: account, dp: useDataProtection)
+            deletedKeys.append((key, allowInteraction))
+            if let status = deleteStatuses[key], status != errSecSuccess { return status }
+            guard items.removeValue(forKey: key) != nil else { return errSecItemNotFound }
+            return errSecSuccess
+        }
+    }
+
+    private final class MemoryFlags: KeychainFlagStore {
+        var values: [String: Bool] = [:]
+        func bool(forKey key: String) -> Bool { values[key] ?? false }
+        func set(_ value: Bool, forKey key: String) { values[key] = value }
+    }
+
+    @Test func macStoreMigrationMovesLegacyTokenAndDeletesOldCopy() {
+        let backend = FakeBackend()
+        let flags = MemoryFlags()
+        let account = "https://solo.example.com"
+        let legacyKey = FakeBackend.Key(service: Keychain.legacyService, account: account, dp: false)
+        let dpKey = FakeBackend.Key(service: Keychain.legacyService, account: account, dp: true)
+        backend.items[legacyKey] = Data("legacy-token".utf8)
+
+        let store = KeychainStore(backend: backend, flags: flags, service: Keychain.legacyService, isMacOS: true)
+        #expect(store.read(account: account) == "legacy-token")
+        #expect(backend.items[dpKey] == Data("legacy-token".utf8))
+        #expect(backend.items[legacyKey] == nil)
+        #expect(backend.deletedKeys.contains { $0.0 == legacyKey && !$0.allowInteraction })
+    }
+
+    @Test func macMigrationWriteFailureDoesNotReturnUnmigratedToken() {
+        let backend = FakeBackend()
+        let flags = MemoryFlags()
+        let account = "https://solo.example.com"
+        let legacyKey = FakeBackend.Key(service: Keychain.legacyService, account: account, dp: false)
+        let dpKey = FakeBackend.Key(service: Keychain.legacyService, account: account, dp: true)
+        backend.items[legacyKey] = Data("legacy-token".utf8)
+        backend.writeStatuses[dpKey] = errSecInternalError
+
+        let store = KeychainStore(backend: backend, flags: flags, service: Keychain.legacyService, isMacOS: true)
+        #expect(store.read(account: account) == nil)
+        #expect(backend.items[dpKey] == nil)
+    }
+
+    @Test func macSignOutSuppressesSurvivingLegacyTokenFromResurrecting() {
+        let backend = FakeBackend()
+        let flags = MemoryFlags()
+        let account = "https://solo.example.com"
+        let legacyKey = FakeBackend.Key(service: Keychain.legacyService, account: account, dp: false)
+        backend.items[legacyKey] = Data("signed-out-token".utf8)
+        backend.deleteStatuses[legacyKey] = errSecAuthFailed
+
+        let store = KeychainStore(backend: backend, flags: flags, service: Keychain.legacyService, isMacOS: true)
+        store.delete(account: account)
+        #expect(backend.items[legacyKey] != nil)
+        #expect(store.read(account: account) == nil)
+    }
+
+    @Test func macNativeMigratesLegacyWhilePreviewStaysIsolated() {
+        let backend = FakeBackend()
+        let flags = MemoryFlags()
+        let account = "https://solo.example.com"
+        let legacyKey = FakeBackend.Key(service: Keychain.legacyService, account: account, dp: false)
+        backend.items[legacyKey] = Data("native-token".utf8)
+
+        let preview = KeychainStore(backend: backend, flags: flags, service: "com.hunterahlquist.solo.preview.session", isMacOS: true)
+        #expect(preview.read(account: account) == nil)
+        #expect(backend.items[legacyKey] == Data("native-token".utf8))
+
+        let native = KeychainStore(backend: backend, flags: flags, service: Keychain.nativeService, isMacOS: true)
+        #expect(native.read(account: account) == "native-token")
+        #expect(backend.items[FakeBackend.Key(service: Keychain.nativeService, account: account, dp: true)] == Data("native-token".utf8))
+        #expect(backend.items[legacyKey] == nil)
+    }
+
+    @Test func iosPreviewMigratesLegacyTokenAndDeletesOldCopy() {
+        let backend = FakeBackend()
+        let flags = MemoryFlags()
+        let account = "https://solo.example.com"
+        let legacyKey = FakeBackend.Key(service: Keychain.legacyService, account: account, dp: true)
+        let previewService = "com.hunterahlquist.solo.preview.session"
+        let previewKey = FakeBackend.Key(service: previewService, account: account, dp: true)
+        backend.items[legacyKey] = Data("ios-token".utf8)
+
+        let store = KeychainStore(backend: backend, flags: flags, service: previewService, isMacOS: false)
+        #expect(store.read(account: account) == "ios-token")
+        #expect(backend.items[previewKey] == Data("ios-token".utf8))
+        #expect(backend.items[legacyKey] == nil)
+    }
 }

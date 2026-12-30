@@ -29,4 +29,10 @@ internal static class BoundedHttpContent
 
         return buffer.ToArray();
     }
+
+    /// <summary>Slices past a leading UTF-8 BOM so byte-based System.Text.Json APIs match stream deserialization.</summary>
+    public static ReadOnlyMemory<byte> StripUtf8Bom(byte[] bytes) =>
+        bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF
+            ? bytes.AsMemory(3)
+            : bytes;
 }

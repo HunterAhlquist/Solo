@@ -6,7 +6,11 @@
         request.onerror = () => reject(request.error);
     });
 
-    const scope = async () => String(await window.solo.desktop.instanceUrl() || location.origin).replace(/\/$/, '');
+    const scope = async () => {
+        const resolved = String(await window.solo.desktop.instanceUrl() || location.origin).replace(/\/$/, '');
+        activeBase = resolved;
+        return resolved;
+    };
 
     async function read(key) {
         const db = await ready;
@@ -17,29 +21,45 @@
         });
     }
 
-    async function write(key, value) {
-        const db = await ready;
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction('entries', 'readwrite');
-            tx.objectStore('entries').put({ key, value });
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
-        });
-    }
-
     let unreachable = !navigator.onLine;
     let generation = 0;
     let reconnecting;
     let currentAccount;
+    let activeBase;
+
+    const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('solo-offline-auth') : null;
+    if (channel) {
+        channel.onmessage = event => {
+            const next = event.data?.generation;
+            if (typeof next !== 'number' || next <= generation) {
+                return;
+            }
+            if (!activeBase || event.data?.base === activeBase) {
+                generation = next;
+                currentAccount = null;
+            }
+        };
+    }
 
     const isPublicPath = path => path === 'api/config/auth' || path === 'api/themes/active';
-    const accountKey = async () => await scope() + '|account';
-    async function account() {
+    const generationKey = base => `${base}|generation`;
+    const accountKey = base => `${base}|account`;
+
+    async function readGeneration(base) {
+        const stored = await read(generationKey(base));
+        if (typeof stored === 'number' && stored > generation) {
+            generation = stored;
+            currentAccount = null;
+        }
+        return generation;
+    }
+
+    async function account(base) {
+        const expected = await readGeneration(base);
         if (currentAccount !== undefined) {
             return currentAccount;
         }
-        const expected = generation;
-        const stored = await read(await accountKey());
+        const stored = await read(accountKey(base));
         // A lock or a new sign-in may have completed during the IndexedDB read.
         if (expected !== generation) {
             return null;
@@ -63,7 +83,7 @@
             return results.every(r => r.status === 'fulfilled' && r.value !== false);
         },
 
-        epoch: () => generation,
+        epoch: async () => readGeneration(await scope()),
         isOffline: () => unreachable || !navigator.onLine,
         network: value => { unreachable = !value; },
 
@@ -93,57 +113,112 @@
         },
 
         profile: async () => {
-            const current = await account();
+            const current = await account(await scope());
             return current ? JSON.stringify(current) : null;
         },
 
         lock: async expected => {
-            if (expected === undefined || expected === generation) {
-                generation++;
-                currentAccount = null;
-                await write(await accountKey(), null);
+            const base = await scope();
+            const db = await ready;
+            let updated = null;
+            await new Promise((resolve, reject) => {
+                const tx = db.transaction('entries', 'readwrite');
+                const store = tx.objectStore('entries');
+                const genKey = generationKey(base);
+                const request = store.get(genKey);
+                request.onsuccess = () => {
+                    const stored = typeof request.result?.value === 'number' ? request.result.value : 0;
+                    const current = Math.max(generation, stored);
+                    if (expected !== undefined && expected !== current) {
+                        if (stored > generation) {
+                            generation = stored;
+                            currentAccount = null;
+                        }
+                        return;
+                    }
+                    const next = current + 1;
+                    generation = next;
+                    currentAccount = null;
+                    updated = next;
+                    store.put({ key: genKey, value: next });
+                    store.put({ key: accountKey(base), value: null });
+                };
+                request.onerror = () => reject(request.error);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error);
+            });
+            if (updated !== null) {
+                channel?.postMessage({ base, generation: updated });
             }
         },
 
         async credential(email) {
-            const expected = generation;
-            const current = await account();
+            const base = await scope();
+            const expected = await readGeneration(base);
+            const current = await account(base);
             if (current?.email?.toLowerCase() !== email?.toLowerCase()) {
                 await window.solo.offline.lock(expected);
             }
         },
 
         async get(path) {
-            const expected = generation;
             const base = await scope();
-            const user = isPublicPath(path) ? 'public' : (await account())?.id;
+            const expected = await readGeneration(base);
+            const user = isPublicPath(path) ? 'public' : (await account(base))?.id;
             if (!user) {
                 return null;
             }
             const stored = await read(`${base}|${user}|${path}`);
-            return expected === generation ? stored : null;
+            return expected === generation && (await readGeneration(base)) === expected ? stored : null;
         },
 
-        async put(path, data, expected = generation) {
+        async put(path, data, expected) {
+            const base = await scope();
+            if (expected === undefined) {
+                expected = await readGeneration(base);
+            }
             if (expected !== generation) {
                 return;
             }
 
-            const base = await scope();
+            let profile = null;
+            let user = null;
             if (path === 'api/users/me') {
                 const bytes = Uint8Array.from(atob(data.data), c => c.charCodeAt(0));
-                const profile = JSON.parse(new TextDecoder().decode(bytes));
-                if (expected !== generation) {
-                    return;
-                }
-                currentAccount = profile;
-                await write(await accountKey(), profile);
+                profile = JSON.parse(new TextDecoder().decode(bytes));
+                user = profile?.id;
+            } else {
+                user = isPublicPath(path) ? 'public' : (await account(base))?.id;
+            }
+            if (!user || expected !== generation) {
+                return;
             }
 
-            const user = isPublicPath(path) ? 'public' : (await account())?.id;
-            if (user && expected === generation) {
-                await write(`${base}|${user}|${path}`, data);
-            }
+            // Re-check persisted generation inside the write transaction so another tab's sign-out wins atomically.
+            const db = await ready;
+            await new Promise((resolve, reject) => {
+                const tx = db.transaction('entries', 'readwrite');
+                const store = tx.objectStore('entries');
+                const request = store.get(generationKey(base));
+                request.onsuccess = () => {
+                    const stored = typeof request.result?.value === 'number' ? request.result.value : 0;
+                    if (stored !== expected || generation !== expected) {
+                        if (stored > generation) {
+                            generation = stored;
+                            currentAccount = null;
+                        }
+                        return;
+                    }
+                    if (path === 'api/users/me') {
+                        currentAccount = profile;
+                        store.put({ key: accountKey(base), value: profile });
+                    }
+                    store.put({ key: `${base}|${user}|${path}`, value: data });
+                };
+                request.onerror = () => reject(request.error);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error);
+            });
         },
 
         async prepare(urls = []) {

@@ -62,7 +62,7 @@ public sealed record SemanticVersion(
         return true;
     }
 
-    private static bool IsPrereleaseText(string prerelease) =>
+    internal static bool IsPrereleaseText(string prerelease) =>
         prerelease.Split('.').All(identifier =>
             identifier.Length > 0 && identifier.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'));
 
@@ -94,7 +94,7 @@ public sealed record SemanticVersion(
     /// gets backwards), numeric sorts below alphanumeric, and a run-out of
     /// identifiers sorts below a longer set with the same prefix.
     /// </summary>
-    private static int ComparePrerelease(string left, string right)
+    internal static int ComparePrerelease(string left, string right)
     {
         var a = left.Split('.');
         var b = right.Split('.');

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
@@ -89,15 +90,93 @@ public sealed class ExtensionRegistry(SoloDbContext db, ILogger<ExtensionRegistr
             : null;
     }
 
-    private static bool IsDowngrade(string seen, string offered)
+    internal static bool IsDowngrade(string seen, string offered)
     {
-        // Retain the registry's support for four-part assembly versions.
-        if (Version.TryParse(seen, out var previous) && Version.TryParse(offered, out var next))
+        if (string.Equals(seen.Trim(), offered.Trim(), StringComparison.OrdinalIgnoreCase))
         {
-            return next < previous;
+            return false;
         }
 
-        return SemanticVersion.IsNewer(seen, offered);
+        if (!TryParseComparable(seen, out var previous) || !TryParseComparable(offered, out var next))
+        {
+            // Fail closed when a migrated version is recorded and ordering cannot be established.
+            return true;
+        }
+
+        return next.CompareTo(previous) < 0;
+    }
+
+    private sealed record ComparableVersion(int Major, int Minor, int Patch, int Revision, string? Prerelease)
+        : IComparable<ComparableVersion>
+    {
+        public int CompareTo(ComparableVersion? other)
+        {
+            if (other is null) return 1;
+            var cmp = Major.CompareTo(other.Major);
+            if (cmp != 0) return cmp;
+            cmp = Minor.CompareTo(other.Minor);
+            if (cmp != 0) return cmp;
+            cmp = Patch.CompareTo(other.Patch);
+            if (cmp != 0) return cmp;
+            cmp = Revision.CompareTo(other.Revision);
+            if (cmp != 0) return cmp;
+
+            if (Prerelease is null && other.Prerelease is null) return 0;
+            if (Prerelease is null) return 1;
+            if (other.Prerelease is null) return -1;
+            return SemanticVersion.ComparePrerelease(Prerelease, other.Prerelease);
+        }
+    }
+
+    private static bool TryParseComparable(string? text, out ComparableVersion version)
+    {
+        version = null!;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var span = text.Trim();
+        if (span[0] is 'v' or 'V')
+        {
+            span = span[1..];
+        }
+
+        var plus = span.IndexOf('+');
+        if (plus >= 0)
+        {
+            span = span[..plus];
+        }
+
+        string? prerelease = null;
+        var dash = span.IndexOf('-');
+        if (dash >= 0)
+        {
+            prerelease = span[(dash + 1)..];
+            span = span[..dash];
+            if (!SemanticVersion.IsPrereleaseText(prerelease))
+            {
+                return false;
+            }
+        }
+
+        var parts = span.Split('.');
+        if (parts.Length is < 1 or > 4)
+        {
+            return false;
+        }
+
+        var numbers = new int[4];
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (!int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out numbers[i]))
+            {
+                return false;
+            }
+        }
+
+        version = new ComparableVersion(numbers[0], numbers[1], numbers[2], numbers[3], prerelease);
+        return true;
     }
 
     public Task<List<ExtensionRegistration>> ListAsync(CancellationToken ct = default) =>
@@ -127,6 +206,11 @@ public sealed class ExtensionRegistry(SoloDbContext db, ILogger<ExtensionRegistr
             // Re-derive and compare the schema so a stored value cannot target
             // core or another extension.
             var schema = ExtensionPackageLoader.ExpectedSchema(registration.ExtensionId);
+            if (schema.Length > ExtensionPackageLoader.MaxSchemaLength)
+            {
+                throw new InvalidOperationException(
+                    $"Derived schema '{schema}' exceeds PostgreSQL's {ExtensionPackageLoader.MaxSchemaLength}-byte identifier limit. Refusing to drop it.");
+            }
             if (!string.Equals(schema, registration.SchemaName, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(

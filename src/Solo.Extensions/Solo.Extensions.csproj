@@ -22,4 +22,8 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Solo.Api.Tests" />
+  </ItemGroup>
+
 </Project>

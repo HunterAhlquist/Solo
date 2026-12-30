@@ -1,5 +1,6 @@
 import Foundation
 import Metal
+import Network
 import RealityKit
 import simd
 import SwiftUI
@@ -1672,6 +1673,83 @@ private func symbolExists(_ name: String) -> Bool {
             "GET /desktop-auth/callback-evil?code=a&state=b HTTP/1.1\r\nHost: 127.0.0.1:49152\r\n\r\n", port: 49152) == nil)
         #expect(LoopbackListener.parseCallbackRequest(
             "GET /desktop-auth/callback?state=b HTTP/1.1\r\nHost: 127.0.0.1:49152\r\n\r\n", port: 49152) == nil)
+    }
+
+    @Test func bufferAccumulatesFragmentedHeadersAndEnforcesLimit() {
+        var buffer = LoopbackRequestBuffer(limit: 128)
+        #expect(buffer.append(Data("GET /desktop-auth/callback?code=a&state=b HTTP/1.1\r\n".utf8), isFinal: false) == .needMore)
+        #expect(buffer.append(Data("Ho".utf8), isFinal: false) == .needMore)
+        let result = buffer.append(Data("st: 127.0.0.1:49152\r\n\r\n".utf8), isFinal: false)
+        guard case .ready(let request) = result else {
+            Issue.record("Expected ready request, got \(result)")
+            return
+        }
+        #expect(LoopbackListener.parseCallbackRequest(request, port: 49152)?.path == "/desktop-auth/callback")
+
+        var tiny = LoopbackRequestBuffer(limit: 16)
+        #expect(tiny.append(Data("01234567890123456".utf8), isFinal: false) == .tooLarge)
+    }
+
+    @Test func listenerAcceptsCallbackSplitAcrossTcpWrites() async throws {
+        let listener = try await LoopbackListener.start()
+        defer { listener.stop() }
+        let port = listener.port
+
+        let callbackTask = Task { try await listener.callback() }
+        let endpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port)!)
+        let connection = NWConnection(to: endpoint, using: .tcp)
+        let queue = DispatchQueue(label: "solo.test.loopback-client")
+
+        try await withCheckedThrowingContinuation { (ready: CheckedContinuation<Void, Error>) in
+            nonisolated(unsafe) var resumed = false
+            connection.stateUpdateHandler = { state in
+                guard !resumed else { return }
+                switch state {
+                case .ready:
+                    resumed = true
+                    ready.resume()
+                case .failed(let error):
+                    resumed = true
+                    ready.resume(throwing: error)
+                default:
+                    break
+                }
+            }
+            connection.start(queue: queue)
+        }
+        defer { connection.cancel() }
+
+        let part1 = Data("GET /desktop-auth/callback?code=split&state=ok HTTP/1.1\r\n".utf8)
+        let part2 = Data("Host: 127.0.0.1:\(port)\r\n\r\n".utf8)
+        try await withCheckedThrowingContinuation { (sent: CheckedContinuation<Void, Error>) in
+            connection.send(content: part1, completion: .contentProcessed { error in
+                if let error { sent.resume(throwing: error) } else { sent.resume() }
+            })
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        try await withCheckedThrowingContinuation { (sent: CheckedContinuation<Void, Error>) in
+            connection.send(content: part2, completion: .contentProcessed { error in
+                if let error { sent.resume(throwing: error) } else { sent.resume() }
+            })
+        }
+
+        let url = try await callbackTask.value
+        #expect(url?.path == "/desktop-auth/callback")
+        #expect(url?.query == "code=split&state=ok")
+    }
+}
+
+@Suite struct ArtCourierOriginTests {
+    @Test func acceptsOnlySuccessfulSameOriginResponses() {
+        let origin = URL(string: "http://solo.example.com/api/files/1")!
+        func response(_ url: String, status: Int) -> HTTPURLResponse {
+            HTTPURLResponse(url: URL(string: url)!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
+        }
+
+        #expect(ArtCourier.acceptsResponse(originalURL: origin, response: response("http://solo.example.com/api/files/1", status: 200)))
+        #expect(ArtCourier.acceptsResponse(originalURL: origin, response: response("https://solo.example.com/api/files/1", status: 200)))
+        #expect(!ArtCourier.acceptsResponse(originalURL: origin, response: response("https://evil.example/api/files/1", status: 200)))
+        #expect(!ArtCourier.acceptsResponse(originalURL: origin, response: response("http://solo.example.com/api/files/1", status: 404)))
     }
 }
 

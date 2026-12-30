@@ -138,11 +138,44 @@ nonisolated private struct LoopbackStart: Encodable, Sendable {
     var loopbackPort: Int
 }
 
+nonisolated struct LoopbackRequestBuffer {
+    enum Result: Equatable {
+        case needMore
+        case ready(String)
+        case tooLarge
+    }
+
+    private static let headerTerminator = Data("\r\n\r\n".utf8)
+    let limit: Int
+    private(set) var data = Data()
+
+    init(limit: Int = LoopbackListener.maxRequestBytes) {
+        self.limit = limit
+    }
+
+    mutating func append(_ chunk: Data, isFinal: Bool) -> Result {
+        if data.count + chunk.count > limit {
+            return .tooLarge
+        }
+        data.append(chunk)
+        if data.range(of: Self.headerTerminator) != nil || (isFinal && !data.isEmpty) {
+            guard let text = String(data: data, encoding: .utf8) else {
+                return .tooLarge
+            }
+            return .ready(text)
+        }
+        return .needMore
+    }
+}
+
 /// Answers exactly one HTTP request on 127.0.0.1: the browser arriving at
 /// `/desktop-auth/callback?code=…&state=…`. PKCE is what makes this safe to
 /// leave open to anything else on the device: a code without the verifier
 /// redeems nothing.
 nonisolated final class LoopbackListener: @unchecked Sendable {
+    static let maxRequestBytes = 16_384
+    private static let requestTimeout: TimeInterval = 5
+
     private let listener: NWListener
     private let queue = DispatchQueue(label: "solo.signin.loopback")
     private var waiter: CheckedContinuation<URL?, Error>?
@@ -235,31 +268,68 @@ nonisolated final class LoopbackListener: @unchecked Sendable {
 
     private func accept(_ connection: NWConnection) {
         connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] data, _, _, _ in
-            guard let self, let data, let request = String(data: data, encoding: .utf8) else {
+        let timeout = Task {
+            try? await Task.sleep(for: .seconds(Self.requestTimeout))
+            if !Task.isCancelled {
+                connection.cancel()
+            }
+        }
+        receiveNext(connection, buffer: LoopbackRequestBuffer(), timeout: timeout)
+    }
+
+    private func receiveNext(_ connection: NWConnection, buffer: LoopbackRequestBuffer, timeout: Task<Void, Never>) {
+        let remaining = max(1, buffer.limit - buffer.data.count + 1)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: remaining) { [weak self] data, context, isComplete, error in
+            guard let self else {
+                timeout.cancel()
+                connection.cancel()
+                return
+            }
+            if error != nil {
+                timeout.cancel()
                 connection.cancel()
                 return
             }
 
-            let callbackUrl = Self.parseCallbackRequest(request, port: self.port)
-            let isCallback = callbackUrl != nil
-            let page = isCallback
-                ? "<!doctype html><meta name=viewport content='width=device-width'><title>Solo</title>"
-                    + "<body style='font:17px -apple-system;text-align:center;padding:3em 1em'>Signed in. Returning to Solo…"
-                : "Not found"
-            let response = "HTTP/1.1 \(isCallback ? "200 OK" : "404 Not Found")\r\n"
-                + "Content-Type: text/html; charset=utf-8\r\n"
-                + "Cache-Control: no-store\r\n"
-                + "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n"
-                + "Referrer-Policy: no-referrer\r\n"
-                + "X-Content-Type-Options: nosniff\r\n"
-                + "Content-Length: \(page.utf8.count)\r\nConnection: close\r\n\r\n\(page)"
-            connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
-
-            if let callbackUrl {
-                self.finish(.success(callbackUrl))
+            // On TCP, isComplete marks a single send boundary; only context.isFinal signals EOF.
+            let isFinal = isComplete && (context?.isFinal ?? false)
+            var updated = buffer
+            switch updated.append(data ?? Data(), isFinal: isFinal) {
+            case .needMore:
+                if isFinal {
+                    timeout.cancel()
+                    connection.cancel()
+                } else {
+                    self.receiveNext(connection, buffer: updated, timeout: timeout)
+                }
+            case .tooLarge:
+                timeout.cancel()
+                self.sendResponse(status: "400 Bad Request", page: "Bad request", on: connection)
+            case .ready(let request):
+                timeout.cancel()
+                let callbackUrl = Self.parseCallbackRequest(request, port: self.port)
+                let isCallback = callbackUrl != nil
+                let page = isCallback
+                    ? "<!doctype html><meta name=viewport content='width=device-width'><title>Solo</title>"
+                        + "<body style='font:17px -apple-system;text-align:center;padding:3em 1em'>Signed in. Returning to Solo…"
+                    : "Not found"
+                self.sendResponse(status: isCallback ? "200 OK" : "404 Not Found", page: page, on: connection)
+                if let callbackUrl {
+                    self.finish(.success(callbackUrl))
+                }
             }
         }
+    }
+
+    private func sendResponse(status: String, page: String, on connection: NWConnection) {
+        let response = "HTTP/1.1 \(status)\r\n"
+            + "Content-Type: text/html; charset=utf-8\r\n"
+            + "Cache-Control: no-store\r\n"
+            + "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n"
+            + "Referrer-Policy: no-referrer\r\n"
+            + "X-Content-Type-Options: nosniff\r\n"
+            + "Content-Length: \(page.utf8.count)\r\nConnection: close\r\n\r\n\(page)"
+        connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
     }
 
     private func finish(_ result: Result<URL?, Error>) {

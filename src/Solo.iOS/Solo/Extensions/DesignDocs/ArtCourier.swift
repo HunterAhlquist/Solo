@@ -164,8 +164,18 @@ nonisolated final class ArtCourier: NSObject, URLSessionDownloadDelegate, @unche
         moved(downloadTask, totalBytesWritten)
     }
 
+    /// Background URLSessions auto-follow redirects in nsurlsessiond without invoking
+    /// willPerformHTTPRedirection, so verify the final response origin before accepting data.
+    static func acceptsResponse(originalURL: URL?, response: URLResponse?) -> Bool {
+        guard let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let origin = originalURL else { return false }
+        return RedirectGuard.staysHome(from: origin, to: http.url)
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        // Defense-in-depth if invoked; acceptsResponse enforces origin for background completions.
         redirects.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: request, completionHandler: completionHandler)
     }
 
@@ -177,7 +187,7 @@ nonisolated final class ArtCourier: NSObject, URLSessionDownloadDelegate, @unche
     // The file is the system's again when this returns, so it is moved here.
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         guard case .fetch(let id)? = ArtErrand(downloadTask.taskDescription),
-              let status = (downloadTask.response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else { return }
+              Self.acceptsResponse(originalURL: downloadTask.originalRequest?.url, response: downloadTask.response) else { return }
         let place = folder.appending(path: id.api)
         try? FileManager.default.removeItem(at: place)
         try? FileManager.default.moveItem(at: location, to: place)
@@ -201,6 +211,9 @@ nonisolated final class ArtCourier: NSObject, URLSessionDownloadDelegate, @unche
         }
         let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { return tell(.refused(errand, status)) }
+        guard Self.acceptsResponse(originalURL: task.originalRequest?.url, response: task.response) else {
+            return tell(.failed(errand))
+        }
         if case .fetch(let id) = errand, !FileManager.default.fileExists(atPath: folder.appending(path: id.api).path) {
             return tell(.failed(errand))
         }
