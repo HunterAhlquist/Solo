@@ -98,6 +98,83 @@ test('a space in an installer name is refused: GitHub would rewrite it', async (
     );
 });
 
+test('installer and extension names must be literal release asset names', async () => {
+    const dir = await scratch();
+    await installers(dir, { 'Solo#fragment.exe': 'setup' });
+    await assert.rejects(buildFeed({ dist: dir, version: '1.0.0', base: BASE }), /Invalid release asset name/);
+    for (const name of ['../other.zip', 'solo-test?file.zip', 'solo-test%2fextra.zip']) {
+        await assert.rejects(describeExtensions({ dir, base: BASE, names: [name] }), /Invalid release asset name/);
+    }
+});
+
+test('release assets are regular files on a credential-free HTTPS origin', async () => {
+    const dist = await scratch();
+    await installers(dist, { 'Solo.exe': 'setup' });
+    for (const base of ['http://host.test/releases/', 'https://user@host.test/releases/', BASE + '?a=b', BASE + '#tag']) {
+        await assert.rejects(buildFeed({ dist, version: '1.0.0', base }), /HTTPS address without credentials/);
+    }
+    const { manifest } = await buildFeed({ dist, version: '1.0.0', base: BASE.slice(0, -1) });
+    assert.equal(manifest.desktop.installers[0].url, BASE + 'Solo.exe');
+    await fs.symlink('Solo.exe', path.join(dist, 'Other.exe'));
+    await assert.rejects(buildFeed({ dist, version: '1.0.0', base: BASE }), /regular file/);
+});
+
+test('release assembly stops on an unreadable input but permits a first server-only release', async () => {
+    const cwd = await scratch();
+    const assemble = (...args) => execFileSync(process.execPath, [
+        path.join(root, 'build/release-manifest.mjs'), '--out', 'manifest.json', '--tag', 'v1.0.0',
+        '--version', '1.0.0', '--base', BASE, ...args,
+    ], { cwd, stdio: 'pipe' });
+
+    assert.throws(() => assemble('--baseline', 'previous.json'));
+    await fs.writeFile(path.join(cwd, 'previous.json'), '{');
+    assert.throws(() => assemble('--baseline', 'previous.json'));
+    assert.throws(() => assemble('--packages', 'previous.json'));
+    const output = path.join(cwd, 'manifest.json');
+    await assert.rejects(fs.stat(output), { code: 'ENOENT' });
+    assemble('--packages', 'artifacts');
+    assert.equal(JSON.parse(await fs.readFile(output)).release.version, '1.0.0');
+});
+
+test('the release job bounds package reads and decompressed manifests', async () => {
+    const dir = await scratch();
+    const name = 'solo-large.zip';
+    const file = path.join(dir, name);
+    const read = () => describeExtensions({ dir, base: BASE, names: [name] });
+    await fs.writeFile(file, '');
+    await fs.truncate(file, 64 * 1024 * 1024 + 1);
+    await assert.rejects(read(), /package limit/);
+    await fs.unlink(file);
+
+    await fs.writeFile(path.join(dir, 'extension.json'), JSON.stringify({ name: 'a'.repeat(1024 * 1024) }));
+    execFileSync('zip', ['-qX', name, 'extension.json'], { cwd: dir });
+    await assert.rejects(read(), /manifest size limit/);
+
+    // The actual inflated data is bounded even if the directory understates its size.
+    const zip = await fs.readFile(file);
+    const directory = zip.readUInt32LE(zip.length - 6);
+    zip.writeUInt32LE(100, directory + 24);
+    await fs.writeFile(file, zip);
+    await assert.rejects(read(), { code: 'ERR_BUFFER_TOO_LARGE' });
+});
+
+test('the release job refuses unsupported compression and incorrect entry sizes', async () => {
+    const dir = await scratch();
+    const name = 'solo-test.zip';
+    const file = path.join(dir, name);
+    const read = () => describeExtensions({ dir, base: BASE, names: [name] });
+    await fs.writeFile(path.join(dir, 'extension.json'), '{}');
+    execFileSync('zip', ['-0qX', name, 'extension.json'], { cwd: dir });
+    const zip = await fs.readFile(file);
+    const directory = zip.readUInt32LE(zip.length - 6);
+    zip.writeUInt32LE(3, directory + 24);
+    await fs.writeFile(file, zip);
+    await assert.rejects(read(), /Invalid size/);
+    zip.writeUInt16LE(12, directory + 10);
+    await fs.writeFile(file, zip);
+    await assert.rejects(read(), /Unsupported compression/);
+});
+
 test('merging carries unchanged components forward and replaces rebuilt ones', () => {
     const baseline = {
         server: { version: '1.16.8', release: 'v1.16.0' },

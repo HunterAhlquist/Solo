@@ -2,35 +2,15 @@ using Solo.Shared.Dtos;
 
 namespace Solo.Shared.Extensibility;
 
-/// <summary>
-/// The host's task picker: a dialog that searches a project's tasks across its
-/// boards, grouped by board and then by epic in board order.
-/// </summary>
-/// <remarks>
-/// <para>Core draws it because core knows how a board orders its epics and
-/// epic groups. An extension building its own picker would repeat that and
-/// drift from it as the board changes. Inject this into a client page; a client
-/// half can't register services of its own.</para>
-///
-/// <para>It reads through the core API as the signed-in user, so it offers
-/// only what they can already see. Picking is not writing: whatever the caller
-/// does with the task next still goes through its own endpoint's checks.</para>
-/// </remarks>
+/// <summary>Host-provided task search and selection dialog scoped to readable tasks.</summary>
 public interface ISoloTaskPicker
 {
-    /// <summary>
-    /// Opens the picker over the current page and waits for a choice. Returns
-    /// null if the person cancels, or if <paramref name="ct"/> is cancelled,
-    /// which closes the dialog.
-    /// </summary>
+    /// <summary>Opens the picker for one project; returns the chosen task, or null if cancelled.</summary>
     Task<TaskDto?> PickAsync(Guid projectId, TaskPickerOptions? options = null, CancellationToken ct = default);
 
     /// <summary>
-    /// The same picker over the signed-in person's own work instead of one
-    /// project: every task assigned to them, from every project they're in,
-    /// grouped by project and board. It offers what the Your Tasks dashboard
-    /// shows, so closed boards' tasks are never in it and
-    /// <see cref="TaskPickerOptions.IncludeClosedBoards"/> is ignored.
+    /// Opens the picker across open-board tasks assigned to the signed-in user.
+    /// Ignores <see cref="TaskPickerOptions.IncludeClosedBoards"/>.
     /// </summary>
     Task<TaskDto?> PickAssignedAsync(TaskPickerOptions? options = null, CancellationToken ct = default);
 }

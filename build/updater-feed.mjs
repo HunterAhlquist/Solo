@@ -24,10 +24,9 @@
 //
 // A .dmg cannot be an update payload — Squirrel.Mac takes a zip — so the mac
 // channel is refused unless a zip is present beside the image.
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { releaseAsset, releaseDirectory, sha512 } from './release-asset.mjs';
 
 // Each platform's channel file, the extensions that belong in it, and the one
 // electron-updater actually downloads. `primary` is repeated at the top level
@@ -38,11 +37,7 @@ const CHANNELS = [
     { file: 'latest-linux.yml', platform: 'linux', include: ['.AppImage'], primary: '.AppImage' },
 ];
 
-export async function sha512(file) {
-    const hash = createHash('sha512');
-    for await (const chunk of createReadStream(file)) hash.update(chunk);
-    return hash.digest('base64');
-}
+export { sha512 };
 
 // YAML, by hand, for the handful of scalars this file holds. Everything written
 // here is a plain scalar by construction — a SemVer version, a filename with no
@@ -60,9 +55,7 @@ function emit(info) {
 }
 
 export async function buildFeed({ dist, version, tag, base, releaseDate = new Date().toISOString() }) {
-    // A trailing slash makes the base a directory for `new URL`; without one its
-    // last segment would be replaced rather than appended to.
-    const baseUrl = base.endsWith('/') ? base : `${base}/`;
+    const baseUrl = releaseDirectory(base);
     const names = await fs.readdir(dist);
     const channels = [];
     const installers = [];
@@ -73,19 +66,13 @@ export async function buildFeed({ dist, version, tag, base, releaseDate = new Da
 
         const files = [];
         for (const name of matched) {
-            // GitHub rewrites a space in an asset name to a dot, which would
-            // leave every URL in this file pointing at something that does not
-            // exist. electron-builder.config.cjs names the artifacts to avoid
-            // it; this is the check that it worked.
-            if (/\s/.test(name)) throw new Error(`Installer name has a space, which GitHub will rewrite: ${name}`);
-            const file = path.join(dist, name);
-            const { size } = await fs.stat(file);
+            const { file, size, url } = await releaseAsset(dist, name, baseUrl);
             // Differential download metadata, when the target produced it.
             // electron-updater falls back to a full download without it, so its
             // absence is not an error.
             const blockMap = await fs.stat(`${file}.blockmap`).catch(() => null);
             files.push({
-                url: new URL(name, baseUrl).href,
+                url,
                 sha512: await sha512(file),
                 size,
                 ...(blockMap ? { blockMapSize: blockMap.size } : {}),
