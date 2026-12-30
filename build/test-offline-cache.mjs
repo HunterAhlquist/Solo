@@ -6,6 +6,36 @@ function host(fetch){
     vm.runInNewContext(hostSource,{window,navigator,indexedDB:{open:()=>({})},fetch,AbortController,setTimeout,clearTimeout});
     return {offline:window.solo.offline,navigator};
 }
+test('an outstanding account lookup cannot undo a sign-out', async () => {
+    const window = { solo: { desktop: { instanceUrl: async () => 'https://solo.test' } }, addEventListener() {} };
+    const opened = {};
+    const lookup = Promise.withResolvers();
+    const store = {
+        get() {
+            const request = { result: { value: { id: 'old' } } };
+            lookup.resolve(request);
+            return request;
+        },
+        put() {},
+    };
+    opened.result = {
+        transaction(_, mode) {
+            const transaction = { objectStore: () => store };
+            if (mode === 'readwrite') queueMicrotask(() => transaction.oncomplete());
+            return transaction;
+        },
+    };
+    vm.runInNewContext(hostSource, { window, navigator: { onLine: true }, indexedDB: { open: () => opened } });
+    opened.onsuccess();
+    const offline = window.solo.offline;
+    const pending = offline.profile();
+    const read = await lookup.promise;
+    await offline.lock();
+    read.onsuccess();
+    assert.equal(await pending, null);
+    assert.equal(await offline.profile(), null);
+});
+
 test('a failed request does not permanently prevent checking for a recovered server',async()=>{
     let requests=0;const page=host(async(path,options)=>{requests++;assert.equal(path,'/api/config/auth');assert.equal(options.cache,'no-store');return {ok:true};});
     page.offline.network(false);assert.equal(page.offline.isOffline(),true);

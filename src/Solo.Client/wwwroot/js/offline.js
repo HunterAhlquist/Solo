@@ -11,7 +11,15 @@
     const publicPath=path=>path==='api/config/auth'||path==='api/themes/active';
     const accountKey=async()=>await scope()+'|account';
     let currentAccount;
-    const account=async()=>{if(currentAccount===undefined)currentAccount=await read(await accountKey());return currentAccount;};
+    async function account() {
+        if (currentAccount !== undefined) return currentAccount;
+        const expected = generation;
+        const stored = await read(await accountKey());
+        // A lock or a new sign-in may have completed during the IndexedDB read.
+        if (expected !== generation) return null;
+        if (currentAccount === undefined) currentAccount = stored;
+        return currentAccount;
+    }
     const guards=new Set();
     window.solo.offline={
         guard:callback=>{guards.add(callback);return ()=>guards.delete(callback);},
@@ -30,8 +38,21 @@
         },
         profile:async()=>{const current=await account();return current?JSON.stringify(current):null;},
         lock:async expected=>{if(expected===undefined||expected===generation){generation++;currentAccount=null;await write(await accountKey(),null);}},
-        credential:async email=>{const current=await account();if(current?.email?.toLowerCase()!==email?.toLowerCase()){generation++;currentAccount=null;await write(await accountKey(),null);}},
-        async get(path){const base=await scope();const user=publicPath(path)?'public':(await account())?.id;if(!user)return null;return read(base+'|'+user+'|'+path);},
+        async credential(email) {
+            const expected = generation;
+            const current = await account();
+            if (current?.email?.toLowerCase() !== email?.toLowerCase()) {
+                await window.solo.offline.lock(expected);
+            }
+        },
+        async get(path) {
+            const expected = generation;
+            const base = await scope();
+            const user = publicPath(path) ? 'public' : (await account())?.id;
+            if (!user) return null;
+            const stored = await read(base + '|' + user + '|' + path);
+            return expected === generation ? stored : null;
+        },
         async put(path,data,expected=generation){
             if(expected!==generation)return;
             const base=await scope();
