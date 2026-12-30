@@ -17,6 +17,15 @@ on:
 permissions:
   contents: read
 
+# A pull request's run is for its newest commit, so an older one still going
+# is stopped when the next arrives. That is most of the difference a stack of
+# pull requests makes: a push to one of its branches starts a run for the pull
+# request above it as well, and a second push used to leave both sets running.
+# A tag's run is a release and is never stopped by anything.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   IMAGE: ghcr.io/hunterahlquist/solo
 

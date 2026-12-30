@@ -1,15 +1,21 @@
 name: Native app tests
 
 on:
-  # The SoloTests target, on a pull request that touches the app for iPhone,
-  # iPad and Mac. Until this workflow the tests ran only on somebody's own
-  # machine: the three workflows that build the app for release archive it and
-  # never test it.
-  pull_request:
-    paths:
-      - src/Solo.iOS/**
-      - .github/actions/select-xcode/**
-      - .github/workflows/apple.yml
+  # The SoloTests target, run by hand: Actions → Native app tests → Run
+  # workflow, on the branch to test.
+  #
+  # It ran on every pull request that touched the app, and that is what it
+  # should do, but the Xcode 27 image is not one of the runners a public
+  # repository gets for nothing. Every minute on it is charged, and a pull
+  # request pushed to a dozen times ran this a dozen times. The tests are the
+  # same ones `xcodebuild test` runs on a Mac with Xcode 27 (the Test step
+  # below is the command), so that is where they are run as a matter of
+  # course, and this is for when nobody has such a Mac to hand.
+  #
+  # build/test-workflow-runners.sh keeps it so: no workflow that starts on its
+  # own for a pull request or a push to a branch may ask for a runner that is
+  # charged for. Put the trigger back when macOS 27 is a standard image.
+  workflow_dispatch:
 
 permissions:
   contents: read
