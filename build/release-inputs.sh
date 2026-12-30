@@ -6,9 +6,10 @@
 # the reasoning; the desktop installers are decided the same way in
 # release-desktop.yml.
 #
-# The extensions are found, not listed: every extensions/<Name>/ holding
-# Solo.<Name>/extension.json is one, and its inputs follow from its name. A new
-# extension needs no change here or in the workflow.
+# The extensions are found, not listed: every folder under extensions/ is one,
+# its manifest is Solo.<Name>/extension.json, and its inputs follow from its
+# name. A new extension needs no change here or in the workflow. A folder
+# without that manifest is refused, not passed over.
 #
 # Usage: build/release-inputs.sh [--all] [<previous-tag>]
 #
@@ -76,16 +77,41 @@ extension_paths() {
         ":(exclude)extensions/$name/Solo.$name.Client/js/test"
 }
 
+# The folders come from what git tracks, and each has to hold its manifest. To
+# look for the manifests instead is to pass over an extension that lost its
+# own, or keeps it under another name: nothing tests or packs that extension
+# then, and a release carries its previous package forward as if it had not
+# changed. Build output left behind by an extension that is gone is not
+# tracked, so it is not taken for one.
+#
+# The list is read into a variable first, so that git failing stops the script
+# here and does not read as a repository with fewer extensions.
+tracked=$(git ls-files -- extensions)
 extensions=()
-for manifest in extensions/*/Solo.*/extension.json; do
-    [ -f "$manifest" ] || continue
-    name=$(basename "$(dirname "$(dirname "$manifest")")")
-    # Solo.<Name> beside the manifest is what makes the folder an extension;
-    # anything else with an extension.json in it is not one of these.
-    if [ "$manifest" = "extensions/$name/Solo.$name/extension.json" ]; then
+without_manifest=()
+latest=""
+while IFS= read -r path; do
+    inside="${path#extensions/}"
+    case "$inside" in
+        */*) name="${inside%%/*}" ;;
+        *) continue ;; # a file of extensions/ itself, or no line at all
+    esac
+    # git lists paths in order, so a folder's files follow one another.
+    [ "$name" != "$latest" ] || continue
+    latest="$name"
+    if [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] && [ -f "extensions/$name/Solo.$name/extension.json" ]; then
         extensions+=("$name")
+    else
+        without_manifest+=("$name")
     fi
-done
+done <<< "$tracked"
+
+if [ "${#without_manifest[@]}" -gt 0 ]; then
+    for name in "${without_manifest[@]}"; do
+        echo "::error::extensions/${name}/ has no Solo.${name}/extension.json. Every folder under extensions/ has to be an extension with its manifest there; without it the extension would be neither tested nor packaged." >&2
+    done
+    exit 1
+fi
 
 if [ "${#extensions[@]}" -eq 0 ]; then
     echo "error: no extension found under extensions/ — expected extensions/<Name>/Solo.<Name>/extension.json." >&2
