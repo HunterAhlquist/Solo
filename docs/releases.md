@@ -115,6 +115,12 @@ because `extension.json` is an input to its own package and a release that
 changed it republished it. The check at assembly stays for a manifest that says
 otherwise.
 
+Refusing a tag in the first job only works while the workflow keeps its shape,
+so that is [linted](../build/test-release-first-job.sh): the check is a step of
+that job, every other job needs it, and the release job, which runs under
+`always()` to get past a skipped image job, asks for that job's result by name
+and not only for its outputs.
+
 The comparison is the server's, written a second time in
 `build/release-manifest.mjs` because the release job has no server to ask.
 [tests/fixtures/version-order.json](../tests/fixtures/version-order.json) is
