@@ -914,13 +914,13 @@ else
         _ => "data present, package missing",
     };
 
-    private string BackgroundCaption(BackgroundScheme scheme, string? url)
+    private string BackgroundCaption(string scheme, string? url)
     {
         if (_changingBackground == scheme) return "Saving…";
         return url is null ? "Theme's background · drop a picture here" : "Drop a picture to replace";
     }
 
-    private string BackgroundButtonLabel(BackgroundScheme scheme, string? url)
+    private string BackgroundButtonLabel(string scheme, string? url)
     {
         if (_changingBackground == scheme) return "Saving…";
         return url is null ? "Upload" : "Replace";
