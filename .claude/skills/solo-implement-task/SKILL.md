@@ -1,1 +1,1 @@
-../../../extensions/Mcp/Solo.Mcp/Skills/solo-implement-task.md
+../../../extensions/AI/Solo.AI/Skills/solo-implement-task.md

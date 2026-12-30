@@ -376,47 +376,6 @@ Signing out revokes the session server-side. Both the desktop app and instance m
 
 **Other OIDC providers** use the same page: it goes straight to the provider with the authorization code flow and PKCE. Register `https://<instance>/desktop-auth` as a redirect URI of the client — see [App sign-in with other providers](site/admin/configuration.md#app-sign-in-with-other-providers).
 
-## Development
-
-Requires the .NET 10 SDK. Docker is needed for the integration tests (Testcontainers Postgres) — without it they are skipped.
-
-```sh
-dotnet build Solo.slnx
-dotnet test Solo.slnx
-```
-
-Solution layout:
-
-```
-src/Solo.Api           ASP.NET Core host: controllers, SignalR hub, auth, serves the WASM client
-src/Solo.Data          EF Core DbContext, entities, migrations, audit interceptor
-src/Solo.Shared        DTOs, enums, hub contracts (shared with the WASM client)
-src/Solo.Extensibility the public contract extensions compile against (see Extensions)
-src/Solo.Extensions    the extension host: package loading, hook dispatch, registry
-tests/                 unit (Solo.Data.Tests) + integration (Solo.Api.Tests) + bUnit (Solo.Client.Tests)
-extensions/            the bundled extensions, each its own solution (not in Solo.slnx)
-templates/             the `dotnet new` template for a new extension (not in Solo.slnx)
-```
-
-`Solo.slnx` is core only. The bundled extensions build the way a third-party
-one does, from the contract's NuGet packages — but from the ones
-`build/pack-contract.sh` packs out of `src/` into `artifacts/nuget`, never the
-copies published on nuget.org, so they always build against this checkout's
-contract:
-
-```sh
-build/pack-contract.sh
-dotnet test extensions/AI/Solo.AI.slnx
-dotnet test extensions/Roadmap/Solo.Roadmap.slnx
-```
-
-Migrations are applied automatically on startup. To add one:
-
-```sh
-dotnet tool restore
-dotnet ef migrations add <Name> --project src/Solo.Data --startup-project src/Solo.Data
-```
-
 ### Running
 
 ```sh
@@ -430,16 +389,6 @@ On first launch a settings window asks for an instance address (e.g. `https://so
 
 During development, `SOLO_CLIENT_DIR=/path/to/publish/wwwroot npm start` serves client assets from anywhere without re-copying.
 
-## CI & image publishing
-
-[.github/workflows/ci.yml](.github/workflows/ci.yml) builds and tests every PR into `main`. Pushing a **`v<version>`** tag releases the whole train: this workflow publishes the container image and the extension packages, [release-desktop.yml](.github/workflows/release-desktop.yml) publishes the installers, and both attach to **one** GitHub release for that tag, using the workflow's `GITHUB_TOKEN` — no extra secrets needed. One release per train means marking it latest is unambiguous. A changed container image goes to **`ghcr.io/hunterahlquist/solo`**; the tag is stripped to produce the image tags, so `v1.18.0` publishes `1.18.0`, `1.18`, `latest`, and `sha-…`, while a prerelease like `v1.18.0-rc.1` skips the floating `1.18`.
-
-Each component is diffed separately against the previous `v*` tag the commit descends from, over the inputs that can actually change it, and only what changed is built and attached — a test-, documentation- or workflow-only commit releases nothing but notes, and an unchanged extension doesn't get a second identical zip. Because a release therefore holds only part of the product, every release also carries a `release-manifest.json` describing *all* of it, with each unchanged component still pointing at the release that holds its asset. That file is the update feed for the server's update indicator, in-place extension updates, and third-party extension packages. **[docs/releases.md](docs/releases.md) is the full account**, including the desktop updater feed and the two constraints that are easy to break by accident; **[docs/updates.md](docs/updates.md)** covers the other half — how an instance, a desktop app and an installed extension find out they are behind, and what applying an update actually does.
-
-The extension SDK is published by [release-sdk.yml](.github/workflows/release-sdk.yml) in two ways. A stable **`v<version>`** release tag publishes `HunterAhlquist.Solo.Shared` and `HunterAhlquist.Solo.Extensibility` to nuget.org when the contract version in `build/contract-package.props` is newer than anything nuget.org lists, so the SDK for a contract an instance runs exists as soon as that instance is released. An **`sdk-v<version>`** tag publishes it on its own, apart from a release; that tag has to name the contract version (`sdk-v1.9.0` for `1.9.0`). The workflow refuses to publish while the repository is private, because nuget.org never deletes a version and each package page links back here. It stores no API key: nuget.org issues a one-hour key through a [trusted-publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing) policy that names this repository, `release-sdk.yml` and the `nuget` environment, and the `NUGET_USER` repository variable holds the nuget.org profile name. A manual `workflow_dispatch` run is a rehearsal — it packs and uploads the packages as a workflow artifact and publishes nothing.
-
-The same workflow publishes `HunterAhlquist.Solo.Templates`, the `dotnet new` template that scaffolds an extension, the same two ways: on a release tag whose templates version nuget.org lacks, after the contract, or on a **`templates-v<version>`** tag. That version is the one in `templates/Solo.Templates.csproj`: its major and minor follow the contract the generated projects pin, and its patch is the template's own, so a template fix doesn't wait for a contract release. The workflow refuses to publish templates for a contract version nuget.org doesn't have yet.
-
 ### Packaging
 
 ```sh
@@ -449,3 +398,63 @@ npm run dist   # electron-builder → dist/ (nsis, AppImage; on a Mac, an arm64 
 CI does this automatically: pushing a **`v<version>`** tag runs [release-desktop.yml](.github/workflows/release-desktop.yml), which stamps `package.json` with the version from the tag, packages the Windows and Linux installers, and attaches them to that tag's GitHub release alongside the server and extension artifacts. A manual `workflow_dispatch` run uploads the installers as workflow artifacts without creating a release. The workflow no longer builds the shell for macOS, where the native app takes its place: the same workflow builds that app (`src/Solo.iOS`), signs and notarizes it, and attaches it as `Solo-<version>-mac.dmg`. Each release also carries the last `latest-mac.yml` forward so the copies of the shell already installed keep a working update check.
 
 A tag whose commit changes nothing the installers are built from (`src/Solo.Desktop`, `src/Solo.{Client,Shared}`, `Icons/`, this workflow) is skipped rather than repackaged, measured against the previous `v*` tag it descends from — so an API- or docs-only release costs nothing here. The release still carries the previous `latest*.yml` feed forward, because electron-updater reads only the newest release and a missing channel file there is a broken update check rather than "no update".
+
+## Development
+
+Requires the .NET 10 SDK. Docker is needed for the integration tests (Testcontainers Postgres) — without it they are skipped.
+
+```sh
+dotnet build Solo.slnx
+dotnet test Solo.slnx
+```
+
+Solution layout:
+
+```
+src/Solo.Api           ASP.NET Core host: controllers, SignalR hub, auth, serves the WASM client
+src/Solo.Client        the Blazor WASM client
+src/Solo.Data          EF Core DbContext, entities, migrations, audit interceptor
+src/Solo.Shared        DTOs, enums, hub contracts (shared with the WASM client)
+src/Solo.Extensibility the public contract extensions compile against (see Extensions)
+src/Solo.Extensions    the extension host: package loading, hook dispatch, registry
+src/Solo.Desktop       the Electron shell for Windows and Linux (see Desktop app)
+src/Solo.iOS           the native app for iPhone, iPad and Mac, with its own Xcode project (not in Solo.slnx)
+tests/                 unit (Solo.Data.Tests) + integration (Solo.Api.Tests) + bUnit (Solo.Client.Tests)
+extensions/            the bundled extensions, each its own solution (not in Solo.slnx)
+samples/               an extension built from the NuGet contract packages alone (not in Solo.slnx)
+templates/             the `dotnet new` template for a new extension (not in Solo.slnx)
+site/                  the documentation site (Jekyll, published by GitHub Pages)
+```
+
+`Solo.slnx` is core only. The bundled extensions build the way a third-party
+one does, from the contract's NuGet packages — but from the ones
+`build/pack-contract.sh` packs out of `src/` into `artifacts/nuget`, never the
+copies published on nuget.org, so they always build against this checkout's
+contract:
+
+```sh
+build/pack-contract.sh
+dotnet test extensions/AI/Solo.AI.slnx
+dotnet test extensions/Roadmap/Solo.Roadmap.slnx
+
+# Design Docs embeds scripts that its packaging step bundles, so pack it first.
+build/pack-design-docs-extension.sh
+dotnet test extensions/DesignDocs/Solo.DesignDocs.slnx
+```
+
+Migrations are applied automatically on startup. To add one:
+
+```sh
+dotnet tool restore
+dotnet ef migrations add <Name> --project src/Solo.Data --startup-project src/Solo.Data
+```
+
+## CI & image publishing
+
+[.github/workflows/ci.yml](.github/workflows/ci.yml) builds and tests every PR into `main`. Pushing a **`v<version>`** tag releases the whole train: this workflow publishes the container image and the extension packages, [release-desktop.yml](.github/workflows/release-desktop.yml) publishes the installers, and both attach to **one** GitHub release for that tag, using the workflow's `GITHUB_TOKEN` — no extra secrets needed. One release per train means marking it latest is unambiguous. A changed container image goes to **`ghcr.io/hunterahlquist/solo`**; the tag is stripped to produce the image tags, so `v1.18.0` publishes `1.18.0`, `1.18`, `latest`, and `sha-…`, while a prerelease like `v1.18.0-rc.1` skips the floating `1.18`.
+
+Each component is diffed separately against the previous `v*` tag the commit descends from, over the inputs that can actually change it, and only what changed is built and attached — a test-, documentation- or workflow-only commit releases nothing but notes, and an unchanged extension doesn't get a second identical zip. Because a release therefore holds only part of the product, every release also carries a `release-manifest.json` describing *all* of it, with each unchanged component still pointing at the release that holds its asset. That file is the update feed for the server's update indicator, in-place extension updates, and third-party extension packages. **[docs/releases.md](docs/releases.md) is the full account**, including the desktop updater feed and the two constraints that are easy to break by accident; **[docs/updates.md](docs/updates.md)** covers the other half — how an instance, a desktop app and an installed extension find out they are behind, and what applying an update actually does.
+
+The extension SDK is published by [release-sdk.yml](.github/workflows/release-sdk.yml) in two ways. A stable **`v<version>`** release tag publishes `HunterAhlquist.Solo.Shared` and `HunterAhlquist.Solo.Extensibility` to nuget.org when the contract version in `build/contract-package.props` is newer than anything nuget.org lists, so the SDK for a contract an instance runs exists as soon as that instance is released. An **`sdk-v<version>`** tag publishes it on its own, apart from a release; that tag has to name the contract version (`sdk-v1.9.0` for `1.9.0`). The workflow refuses to publish while the repository is private, because nuget.org never deletes a version and each package page links back here. It stores no API key: nuget.org issues a one-hour key through a [trusted-publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing) policy that names this repository, `release-sdk.yml` and the `nuget` environment, and the `NUGET_USER` repository variable holds the nuget.org profile name. A manual `workflow_dispatch` run is a rehearsal — it packs and uploads the packages as a workflow artifact and publishes nothing.
+
+The same workflow publishes `HunterAhlquist.Solo.Templates`, the `dotnet new` template that scaffolds an extension, the same two ways: on a release tag whose templates version nuget.org lacks, after the contract, or on a **`templates-v<version>`** tag. That version is the one in `templates/Solo.Templates.csproj`: its major and minor follow the contract the generated projects pin, and its patch is the template's own, so a template fix doesn't wait for a contract release. The workflow refuses to publish templates for a contract version nuget.org doesn't have yet.
