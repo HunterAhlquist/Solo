@@ -908,7 +908,7 @@ struct AdminExtensionsView: View {
                 + "pg_dump -n \(item.schemaName ?? "<schema>") first.",
             action: "Continue") {
             prompt = TextPrompt(title: "Type \(item.extensionId) to confirm", placeholder: "Extension ID",
-                                action: "Delete Data", limit: 64) { typed in
+                                action: "Delete Data", limit: 64, exact: true) { typed in
                 guard typed == item.extensionId else {
                     session.toasts.show("That didn't match \(item.extensionId). Nothing was deleted.", .warning)
                     return

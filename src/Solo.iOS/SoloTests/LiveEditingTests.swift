@@ -32,7 +32,7 @@ import Testing
         return words.filter { word in
             let range = (text as NSString).range(of: word)
             #expect(range.location != NSNotFound, "\(word)")
-            return !unspelled.contains { NSIntersectionRange($0, range).length > 0 }
+            return !unspelled.touches(range)
         }
     }
 
@@ -61,9 +61,11 @@ import Testing
         | `cde` wrng | [labl](docs/pge.md) ![[Arna.sketch]] |
         | ``a ` tck`` aftr | <https://exmaple.com> lst |
         | [[Othre]] thn | [[Plce\\|ther]] |
+        | [lnk](docs/pgge_(v2).md) `x | wrngg` | <kbdd>Kee</kbdd> ![altt](a.png) |
+        | `c \\| dde` nxt | `[[` btween `]]` |
         """
-        let words = ["Nme", "Whre", "wrng", "labl", "aftr", "lst", "thn", "ther"]
-        #expect(spelled(words + ["cde", "pge", "Arna", "tck", "exmaple", "Othre", "Plce"], in: text) == words)
+        let words = ["Nme", "Whre", "wrng", "labl", "aftr", "lst", "thn", "ther", "lnk", "wrngg", "Kee", "nxt", "btween"]
+        #expect(spelled(words + ["cde", "pge", "Arna", "tck", "exmaple", "Othre", "Plce", "pgge", "kbdd", "altt", "dde"], in: text) == words)
     }
 
     @Test func anAddressWrittenOutIsNotSpelled() {
@@ -71,18 +73,51 @@ import Testing
         See https://solo.exmaple.com/pth_(on)?q=thng, www.exmpl.org or wrte to sombody@exmale.com (or mailto:othr@exmle.com) tday.
 
         [refrnce]: docs/pge.md "titl"
+
+        [on](https://a.com/x),[twoo](https://b.com/y) (www.solo.exmplo),sso
+
+        [^1]: Thsi is a footnote.
+
+        [TODOO]: fxi it
+
+        > [quotd]: docs/pag.md
         """
-        let words = ["See", "wrte", "tday", "refrnce"]
-        #expect(spelled(words + ["exmaple", "pth_", "thng", "exmpl", "sombody", "exmale", "othr", "pge"], in: text) == words)
+        let words = ["See", "wrte", "tday", "refrnce", "twoo", "sso", "Thsi", "fxi", "quotd"]
+        #expect(spelled(words + ["exmaple", "pth_", "thng", "exmpl.", "sombody", "exmale", "othr", "pge", "exmplo", "pag"], in: text) == words)
+    }
+
+    /// What opens a link in a piece of code opens none, and doesn't take what follows with it.
+    @Test func bracketsInCodeAreNoLink() {
+        let text = "`[[` thn wrng [[Nte]]. Use [[ for lnks ![[Arna.sketch]]"
+        #expect(spelled(["thn", "wrng", "Nte", "lnks", "Arna"], in: text) == ["thn", "wrng", "lnks"])
+        #expect(has(spans(text, caret: nil), .link, "Nte", in: text))
     }
 
     /// It is asked with every few keys, about notes anybody in the project can have written.
-    @Test(arguments: ["`", "``a", "](", "[a]", "a@", "aaaa", "www.", "a:", "|`a", "http://", "[[", "[[a|", "![["])
+    @Test(arguments: ["`", "``a", "](", "[a]", "a@", "aaaa", "www.", "a:", "|`a", "http://", "[[", "[[a|", "![[", "![[a]]", "`b` ![[a]] ", " ==a", "==a== ", "[a]: b "])
     func whatIsNotSpelledIsFoundQuickly(_ piece: String) {
         let text = "| a |\n|---|\n| " + String(repeating: piece, count: 20_000) + " |\n\n" + String(repeating: piece, count: 20_000)
         let started = ContinuousClock.now
         _ = LiveMarkdown(text).unspelled()
         #expect(ContinuousClock.now - started < .seconds(2), "\(piece)")
+    }
+
+    @Test func aLongTableIsReadQuickly() {
+        let text = "| a | b |\n|---|---|\n" + String(repeating: "| `cde` wrd | [lnk](pge.md) |\n", count: 5_000)
+        let started = ContinuousClock.now
+        let unspelled = LiveMarkdown(text).unspelled()
+        #expect(ContinuousClock.now - started < .seconds(2))
+        // The last row as the first.
+        let last = (text as NSString).range(of: "cde", options: .backwards), word = (text as NSString).range(of: "wrd", options: .backwards)
+        #expect(unspelled.touches(last) && !unspelled.touches(word))
+    }
+
+    /// Each run of backticks a length of its own, so that none closes another.
+    @Test func ticksThatNeverCloseAreFoundQuickly() {
+        let ticks = (1...600).map { String(repeating: "`", count: $0) + "a" }.joined()
+        let started = ContinuousClock.now
+        _ = LiveMarkdown("| a |\n|---|\n| " + ticks + " |").unspelled()
+        #expect(ContinuousClock.now - started < .seconds(2))
     }
 
     /// A dash under a line of text is, to CommonMark, a setext heading's underline — and while a

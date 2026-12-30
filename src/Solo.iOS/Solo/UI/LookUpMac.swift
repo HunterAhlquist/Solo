@@ -13,9 +13,9 @@ enum LookUpPanel {
     static func leaveKeyboard() {
         let selector = #selector(NSWindow.makeFirstResponder(_:))
         guard let method = class_getInstanceMethod(NSWindow.self, selector) else { return }
-        typealias Make = @convention(c) (NSWindow, Selector, NSResponder?) -> Bool
+        typealias Make = @convention(c) (NSWindow, Selector, NSResponder?) -> ObjCBool
         let make = unsafeBitCast(method_getImplementation(method), to: Make.self)
-        let answer: @convention(block) (NSWindow, NSResponder?) -> Bool = { window, responder in
+        let answer: @convention(block) (NSWindow, NSResponder?) -> ObjCBool = { window, responder in
             let refused = MainActor.assumeIsolated {
                 (window.firstResponder as? NSTextView)?.isEditable == true && isIn(responder, over: window)
             }
@@ -24,11 +24,12 @@ enum LookUpPanel {
         method_setImplementation(method, imp_implementationWithBlock(answer))
     }
 
-    /// Closes the panel, where one is open over the text. The window does that for Escape itself,
+    /// Closes the panel, where one is open over the window the key was pressed in. The window does that for Escape itself,
     /// but only once nothing being written in has taken the key: a field with an answer of its
     /// own to it asks here first.
     static func close() -> Bool {
-        guard let window = NSApp.windows.first(where: { $0.isVisible && isPanel($0) })?.parent else { return false }
+        guard let window = NSApp.currentEvent?.window ?? NSApp.keyWindow,
+              window.childWindows?.contains(where: { $0.isVisible && isPanel($0) }) == true else { return false }
         window.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         return true
     }

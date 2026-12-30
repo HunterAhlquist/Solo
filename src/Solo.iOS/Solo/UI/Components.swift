@@ -666,6 +666,8 @@ struct TextPrompt: Identifiable {
     var initial = ""
     var action = "Create"
     var limit = FieldLimits.itemName
+    /// For a code to be typed as it is, which has no spelling and no capital to begin with.
+    var exact = false
     var onSubmit: (String) async -> Void
 }
 
@@ -677,7 +679,8 @@ private struct TextPromptModifier: ViewModifier {
         content.alert(prompt?.title ?? "", isPresented: Binding(get: { prompt != nil }, set: { if !$0 { prompt = nil } }),
                       presenting: prompt) { prompt in
             TextField(prompt.placeholder, text: $text)
-                .textInputAutocapitalization(.sentences)
+                .textInputAutocapitalization(prompt.exact ? .never : .sentences)
+                .autocorrectionDisabled(prompt.exact)
             Button(prompt.action) {
                 let value = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(prompt.limit))
                 guard !value.isEmpty else { return }
