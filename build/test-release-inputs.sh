@@ -14,6 +14,13 @@ git config user.email test@example.invalid
 git config user.name test
 
 touch_file() { mkdir -p "$(dirname "$1")"; echo "$RANDOM$RANDOM" >> "$1"; }
+# An extension's manifest, as far as the script reads it: the id. A line added
+# after it, which is how a case below changes a file, leaves the id readable.
+manifest() { mkdir -p "$(dirname "$1")"; printf '{\n  "id": "%s",\n  "version": "1.0.0"\n}\n' "$2" > "$1"; }
+
+# The folder is not the id: extensions/AI is mcp here as it is in the repository.
+manifest extensions/AI/Solo.AI/extension.json mcp
+manifest extensions/Roadmap/Solo.Roadmap/extension.json roadmap
 
 for file in Dockerfile .dockerignore Directory.Packages.props README.md docs/releases.md \
             tests/TestPackages.props tests/Solo.Api.Tests/A.cs build/pack-extension.sh \
@@ -90,6 +97,12 @@ test "$(bash "$script" "" 2>/dev/null)" = "$everything"
 # Every folder under extensions/ has to be an extension. One without
 # Solo.<Name>/extension.json is refused and named: passed over, it would be
 # neither tested nor packaged, and a release would carry its last package on.
+# What --all prints when the extensions are those given and not the usual two.
+everything_with() {
+    local usual='"AI","Roadmap"'
+    printf '%s' "${everything//$usual/$1}"
+}
+
 refuses() {
     local description="$1" named="$2" output
     if output=$(bash "$script" --all v1.0.0 2>&1); then
@@ -118,6 +131,26 @@ git add -A
 git commit -qm "a folder that is not an extension"
 refuses "a folder that is no extension" "extensions/NotOne/"
 
+# Two folders with one id would build two packages of one name, and one would
+# take the other's place in the release. Both folders are named.
+manifest extensions/Copy/Solo.Copy/extension.json roadmap
+git add -A
+git commit -qm "a copied extension that kept its id"
+refuses "two folders with one id" "extensions/Copy/ and extensions/Roadmap/"
+# With an id of its own the copy is one more extension.
+manifest extensions/Copy/Solo.Copy/extension.json roadmap-2
+git add -A
+git commit -qm "a copied extension with its own id"
+test "$(bash "$script" --all v1.0.0 2>/dev/null)" = "$(everything_with '"AI","Copy","Roadmap"')"
+git reset -q --hard v1.0.0
+# An id the loader would not load, or none: the manifest is named.
+for wrong in 'Roadmap' 'road map' '' '-roadmap'; do
+    manifest extensions/Roadmap/Solo.Roadmap/extension.json "$wrong"
+    refuses "the id \"$wrong\"" "extensions/Roadmap/Solo.Roadmap/extension.json"
+done
+echo '{ "version": "1.0.0" }' > extensions/Roadmap/Solo.Roadmap/extension.json
+refuses "a manifest with no id" "extensions/Roadmap/Solo.Roadmap/extension.json"
+
 # Deleted but not committed is still gone from the build.
 rm extensions/AI/Solo.AI/extension.json
 refuses "a manifest deleted in the working tree" "extensions/AI/"
@@ -131,11 +164,9 @@ touch_file 'extensions/AI/Solo.AI/wwwroot/a "quoted" name.txt'
 touch_file "extensions/Odd/Solo.Odd/tab"$'\t'"and\\backslash.txt"
 touch_file "extensions/Odd/Solo.Odd/日本語.md"
 git add -A
-touch_file extensions/Odd/Solo.Odd/extension.json
+manifest extensions/Odd/Solo.Odd/extension.json odd
 git commit -qm "files with unusual names"
-two='"AI","Roadmap"'
-three='"AI","Odd","Roadmap"'
-test "$(bash "$script" --all v1.0.0 2>/dev/null)" = "${everything//$two/$three}"
+test "$(bash "$script" --all v1.0.0 2>/dev/null)" = "$(everything_with '"AI","Odd","Roadmap"')"
 git reset -q --hard v1.0.0
 git clean -qfdx
 
