@@ -106,8 +106,12 @@ class Assistant {
     mood(name) { this.#mood.set(name, performance.now()); }
     mouth(open) { this.#mood.mouth(open); }
     pace(value) { this.#pace = value; }
-    /** Into the box, but not where it would bring up a keyboard nobody asked for. */
-    write() { if (matchMedia('(hover: hover) and (pointer: fine)').matches) this.#box.focus({ preventScroll: true }); }
+    /** Into the box, but not where it would bring up a keyboard nobody asked for. To the notice while that is what comes first. */
+    write() {
+        const notice = this.root.querySelector('[data-notice]');
+        if (notice) notice.focus();
+        else if (matchMedia('(hover: hover) and (pointer: fine)').matches) this.#box.focus({ preventScroll: true });
+    }
     /** To the newest message, whatever was being read. */
     bottom() { this.#stick = true; this.#scrolled?.(); }
 

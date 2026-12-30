@@ -1,5 +1,9 @@
+using System.Net;
 using System.Reflection;
 using System.Runtime.Loader;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Configuration;
 
 namespace Solo.AI.Tests;
 
@@ -30,11 +34,17 @@ public sealed class AssistantNoticeTests : IDisposable
         Assert.Equal(4, new[] { anthropic, openai, Person("Anthropic", key, Guid.NewGuid()), Person("Anthropic", Guid.NewGuid(), Someone) }.Distinct().Count());
         Assert.Null(Person("Compatible", key, Someone));
 
-        Assert.Equal(anthropic, (string)Request("Anthropic", anthropic).Metadata.UserID);
-        Assert.Equal(openai, (string)Request("OpenAI", openai).SafetyIdentifier);
+    }
+
+    [Fact]
+    public async Task What_goes_out_says_who_asks_where_each_provider_looks_for_it()
+    {
+        Assert.Equal("someone", (await SentAsync("Anthropic", "someone"))["metadata"]?["user_id"]?.GetValue<string>());
+        Assert.Equal("someone", (await SentAsync("OpenAI", "someone"))["safety_identifier"]?.GetValue<string>());
+        Assert.DoesNotContain("someone", (await SentAsync("Compatible", "someone")).ToJsonString());
         // Solo itself, trying a model.
-        Assert.Null(Request("Anthropic", null).Metadata);
-        Assert.Null(Request("OpenAI", null).SafetyIdentifier);
+        Assert.Null((await SentAsync("Anthropic", null))["metadata"]?["user_id"]);
+        Assert.Null((await SentAsync("OpenAI", null))["safety_identifier"]);
     }
 
     [Theory]
@@ -45,6 +55,8 @@ public sealed class AssistantNoticeTests : IDisposable
     [InlineData("claude-3-5-sonnet-20241022", "claude-3-5-sonnet-20241022")]
     [InlineData("gpt-5.2", "GPT-5.2")]
     [InlineData("openai/gpt-oss-120b", "openai/gpt-oss-120b")]
+    [InlineData("gpt-oss-120b", "gpt-oss-120b")]
+    [InlineData("gpt-", "gpt-")]
     public void A_model_goes_by_its_makers_name_for_it(string model, string name) =>
         Assert.Equal(name, Notice("NameOf", Settings("Compatible", Guid.Empty, model)));
 
@@ -58,7 +70,7 @@ public sealed class AssistantNoticeTests : IDisposable
     public void Another_address_is_asked_about_again(string before, string after, bool again) =>
         Assert.Equal(again, NoticeAt(before) != NoticeAt(after));
 
-    private string NoticeAt(string address) => ((dynamic)Notice("For", Settings("Compatible", Guid.Empty, address: address))!).Id;
+    private string NoticeAt(string address) => ((dynamic)Notice("For", Settings("Compatible", Guid.Empty, address: address), Someone)!).Id;
 
     private string? Person(string provider, Guid key, Guid user) => (string?)Notice("PersonOf", Settings(provider, key), user);
 
@@ -77,11 +89,44 @@ public sealed class AssistantNoticeTests : IDisposable
         void Set(string name, object? value) => settings.GetType().GetProperty(name)!.SetValue(settings, value);
     }
 
-    private dynamic Request(string provider, string? person)
+    /// <summary>The body of a question as it leaves, through the provider's own library.</summary>
+    private async Task<JsonNode> SentAsync(string provider, string? person)
     {
-        dynamic options = _package.GetType("Solo.AI.Assistant.ModelClients", true)!.GetMethod("Options")!
-            .Invoke(null, [Settings(provider, Guid.Empty), null, null, person])!;
-        return options.RawRepresentationFactory.DynamicInvoke(new object?[] { null });
+        var models = _package.GetType("Solo.AI.Assistant.ModelClients", true)!;
+        var keys = _package.GetType("Solo.AI.Assistant.AssistantKey", true)!;
+        var settings = Settings(provider, Guid.Empty, address: "http://model.example/v1");
+        var configured = new ConfigurationBuilder().AddInMemoryCollection([new("Mcp:Assistant:ApiKey", "made-up")]).Build();
+        var clients = Activator.CreateInstance(models, Activator.CreateInstance(keys, new EphemeralDataProtectionProvider(), configured));
+        var wire = new Wire();
+        var client = models.GetMethod("Create", [settings.GetType(), typeof(HttpClient)])!.Invoke(clients, [settings, new HttpClient(wire)])!;
+        var options = models.GetMethod("Options")!.Invoke(null, [settings, null, null, person])!;
+        try
+        {
+            // The library's own types are the package's, so none of them can be named here.
+            var asks = client.GetType().GetInterfaces().Single(i => i.Name == "IChatClient").GetMethod("GetResponseAsync")!;
+            var message = asks.GetParameters()[0].ParameterType.GetGenericArguments()[0];
+            var role = message.Assembly.GetType("Microsoft.Extensions.AI.ChatRole", true)!.GetProperty("User")!.GetValue(null);
+            var messages = Array.CreateInstance(message, 1);
+            messages.SetValue(Activator.CreateInstance(message, role, "Hello"), 0);
+            await (Task)asks.Invoke(client, [messages, options, CancellationToken.None])!;
+        }
+        catch (Exception) when (wire.Sent is not null)
+        {
+            // It was never going to be answered.
+        }
+
+        return JsonNode.Parse(wire.Sent!)!;
+    }
+
+    private sealed class Wire : HttpMessageHandler
+    {
+        public string? Sent { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Sent = await request.Content!.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("{}") };
+        }
     }
 
     public void Dispose() => _context.Unload();

@@ -62,8 +62,10 @@ nonisolated struct AssistantEvent: Decodable, Sendable, Equatable {
     var failed: Bool?
     var note: String?
     var message: String?
+    /// What to keep in view of the model that answers, which may be another by now.
+    var reminder: String?
 
-    private enum CodingKeys: String, CodingKey { case conversationId, messageId, id, tool, text, apart, done, failed, note, message }
+    private enum CodingKeys: String, CodingKey { case conversationId, messageId, id, tool, text, apart, done, failed, note, message, reminder }
 
     init(type: String, text: String? = nil) { (self.type, self.text) = (type, text) }
 
@@ -81,6 +83,8 @@ nonisolated private struct AssistantQuestion: Encodable, Sendable {
     /// The answer that something is added to, as `started` named it. Too late for that one, it is
     /// refused, and not added to the next.
     var messageId: UUID?
+    /// The notice in view when it was asked. It isn't answered by anybody else than that names.
+    var notice: String?
 }
 
 extension APIClient {
@@ -111,8 +115,8 @@ extension APIClient {
     }
 
     /// Asks, and gives what the server tells of the answer as it is made. Cancelling the task it is read in stops the answer.
-    func assistantAsk(_ conversation: UUID?, _ text: String, page: String?) -> AsyncThrowingStream<AssistantEvent, any Error> {
-        let told = events("POST", "\(Self.assistant)/ask", body: AssistantQuestion(conversationId: conversation, text: text, page: page))
+    func assistantAsk(_ conversation: UUID?, _ text: String, page: String?, notice: String?) -> AsyncThrowingStream<AssistantEvent, any Error> {
+        let told = events("POST", "\(Self.assistant)/ask", body: AssistantQuestion(conversationId: conversation, text: text, page: page, notice: notice))
         return AsyncThrowingStream { continuation in
             let reading = Task {
                 do {

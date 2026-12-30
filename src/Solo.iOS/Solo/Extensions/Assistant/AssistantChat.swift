@@ -124,7 +124,7 @@ protocol AssistantServing {
     func assistantConversation(_ id: UUID) async throws -> AssistantConversationDetail
     func assistantForget(_ id: UUID) async throws
     func assistantSteer(_ conversation: UUID, answer: UUID?, _ text: String) async throws
-    func assistantAsk(_ conversation: UUID?, _ text: String, page: String?) -> AsyncThrowingStream<AssistantEvent, any Error>
+    func assistantAsk(_ conversation: UUID?, _ text: String, page: String?, notice: String?) -> AsyncThrowingStream<AssistantEvent, any Error>
 }
 
 extension APIClient: AssistantServing {}
@@ -147,8 +147,11 @@ extension APIClient: AssistantServing {}
 
     /// Whether the instance has an assistant to talk to. Nothing of any of this shows until it has.
     private(set) var available = false
-    /// What has to be accepted before anything is asked, and what is kept in view after.
+    /// What has to be accepted before anything is asked, and what is kept in view after. While an
+    /// answer is being given it is that one's: it goes to who it was asked of, whoever the next goes to.
     private(set) var notice: AssistantNotice?
+    /// The one the instance had when it was last asked.
+    @ObservationIgnored private var latest: AssistantNotice?
     private(set) var noticeProblem: String?
     private(set) var accepting = false
     private(set) var isOpen = false
@@ -212,11 +215,27 @@ extension APIClient: AssistantServing {}
     func load(installed: Bool) async {
         // One that can't be asked just now is as it was.
         if installed {
-            if let status = try? await server.assistantStatus() { (available, notice) = (status.available, status.notice) }
+            if let status = try? await server.assistantStatus() {
+                available = status.available
+                // Asked just before it was accepted, it can be answered just after.
+                let accepted = latest?.accepted == true && latest?.id == status.notice?.id
+                latest = status.notice
+                if accepted { latest?.accepted = true }
+                if !busy { takeNotice() }
+            }
         } else {
             available = false
         }
         if !available { putAway() }
+    }
+
+    private func takeNotice() {
+        notice = latest
+        guard isDue else { return }
+        // What is to be done about it is said by the notice. The greeting waits until it may be answered.
+        (refusal, greeting) = (nil, nil)
+        greetingNumber += 1
+        if face.mood.now == .talking { face.mood.set(.idle) }
     }
 
     /// The notice is still to be accepted, and nothing can be asked until it is.
@@ -229,6 +248,7 @@ extension APIClient: AssistantServing {}
         do {
             try await server.assistantAccept(shown.id)
             // Another may have come while this one was on its way.
+            if latest?.id == shown.id { latest?.accepted = true }
             if notice?.id == shown.id { notice?.accepted = true }
         } catch let error as APIError where error.isConflict {
             // It says something else now than what was read.
@@ -271,6 +291,8 @@ extension APIClient: AssistantServing {}
         guard !isOpen else { return }
         isOpen = true
         if !busy { face.mood.set(.smile) }
+        // The model may have been changed since this was loaded, which nobody tells it.
+        Task { if available, !busy { await load(installed: true) } }
         Task {
             // Put away again before this had its turn, it stays where it is.
             guard isOpen else { return }
@@ -493,6 +515,7 @@ extension APIClient: AssistantServing {}
             }
             draft = !more.isEmpty && !draftIsBlank ? "\(more)\n\n\(draft)" : more + draft
             busy = false
+            takeNotice()
             return
         }
     }
@@ -507,12 +530,17 @@ extension APIClient: AssistantServing {}
         var begun = false, ended = false
         do {
             let page = looking?.page ?? page()
-            for try await event in server.assistantAsk(conversation, text, page: page.flatMap { $0.count <= 500 ? $0 : nil }) {
+            for try await event in server.assistantAsk(conversation, text, page: page.flatMap { $0.count <= 500 ? $0 : nil }, notice: notice?.id) {
                 begun = true
                 ended = ended || event.type == "done" || event.type == "error"
                 if event.type == "text" { unsaid += event.text?.count ?? 0 }
                 if event.type == "started" {
                     (conversation, answering, taken) = (event.conversationId, event.messageId, true)
+                    if let reminder = event.reminder {
+                        // Another model of the same provider's may answer now, which nobody had to accept.
+                        if latest?.id == notice?.id { latest?.reminder = reminder }
+                        notice?.reminder = reminder
+                    }
                     // What was added before there was anything to add it to.
                     for early in waiting { await steer(early.text, conversation, answering) }
                 }
@@ -525,7 +553,7 @@ extension APIClient: AssistantServing {}
             if refused.status == 428 {
                 // Its questions go to somebody else since this was loaded, and that has to be accepted first.
                 await load(installed: true)
-                if isDue { return (.refused, nil) }
+                if latest?.accepted == false { return (.refused, nil) }
             }
             return (.refused, refused.isNotFound ? "This chat isn't there any more. Start a new one." : refused.localizedDescription)
         }

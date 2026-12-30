@@ -36,11 +36,13 @@ An answer can be wrong. Open the tasks that it names before you act on it.
 
 Only you can open your chats. A super admin can see how many questions each person asked, but not the questions. Solo deletes a chat 90 days after its last message.
 
-Your question, and what the Assistant looks up to answer it, goes to the AI model that your administrator chose. This includes your name and the pictures that it looks at. The line below the chat gives the name of the model.
+Your question, and what the Assistant looks up to answer it, goes to the AI model that your administrator chose. This includes your name, the earlier messages of the chat, the pictures that it looks at, and the page that you have open. If that page is a task, its description and comments are included. The line below the chat gives the name of the model.
 
-If the provider is Anthropic or OpenAI, each question also has an ID that stands for you. The provider can use it to trace misuse to one person instead of to everyone on your instance. The ID is a hash. It does not contain your name or email address. Your own model server does not receive an ID.
+Solo does not send the email addresses, the pictures or the super admin status of people's accounts. An email address that someone wrote in a task or a design doc is sent with the rest of the text.
 
-If your administrator changes the provider or the address of the server, Solo asks you to accept again.
+If the provider is Anthropic or OpenAI, each question also has an ID that stands for you. The provider can use it to trace misuse to one person instead of to everyone on your instance. The ID is a hash. It does not contain your name or email address. Your instance's own model server does not receive this ID.
+
+If your administrator changes the provider or the address of the server, Solo asks you to accept again, unless you accepted that one before. You can read your earlier chats without accepting.
 
 ## Set up the Assistant
 

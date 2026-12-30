@@ -9,8 +9,10 @@ namespace Solo.AI.Assistant;
 /// What someone has to be told before they ask anything, and accept: that it is an AI, and who gets what.
 /// </summary>
 /// <param name="Id">
-/// Of these words and of where the questions go. A change of either is something nobody has accepted yet, so
-/// everybody is asked again. The model isn't part of it: another one of the same provider's gets the same.
+/// Of these words, of where the questions go and of who it is shown to. A change of the first two is something
+/// nobody has accepted yet, so everybody is asked again, but not when it is changed back to what they had
+/// accepted. The model isn't part of it: another one of the same provider's gets the same. The person is, so
+/// that a page left open from one account can't accept for the next one signed in to in that browser.
 /// </param>
 /// <param name="Reminder">What stays in view beside the chat from then on.</param>
 /// <remarks>The words are here and not in the apps, so that what was accepted is what every one of them showed.</remarks>
@@ -19,15 +21,18 @@ public sealed partial record AssistantNotice(string Id, string Title, IReadOnlyL
     [GeneratedRegex(@"^claude-(?<family>[a-z]+)-(?<major>\d{1,2})(?:-(?<minor>\d{1,2}))?(?:-\d{8})?$")]
     private static partial Regex Claude();
 
-    public static AssistantNotice For(AssistantSettings settings)
+    private const string OwnServer = "the AI model server that your administrator chose";
+
+    public static AssistantNotice For(AssistantSettings settings, Guid user)
     {
         var provider = ProviderOf(settings);
         const string title = "Before you ask";
         List<string> points =
         [
             "The Assistant is an AI. Its answers can be wrong, so check anything important.",
-            $"What you ask goes to {provider ?? "the AI model server that your administrator chose"}, with your name (or email address, if you have no name in Solo). " +
-            "So does what the Assistant looks up to answer you, which can be anything you can read here.",
+            $"What you ask goes to {provider ?? OwnServer}, with your name, the earlier messages of the chat and the page you have open, such as a task and its comments. " +
+            "So does what the Assistant looks up to answer you, which can be anything you can read here." +
+            (provider is null ? " That server may belong to another company." : ""),
         ];
         if (provider is not null)
         {
@@ -36,9 +41,9 @@ public sealed partial record AssistantNotice(string Id, string Title, IReadOnlyL
                 "The hash doesn't contain your name or email address.");
         }
 
-        var id = Hash(settings, string.Join('\n', ["notice", ModelClients.Destination(settings), title, .. points]));
+        var id = Hash(settings, string.Join('\n', ["notice", user.ToString("N"), ModelClients.Destination(settings), title, .. points]));
         return new(id, title, points,
-            $"{NameOf(settings)} is an AI and can be wrong. Check anything important." + (provider is null ? "" : $" What you ask goes to {provider}."));
+            $"{NameOf(settings)} is an AI and can be wrong. Check anything important. What you ask goes to {provider ?? OwnServer}.");
     }
 
     /// <summary>
@@ -71,7 +76,8 @@ public sealed partial record AssistantNotice(string Id, string Title, IReadOnlyL
                    (claude.Groups["minor"] is { Success: true } minor ? $".{minor.Value}" : "");
         }
 
-        return model.StartsWith("gpt-", StringComparison.Ordinal) ? "GPT" + model[3..] : model;
+        // Only the numbered ones: theirs that anyone can run is "gpt-oss".
+        return model.StartsWith("gpt-", StringComparison.Ordinal) && model.Length > 4 && char.IsAsciiDigit(model[4]) ? "GPT" + model[3..] : model;
     }
 
     // 64 characters, which is as long as OpenAI lets an ID be.

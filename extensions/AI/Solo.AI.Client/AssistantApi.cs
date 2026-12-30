@@ -30,10 +30,11 @@ public sealed class AssistantApi(ISoloClientApi api)
     public Task DeleteAsync(Guid id) => api.SendAsync(HttpMethod.Delete, $"{Root}/conversations/{id}");
 
     /// <summary>Asks, and yields what the server tells of the answer as it is made. Leaving the loop stops it.</summary>
+    /// <param name="notice">The one in view, by its id. Refused with a 428 when the question would go to somebody it doesn't name.</param>
     public async IAsyncEnumerable<AssistantEvent> AskAsync(
-        Guid? conversationId, string text, string? page, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        Guid? conversationId, string text, string? page, string? notice, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
-        await foreach (var next in api.StreamAsync(HttpMethod.Post, $"{Root}/ask", new { conversationId, text, page }, ct))
+        await foreach (var next in api.StreamAsync(HttpMethod.Post, $"{Root}/ask", new { conversationId, text, page, notice }, ct))
         {
             if (next.Type != "ping")
             {
@@ -96,6 +97,7 @@ public sealed record AssistantEvent
     public bool Failed { get; init; }
     public string? Note { get; init; }
     public string? Message { get; init; }
+    public string? Reminder { get; init; }
 }
 
 public enum AssistantProvider { Anthropic, OpenAI, Compatible }

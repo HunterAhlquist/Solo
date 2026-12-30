@@ -20,22 +20,12 @@
             <section class="assistant__bubble" data-bubble>
                 <svg class="assistant__shape" aria-hidden="true"><path data-bubble-line /></svg>
                 <div class="assistant__page assistant__page--chat">
-                    @if (Notice is { Accepted: false } notice)
+                    @* By itself while there is nothing else. An earlier chat can be read without accepting anything, so there it comes after it. *@
+                    @if (Due && _turns.Count == 0)
                     {
-                        <div class="assistant__scroll assistant__notice">
-                            <h2 class="assistant__title">@notice.Title</h2>
-                            @foreach (var point in notice.Points)
-                            {
-                                <p>@point</p>
-                            }
-                            @if (_noticeProblem is not null)
-                            {
-                                <p class="assistant__note--bad" role="alert">@_noticeProblem</p>
-                            }
-                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_accepting" OnClick="AcceptAsync">Accept</MudButton>
-                        </div>
+                        <div class="assistant__scroll">@ToAccept(_notice!)</div>
                     }
-                    <div class="assistant__scroll" data-transcript tabindex="0" aria-label="Conversation" hidden="@Due">
+                    <div class="assistant__scroll" data-transcript tabindex="0" aria-label="Conversation" hidden="@(Due && _turns.Count == 0)">
                         <div class="assistant__words">
                             @if (_greeting is not null)
                             {
@@ -76,11 +66,15 @@
                             {
                                 <div class="assistant__turn" role="alert"><div class="assistant__note assistant__note--bad">@_refusal</div></div>
                             }
+                            @if (Due && _turns.Count > 0)
+                            {
+                                <div class="assistant__turn">@ToAccept(_notice!)</div>
+                            }
                         </div>
                     </div>
-                    @if (Notice is { Accepted: true })
+                    @if (_notice is { Accepted: true })
                     {
-                        <div class="assistant__reminder">@Notice.Reminder</div>
+                        <div class="assistant__reminder">@_notice.Reminder</div>
                     }
                 </div>
                 <div class="assistant__page assistant__page--history">
@@ -157,8 +151,9 @@
     [Parameter]
     public AssistantNoticeDto? Notice { get; set; }
 
+    /// <summary>It was accepted, or says something else of the model than it did.</summary>
     [Parameter]
-    public EventCallback Accepted { get; set; }
+    public EventCallback<AssistantNoticeDto> Learned { get; set; }
 
     /// <summary>The server has another notice now than the one here.</summary>
     [Parameter]
@@ -181,7 +176,12 @@
     private Guid? _conversation;
     /// <summary>The earlier chat that was last chosen to be opened.</summary>
     private Guid? _recalling;
-    private bool _ready, _made, _open, _busy, _gone, _accepting;
+    private bool _ready, _made, _open, _busy, _gone, _accepting, _remembering, _wasDue;
+    /// <summary>
+    /// The notice in view, which is that of the answer being given for as long as it is: that one goes to who
+    /// it was asked of, whoever the next one goes to.
+    /// </summary>
+    private AssistantNoticeDto? _notice;
     private int _greetings;
     /// <summary>Which chat from before is being opened. One that comes after something else was done is let go.</summary>
     private int _recalls;
@@ -197,7 +197,7 @@
     private int _unsaid;
 
     private AssistantApi Api => new(Client);
-    private bool Due => Notice is { Accepted: false };
+    private bool Due => _notice is { Accepted: false };
     private bool Blank => string.IsNullOrWhiteSpace(_draft);
 
     private (string Icon, string Name) Send =>
@@ -205,8 +205,51 @@
         : Blank ? (Icons.Material.Filled.Stop, "Stop")
         : (Icons.Material.Filled.TurnRight, "Add to what you asked");
 
+    private RenderFragment ToAccept(AssistantNoticeDto notice) => @<div class="assistant__notice">
+        <h2 class="assistant__title" data-notice tabindex="-1">@notice.Title</h2>
+        @foreach (var point in notice.Points)
+        {
+            <p>@point</p>
+        }
+        @if (_noticeProblem is not null)
+        {
+            <p class="assistant__note--bad" role="alert">@_noticeProblem</p>
+        }
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_accepting" OnClick="AcceptAsync">Accept</MudButton>
+    </div>;
+
+    protected override void OnParametersSet()
+    {
+        if (!_busy)
+        {
+            TakeNotice();
+        }
+    }
+
+    private void TakeNotice()
+    {
+        _notice = Notice;
+        if (Due)
+        {
+            // What is to be done about it is said by the notice. The greeting waits until it may be answered.
+            _refusal = _greeting = null;
+            _greetings++;
+        }
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (_made && Due != _wasDue)
+        {
+            _wasDue = Due;
+            if (Due && _open && !_remembering)
+            {
+                // The box that was written in has gone. This is where to go on, and has to be heard of.
+                await FaceAsync("mood", "idle");
+                await FaceAsync("write");
+            }
+        }
+
         try
         {
             if (firstRender)
@@ -238,6 +281,8 @@
     private async Task OpenAsync()
     {
         _open = true;
+        // The model may have been changed since the page was loaded, which nobody tells it.
+        _ = Changed.InvokeAsync();
         await FaceAsync("open");
         if (_open && _turns.Count == 0 && _greeting is null)
         {
@@ -247,7 +292,7 @@
 
     private async Task CloseAsync()
     {
-        _open = false;
+        _open = _remembering = false;
         _greetings++;
         _recalls++;
         StateHasChanged();
@@ -298,6 +343,7 @@
     private async Task RememberAsync()
     {
         _greetings++;
+        _remembering = true;
         _greeting = _greeting is null ? null : _lastGreeting;
         (_past, _pastProblem) = (null, null);
         await FaceAsync("mood", "remembering");
@@ -315,8 +361,14 @@
     private async Task BackAsync()
     {
         _recalls++;
+        _remembering = false;
         await FaceAsync("mood", "idle");
         await FaceAsync("view", "chat");
+        if (Due)
+        {
+            await FaceAsync("write");
+        }
+
         if (_turns.Count == 0 && _greeting is null)
         {
             await GreetAsync();
@@ -413,12 +465,21 @@
 
     private async Task AcceptAsync()
     {
+        if (_notice is not { Accepted: false } shown || _accepting)
+        {
+            return;
+        }
+
         (_accepting, _noticeProblem) = (true, null);
         try
         {
-            await Api.AcceptAsync(Notice!.Id);
-            _refusal = null;
-            await Accepted.InvokeAsync();
+            await Api.AcceptAsync(shown.Id);
+            if (_notice?.Id == shown.Id)
+            {
+                _notice = shown with { Accepted = true };
+            }
+
+            await Learned.InvokeAsync(shown with { Accepted = true });
         }
         catch (SoloApiException e) when (e.StatusCode == HttpStatusCode.Conflict)
         {
@@ -434,7 +495,7 @@
             _accepting = false;
         }
 
-        if (Due || !_open)
+        if (Due || !_open || _remembering)
         {
             return;
         }
@@ -571,6 +632,7 @@
 
             _draft = more.Length > 0 && !Blank ? $"{more}\n\n{_draft}" : more + _draft;
             _busy = false;
+            TakeNotice();
             StateHasChanged();
             return;
         }
@@ -586,7 +648,7 @@
         try
         {
             var page = "/" + Navigation.ToBaseRelativePath(Navigation.Uri);
-            await foreach (var next in Api.AskAsync(_conversation, text, page.Length <= 500 ? page : null, stop))
+            await foreach (var next in Api.AskAsync(_conversation, text, page.Length <= 500 ? page : null, _notice?.Id, stop))
             {
                 begun = true;
                 ended |= next.Type is "done" or "error";
@@ -594,6 +656,13 @@
                 if (next.Type == "started")
                 {
                     (_conversation, _answer, _taken) = (next.ConversationId, next.MessageId, true);
+                    if (_notice is not null && next.Reminder is { } reminder && reminder != _notice.Reminder)
+                    {
+                        // Another model of the same provider's answers now, which nobody had to accept.
+                        _notice = _notice with { Reminder = reminder };
+                        await Learned.InvokeAsync(_notice);
+                    }
+
                     // What was added before there was anything to add it to.
                     foreach (var early in _waiting.ToList())
                     {
@@ -613,7 +682,7 @@
         catch (SoloApiException e) when (!begun && e.StatusCode == HttpStatusCode.PreconditionRequired)
         {
             // Its questions go to somebody else since the page was loaded, and that has to be accepted first.
-            // Then this is out of sight, and goes with it. It shows only if the new one couldn't be had.
+            // Then the notice says it. This shows when it couldn't be had, or was accepted somewhere else already.
             await Changed.InvokeAsync();
             return (End.Refused, e.Message);
         }

@@ -138,9 +138,113 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.False((await NoticeAsync(_member))["accepted"]!.GetValue<bool>());
         Assert.Equal(HttpStatusCode.PreconditionRequired, (await _member.PostAsJsonAsync($"{Assistant}/ask", new { text = "Hello" })).StatusCode);
         Assert.Empty(elsewhere.Asked);
+        // Nor does a chat from before go there with all that was said in it.
+        var before = Assert.Single(await _member.GetJson<JsonArray>($"{Assistant}/conversations"))!;
+        Assert.Equal(HttpStatusCode.PreconditionRequired,
+            (await _member.PostAsJsonAsync($"{Assistant}/ask", new { conversationId = Value(before, "id"), text = "Go on" })).StatusCode);
+        Assert.Empty(elsewhere.Asked);
         // The one that was on the screen when it was changed.
         Assert.Equal(HttpStatusCode.Conflict, (await _member.PostAsJsonAsync($"{Assistant}/consent", new { notice = Value(notice, "id") })).StatusCode);
         Assert.False((await NoticeAsync(_member))["accepted"]!.GetValue<bool>());
+    }
+
+    /// <summary>
+    /// Two devices: it was accepted on one, and the other has yet to hear of it. That one says the question
+    /// goes to somebody else.
+    /// </summary>
+    [SkippableFact]
+    public async Task A_question_goes_to_nobody_but_who_the_app_says_it_does()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await SetUpAsync();
+        var shown = Value(await NoticeAsync(_member), "id");
+        await using var elsewhere = await ModelServer.StartAsync();
+        await SetUpAsync(address: elsewhere.Address);
+        Assert.Equal(HttpStatusCode.PreconditionRequired, (await _member.PostAsJsonAsync($"{Assistant}/ask", new { text = "Hello", notice = shown })).StatusCode);
+        Assert.Empty(elsewhere.Asked);
+
+        elsewhere.Says("Hello.");
+        var now = await NoticeAsync(_member);
+        var asked = await _member.PostAsJsonAsync($"{Assistant}/ask", new { text = "Hello", notice = Value(now, "id") });
+        // Which model answers is told with the answer: another one of the same server's needs no accepting.
+        Assert.Contains(Value(now, "reminder"), await asked.Content.ReadAsStringAsync());
+        Assert.Single(elsewhere.Asked);
+    }
+
+    [SkippableFact]
+    public async Task Only_the_person_themselves_accepts()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await SetUpAsync(accept: false);
+        // A page left open from another account.
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await _member.PostAsJsonAsync($"{Assistant}/consent", new { notice = Value(await NoticeAsync(_admin), "id") })).StatusCode);
+
+        // An extension's page in the native app, which is given a stand-in for the session.
+        var minted = await _factory!.As("member", "member@example.com", "member").PostJson<JsonObject>("/api/auth/sessions", new { description = "app" });
+        var app = Bearer(Value(minted, "token"));
+        var page = Bearer(Value(await app.PostJson<JsonObject>("/api/auth/sessions/hosted", new { }), "token"));
+        var notice = Value(await NoticeAsync(app), "id");
+        Assert.False((await page.GetJson<JsonObject>(Assistant))["available"]!.GetValue<bool>());
+        Assert.Equal(HttpStatusCode.NotFound, (await page.PostAsJsonAsync($"{Assistant}/consent", new { notice })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await page.PostAsJsonAsync($"{Assistant}/ask", new { text = "Hello" })).StatusCode);
+        Assert.False((await NoticeAsync(_member))["accepted"]!.GetValue<bool>());
+        await AcceptAsync(app);
+        Assert.True((await NoticeAsync(_member))["accepted"]!.GetValue<bool>());
+
+        HttpClient Bearer(string token)
+        {
+            var client = _factory!.CreateClient();
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            return client;
+        }
+    }
+
+    [SkippableFact]
+    public async Task The_model_is_told_peoples_names_and_not_their_addresses()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await SetUpAsync();
+        var task = await _admin.PostJson<TaskDto>($"/api/boards/{_board.Id}/tasks", new { name = "Dragon model" });
+        await _admin.PostJson<CommentDto>($"/api/tasks/{task.Id}/comments", new { body = "Needed by the boss fight" });
+        _model.Calls("get_me", new { }).Calls("list_members", new { projectId = _project.Id }).Says("You and Admin.");
+        await AskAsync(_member, "Who is here?", page: "/projects/RED/boards/SP?task=1");
+
+        var sent = _model.Asked[^1]["messages"]!.ToJsonString();
+        Assert.Contains("Asked by member", sent);
+        Assert.Contains("isOwner", sent);
+        Assert.Contains("authorDisplayName", sent);
+        Assert.All(new[] { "@example.com", "\\u0040example.com", "avatarUrl", "authorAvatarUrl", "isSuperAdmin" }, known => Assert.DoesNotContain(known, sent, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>An instance that had the Assistant before there was a notice.</summary>
+    [SkippableFact]
+    public async Task One_set_up_before_there_was_a_notice_gets_a_key_of_its_own_for_it()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await SetUpAsync();
+        await _factory!.DisposeAsync();
+        await using var database = new Npgsql.NpgsqlConnection(_database);
+        await database.OpenAsync();
+        await RunAsync("""
+            ALTER TABLE ext_mcp."AssistantSettings" DROP COLUMN "IdKey";
+            DROP TABLE ext_mcp."AssistantConsents";
+            DELETE FROM ext_mcp."__EFMigrationsHistory" WHERE "MigrationId" LIKE '%AddAssistantConsents';
+            """);
+
+        await using (var upgraded = new McpApiFactory(_database))
+        {
+            var member = upgraded.As("member", "member@example.com", "member");
+            Assert.False((await NoticeAsync(member))["accepted"]!.GetValue<bool>());
+        }
+
+        Assert.NotEqual(Guid.Empty, await RunAsync("""SELECT "IdKey" FROM ext_mcp."AssistantSettings" """));
+
+        async Task<object?> RunAsync(string sql)
+        {
+            await using var command = new Npgsql.NpgsqlCommand(sql, database);
+            return await command.ExecuteScalarAsync();
+        }
     }
 
     [SkippableFact]
@@ -152,6 +256,7 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.DoesNotContain("hash", own);
         Assert.DoesNotContain("127.0.0.1", own);
         Assert.Contains("small is an AI", own);
+        Assert.Contains("another company", own);
 
         await HostedAsync("Anthropic", "claude-sonnet-5-6");
         var anthropic = await NoticeAsync(_member);

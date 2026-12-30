@@ -8,7 +8,7 @@
 
 @if (_available)
 {
-    <AssistantChat Notice="_notice" Accepted="@(() => _notice = _notice! with { Accepted = true })" Changed="AskAsync" />
+    <AssistantChat Notice="_notice" Learned="Learn" Changed="AskAsync" />
 }
 
 @code {
@@ -28,12 +28,28 @@
         try
         {
             var status = await new AssistantApi(Client).StatusAsync();
+            var before = _notice;
             (_available, _notice) = (status.Available, status.Notice);
+            if (before is { Accepted: true } && before.Id == _notice?.Id)
+            {
+                // Asked just before it was accepted, and answered just after.
+                _notice = before with { Reminder = _notice.Reminder };
+            }
+
             _asked = true;
         }
         catch (Exception e) when (e is SoloApiException or HttpRequestException or OperationCanceledException)
         {
             // Offline, or the server half isn't loaded. Asked again on the next page.
+        }
+    }
+
+    /// <summary>What the chat found out of the notice it had. By now this may have another, which that says nothing of.</summary>
+    private void Learn(AssistantNoticeDto known)
+    {
+        if (_notice?.Id == known.Id)
+        {
+            _notice = known;
         }
     }
 

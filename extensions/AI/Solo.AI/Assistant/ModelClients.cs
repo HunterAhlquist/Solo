@@ -74,7 +74,10 @@ public sealed class ModelClients(AssistantKey keys)
 
     public static int ContextOf(AssistantSettings settings) => settings.ContextTokens is > 0 and var own && IsOwnServer(settings) ? own : HostedContext;
 
-    public IChatClient Create(AssistantSettings settings)
+    public IChatClient Create(AssistantSettings settings) => Create(settings, IsOwnServer(settings) ? Watched : Hosted);
+
+    /// <param name="wire">What it is sent with.</param>
+    public IChatClient Create(AssistantSettings settings, HttpClient wire)
     {
         var key = keys.Resolve(settings);
         if (settings.Provider == AssistantProvider.Anthropic)
@@ -83,7 +86,7 @@ public sealed class ModelClients(AssistantKey keys)
             // sign-in or proxy must not be what an instance asks with.
             var client = new AnthropicClient
             {
-                ApiKey = key, AuthToken = null, BaseUrl = AnthropicAddress, HttpClient = Hosted, Timeout = Timeout.InfiniteTimeSpan,
+                ApiKey = key, AuthToken = null, BaseUrl = AnthropicAddress, HttpClient = wire, Timeout = Timeout.InfiniteTimeSpan,
             };
             return client.Beta.AsIChatClient(settings.Model, MaxOutput);
         }
@@ -92,7 +95,7 @@ public sealed class ModelClients(AssistantKey keys)
         {
             Endpoint = Base(settings),
             NetworkTimeout = Timeout.InfiniteTimeSpan,
-            Transport = new HttpClientPipelineTransport(IsOwnServer(settings) ? Watched : Hosted),
+            Transport = new HttpClientPipelineTransport(wire),
         };
         // A server of one's own often has no key, and the library insists on something.
         var openai = new OpenAIClient(new ApiKeyCredential(key ?? "none"), options);

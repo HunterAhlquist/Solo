@@ -80,6 +80,71 @@ public sealed class AssistantChatTests : ComponentTestBase
         Assert.Empty(chat.FindAll("[role=alert]"));
     }
 
+    /// <summary>What was said before is one's own, and needs no accepting to be read.</summary>
+    [Fact]
+    public async Task An_earlier_chat_can_be_read_while_the_notice_is_due()
+    {
+        _api.Notice = Due;
+        var chat = Render<AssistantEntry>();
+        await OpenPastAsync(chat);
+        Assert.False(chat.Find("[data-transcript]").HasAttribute("hidden"));
+        Assert.Single(chat.FindAll("[data-transcript] .assistant__notice"));
+        Assert.Single(chat.FindAll(".assistant__notice"));
+        await AskAsync(chat, "And then?");
+        Assert.Empty(_api.Asked);
+    }
+
+    /// <summary>The answer being given goes to who it was asked of, and can still be read and stopped.</summary>
+    [Fact]
+    public async Task A_new_notice_waits_for_the_answer_that_is_being_given()
+    {
+        _api.Notice = Due with { Accepted = true };
+        var chat = Render<AssistantEntry>();
+        await AskAsync(chat, "What next?");
+        Assert.Equal("one", Assert.Single(_api.AskedUnder));
+        _api.Tell("started", new { conversationId = Guid.NewGuid(), reminder = "Another model." });
+        await chat.WaitForAssertionAsync(() => Assert.Equal("Another model.", chat.Find(".assistant__reminder").TextContent), Time);
+
+        _api.Notice = Due with { Id = "two" };
+        await _api.SaveSettingsAsync(chat);
+        Assert.Empty(chat.FindAll(".assistant__notice"));
+        Assert.Equal("Stop", Button(chat).GetAttribute("title"));
+        _api.Tell("text", new { text = "The dragon." });
+        _api.Tell("done", new { });
+        _api.End();
+        await chat.WaitForAssertionAsync(() => Assert.Single(chat.FindAll(".assistant__notice")), Time);
+        Assert.Equal("The dragon.", chat.Find(".assistant__said").TextContent);
+    }
+
+    [Fact]
+    public async Task Accepting_one_notice_accepts_no_other()
+    {
+        _api.Notice = Due;
+        _api.Accepting = new TaskCompletionSource();
+        var chat = Render<AssistantEntry>();
+        await AcceptAsync(chat);
+        await chat.WaitForAssertionAsync(() => Assert.Equal(["one"], _api.Accepted), Time);
+        _api.Notice = Due with { Id = "two", Points = ["Sent to OpenAI."] };
+        await _api.SaveSettingsAsync(chat);
+        await chat.InvokeAsync(() => _api.Accepting.SetResult());
+        Assert.Contains("OpenAI", chat.Find(".assistant__notice").TextContent);
+        Assert.Empty(chat.FindAll(".assistant__reminder"));
+    }
+
+    /// <summary>It was accepted on another device, but this page still says that somebody else answers.</summary>
+    [Fact]
+    public async Task A_question_under_an_old_notice_comes_back_with_the_new_one()
+    {
+        _api.Notice = Due with { Accepted = true };
+        var chat = Render<AssistantEntry>();
+        _api.Notice = Due with { Id = "two", Accepted = true, Reminder = "Another provider." };
+        _api.Refusal = new SoloApiException(HttpStatusCode.PreconditionRequired, "The Assistant changed", "Ask again.");
+        await AskAsync(chat, "What next?");
+        await chat.WaitForAssertionAsync(() => Assert.Equal("Another provider.", chat.Find(".assistant__reminder").TextContent), Time);
+        Assert.Equal("What next?", chat.Find("textarea").GetAttribute("value"));
+        Assert.Equal("Ask again.", chat.Find("[role=alert]").TextContent);
+    }
+
     [Fact]
     public async Task An_answer_shows_what_was_looked_up_and_then_the_words()
     {
@@ -414,6 +479,8 @@ public sealed class AssistantChatTests : ComponentTestBase
         public bool Available { get; set; } = true;
         public AssistantNoticeDto? Notice { get; set; }
         public List<string> Accepted { get; } = [];
+        public TaskCompletionSource? Accepting { get; set; }
+        public List<string?> AskedUnder { get; } = [];
         public bool TooLate { get; set; }
         public SoloApiException? Refusal { get; set; }
         public TaskCompletionSource? Deleting { get; set; }
@@ -439,6 +506,7 @@ public sealed class AssistantChatTests : ComponentTestBase
             var question = JsonSerializer.SerializeToElement(body);
             Asked.Add(question.GetProperty("text").GetString()!);
             AskedIn.Add(question.GetProperty("conversationId").GetString());
+            AskedUnder.Add(question.GetProperty("notice").GetString());
             if (Refusal is not null)
             {
                 throw Refusal;
@@ -491,14 +559,19 @@ public sealed class AssistantChatTests : ComponentTestBase
                 }
 
                 Accepted.Add(notice);
-                return Task.CompletedTask;
+                return Accepting?.Task ?? Task.CompletedTask;
             }
 
             Steered.Add(JsonSerializer.Serialize(body));
             return TooLate ? Task.FromException(new SoloApiException(HttpStatusCode.Conflict, "No answer is being made", null)) : Task.CompletedTask;
         }
 
-        public Task<T> SendAsync<T>(HttpMethod method, string path, object? body = null, CancellationToken ct = default) => throw new NotSupportedException();
+        /// <summary>As an admin does on another page of the same tab, which is heard of at once.</summary>
+        public Task SaveSettingsAsync(IRenderedComponent<AssistantEntry> chat) => chat.InvokeAsync(() =>
+            new AssistantApi(this).SaveSettingsAsync(new(AssistantProvider.OpenAI, null, null, "gpt-5.2", null, 1000, [], 1)));
+
+        public Task<T> SendAsync<T>(HttpMethod method, string path, object? body = null, CancellationToken ct = default) =>
+            path.EndsWith("/settings") ? Task.FromResult(default(T)!) : throw new NotSupportedException();
         public Task<SoloBinary> GetBytesAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<T> SendBytesAsync<T>(HttpMethod method, string path, byte[] content, string contentType, CancellationToken ct = default) => throw new NotSupportedException();
     }

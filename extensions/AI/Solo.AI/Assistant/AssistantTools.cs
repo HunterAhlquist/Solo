@@ -42,6 +42,8 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
             JsonSerializer.SerializeToElement(tool.InputSchema)))
         .ToList();
 
+    private static readonly string[] Personal = ["email", "avatarUrl", "authorAvatarUrl", "isSuperAdmin"];
+
     public sealed record Result(string Text, string Label, bool Failed = false, DataContent? Picture = null);
 
     /// <summary>Runs one call. Never throws for something the model can act on; it is told instead.</summary>
@@ -99,7 +101,7 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
                     : new Result(refusal, Describe(name, args, scope, found.About, "Couldn't read", "Couldn't search"), Failed: true);
             }
 
-            scope.Learn(result);
+            scope.Learn(Impersonal(result));
             return new Result(Cut(result?.ToJsonString(Plain) ?? "null", limit), Label(name, args, scope, result));
         }
         catch (McpToolException e)
@@ -157,6 +159,38 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
 
     private static JsonArray Allowed(JsonNode? projects, AssistantScope scope) => new((projects as JsonArray ?? [])
         .Where(p => Id(p?["id"]) is { } id && scope.Allows(id)).Select(p => p!.DeepClone()).ToArray());
+
+    /// <summary>
+    /// Takes out what Solo knows of people beside their names, which no answer needs and the notice doesn't
+    /// speak of. An MCP client still gets it: that is a model someone chose for themselves.
+    /// </summary>
+    public static JsonNode? Impersonal(JsonNode? result)
+    {
+        switch (result)
+        {
+            case JsonObject item:
+                foreach (var known in Personal)
+                {
+                    item.Remove(known);
+                }
+
+                foreach (var (_, value) in item)
+                {
+                    Impersonal(value);
+                }
+
+                break;
+            case JsonArray items:
+                foreach (var value in items)
+                {
+                    Impersonal(value);
+                }
+
+                break;
+        }
+
+        return result;
+    }
 
     /// <summary>
     /// Keeps a result to what the model can hold, ending after a whole entry, and says what is missing:
