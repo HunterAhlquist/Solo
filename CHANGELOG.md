@@ -44,6 +44,7 @@ Update the server first, and then its extensions. The database is upgraded on th
 
 - Security updates: ASP.NET Core and EF Core 10.0.16, which fix a denial of service in request validation (GHSA-rqwp-67g9-2w53), and `Microsoft.Bcl.Cryptography` 10.0.16, which fixes one in reading crafted JSON or CBOR (GHSA-jhxf-6qff-p2jg).
 - Email is sent with MailKit 5.2.1, which fixes several ways a malicious or faulty mail server could stall Solo or get past the check of its identity at sign-in. The image no longer contains the BouncyCastle library.
+- The alias of a project or a board, which its tasks' serial numbers begin with, is no longer checked for spelling.
 
 ### Desktop
 - The app for iPhone, iPad and Mac has the Assistant of the Solo AI extension, once your instance has a model for it. On an iPhone it is a tab, and the inbox moves to a bell at the top of the page. On an iPad and a Mac, select the face in the bar, and the chat opens over the page.
