@@ -36,11 +36,8 @@ public sealed class OfflineController(
         return await db.Vaults.AsNoTracking().SingleOrDefaultAsync(v => v.Id == vaultId && v.ProjectId == projectId, ct);
     }
 
-    private async Task<bool> CanWrite(CancellationToken ct)
-    {
-        var caller = await query.CallerAsync(ct);
-        return caller.IsProjectOwner || caller.Role == ProjectRole.ReadWrite;
-    }
+    private async Task<bool> CanWrite(CancellationToken ct) =>
+        VaultAccess.CanWrite(await query.CallerAsync(ct));
 
     private static SketchDto Dto(Sketch s) =>
         new(s.Id, s.NoteId, s.Name, s.PageSize, s.Orientation, s.Pattern, s.LastEditedBy, s.LastEditedAt, s.Version);
@@ -301,6 +298,7 @@ public sealed class OfflineController(
         // Serialize per user so receipts for vault create/delete remain atomic.
         await db.Database.BeginTransactionAsync(ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({caller.UserId.ToString()}, 0))", ct);
+        // Two people can send the same id at once, and no index spans notes and sketches.
         if (r.Action == "create" && r.Entity is "note" or "sketch")
         {
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({"design-docs:document:" + r.TargetId}, 0))", ct);

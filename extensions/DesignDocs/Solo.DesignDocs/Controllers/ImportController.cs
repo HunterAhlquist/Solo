@@ -23,7 +23,7 @@ public sealed class ImportController(DesignDocsDbContext db, ISoloQuery query, I
     public async Task<IActionResult> Notes(Guid projectId, Guid vaultId, Batch request, CancellationToken ct)
     {
         var caller = await query.CallerAsync(ct);
-        if (!VaultAccess.CanWrite(caller))
+        if (!VaultAccess.CanImport(caller))
         {
             return Forbid();
         }

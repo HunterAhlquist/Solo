@@ -180,12 +180,8 @@ public sealed partial class RoadmapPage
         _members.GetValueOrDefault(person.UserId)
         ?? new ProjectMemberDto(person.UserId, person.UserId, "", person.DisplayName, null, ProjectRole.Read, false, false);
 
-    private string DescribePresence(TopicPresenceEntry person)
-    {
-        var member = PresentMember(person);
-        var name = member.DisplayName ?? (member.Email is { Length: > 0 } email ? email : "Someone");
-        return $"{name} is {(person.Mode == PresenceMode.Editing ? "editing" : "viewing")} this roadmap";
-    }
+    private string DescribePresence(TopicPresenceEntry person) =>
+        RoadmapTimelineView.DescribePresence(PresentMember(person), person.Mode);
 
 
     public async ValueTask DisposeAsync()
