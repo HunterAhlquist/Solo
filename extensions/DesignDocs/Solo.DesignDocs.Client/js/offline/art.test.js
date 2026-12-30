@@ -209,3 +209,22 @@ test('resumed art must start at the saved offset and keep its original size', as
         assert.equal((await store.get('files', file)).held, 1);
     }
 });
+
+test('an interrupted full response resets the saved offset together with its pieces', async t => {
+    const store = new ArtStore(id());
+    t.after(() => store.close());
+    const file = id(), vaultId = id(), size = 8 * MB + 3;
+    const offsets = [];
+    const files = {
+        async open(_, { offset }) {
+            offsets.push(offset);
+            // First the connection breaks. The retry ignores Range and sends too much.
+            const length = offsets.length === 1 ? 8 * MB : size + 1;
+            return new Response(bytes(length), { headers: { 'Content-Length': String(size) } });
+        },
+    };
+    await assert.rejects(store.fetch(vaultId, file, { files }), RangeError);
+    assert.deepEqual(offsets, [0, 8 * MB]);
+    assert.equal(await store.get('pieces', file + '|0'), undefined);
+    assert.equal((await store.get('files', file)).held, 0);
+});

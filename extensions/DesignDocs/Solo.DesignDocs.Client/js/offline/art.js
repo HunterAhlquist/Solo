@@ -39,9 +39,14 @@ export class ArtStore extends DeviceStore {
         try{
             for(let n=0;n<count;n++){signal?.throwIfAborted();await this.put('pieces',{id:id+'|'+n,data:blob.slice(n*PIECE,(n+1)*PIECE)});}
             await this.put('files',{id,vaultId,storage:id,name,type:blob.type,size:blob.size,held:count,done:true,local:true,created:Date.now()});return id;
-        }catch(error){await this.erase(id,count).catch(()=>{});throw full(error)?noRoom():error;}
+        } catch (error) {
+            await this.transaction(['pieces'], 'readwrite', t => this.deletePieces(t.pieces, id, count)).catch(() => {});
+            throw full(error) ? noRoom() : error;
+        }
     }
-    erase(storage,count){return this.transaction(['pieces'],'readwrite',t=>{for(let n=0;n<count;n++)t.pieces.delete(this.key(storage+'|'+n));});}
+    deletePieces(pieces, storage, count) {
+        for (let n = 0; n < count; n++) pieces.delete(this.key(storage + '|' + n));
+    }
     // The file as one Blob, which the browser reads from disk as it is used, or null when it isn't all here.
     async blob(id){
         const row=await this.get('files',id);if(!row?.done)return null;const parts=[];
@@ -77,8 +82,12 @@ export class ArtStore extends DeviceStore {
                 const size = downloadSize(response, offset, row.size);
                 if (offset && response.status === 200) {
                     // A server that ignored Range sent the file from the beginning.
-                    await this.erase(row.storage, row.held);
-                    row = { ...row, held: 0 };
+                    const reset = { ...row, held: 0 };
+                    await this.transaction(['files', 'pieces'], 'readwrite', t => {
+                        this.deletePieces(t.pieces, row.storage, row.held);
+                        t.files.put({ ...reset, key: this.key(id) });
+                    });
+                    row = reset;
                     offset = 0;
                 }
                 row = { ...row, type: response.headers.get('Content-Type') ?? '', size };
@@ -121,10 +130,17 @@ export class ArtStore extends DeviceStore {
             t.art.delete(this.key(op.id));
         });
     }
-    async drop(ids){
-        await this.transaction(['files','pieces'],'readwrite',t=>{for(const id of ids)t.files.get(this.key(id)).onsuccess=e=>{
-            const row=e.target.result;if(!row)return;t.files.delete(row.key);for(let n=0;n<=row.held;n++)t.pieces.delete(this.key(row.storage+'|'+n));
-        };});
+    async drop(ids) {
+        await this.transaction(['files', 'pieces'], 'readwrite', t => {
+            for (const id of ids) {
+                t.files.get(this.key(id)).onsuccess = event => {
+                    const row = event.target.result;
+                    if (!row) return;
+                    t.files.delete(row.key);
+                    this.deletePieces(t.pieces, row.storage, row.held + 1);
+                };
+            }
+        });
     }
 }
 
