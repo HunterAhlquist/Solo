@@ -14,8 +14,6 @@
     "build:icon": "node scripts/build-icon.mjs",
     "build:installer-art": "electron scripts/build-installer-art.mjs",
     "stage:icon": "node scripts/stage-icon.mjs",
-    "test": "node scripts/run-checks.mjs",
-    "test:windowed": "node scripts/run-checks.mjs --windowed",
     "test:glass-theme": "node scripts/check-glass-theme-sync.mjs",
     "test:glass-loading": "node scripts/check-glass-loading.mjs",
     "test:network-recovery": "node scripts/check-network-recovery.mjs",

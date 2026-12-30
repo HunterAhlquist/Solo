@@ -10,7 +10,7 @@ namespace Solo.AI.Tests;
 /// <summary>
 /// Boots the instance from a zipped MCP package dropped into the extensions
 /// directory — the way an operator installs it, and the way
-/// <c>build/pack-extension.sh AI</c> ships it.
+/// <c>build/pack-ai-extension.sh</c> ships it.
 /// </summary>
 /// <remarks>
 /// <c>McpExtensionTests</c> loads the same package unzipped, which is the faster

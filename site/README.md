@@ -75,15 +75,6 @@ first run, with the same springs and the same glass.
 - **To look at a change** to the script alone, after a build:
   `(cd site/_hero && node build.mjs) && cp site/assets/js/hero-logo.js site/_site/Solo/assets/js/`.
 
-## What is documented here and nowhere else
-
-The pages under `extensions/` and `themes/` are the reference for writing an
-extension and a theme. `docs/writing-extensions.md` keeps the steps and the
-mistakes as one page and ends with an index into these pages, and
-`docs/themes.md` keeps only what someone changing the theme system needs.
-Neither repeats what a page here says, so a new seam, field or limit is
-written up here, and gets a row in that index.
-
 ## Add or change a page
 
 A page is a Markdown file with front matter:

@@ -130,7 +130,6 @@ public sealed class RollupService(ISoloQuery query)
 | `MembersAsync(projectId)` | The members of a project. This includes pending invitations. | 1.8 |
 | `CommentAsync(commentId)` | One comment, or `null`. | 1.8 |
 | `TaskCommentsAsync(taskId)` | The comments of a task, oldest first. | 1.8 |
-| `AssignedTasksAsync()` | The tasks that are assigned to the caller, in all projects. See [The tasks of one person](#the-tasks-of-one-person). | 1.13 |
 
 When the caller cannot read a project, a method returns an empty list or `null`. It does not throw an exception. Core endpoints do the same.
 
@@ -140,38 +139,6 @@ When the caller cannot read a project, a method returns an empty list or `null`.
 {: .danger}
 
 `TaskAssigneeIdentitiesAsync` is for integrations on the server. Do not send the identities to the browser.
-
-`MembersAsync` returns what the members list of the project shows, with the email addresses. Each person who can read the project can see that list. Solo has no method that lists all users of the instance.
-
-### The tasks of one person
-
-Contract 1.13 added `AssignedTasksAsync`. It returns the data of the **Your Tasks** page: each task that is assigned to the caller, on an open board, in a project of the caller.
-
-```csharp
-var mine = await query.AssignedTasksAsync(ct);
-```
-
-The result is an `AssignedTasksDto`:
-
-| Member | Content |
-|---|---|
-| `Tasks` | The tasks. |
-| `Projects`, `Boards`, `Labels` | The records that a page needs to show the tasks. `Boards` has only open boards. |
-| `Members` | One entry for each user in the projects of the tasks, to show the avatar of an assignee. It is not a list of members for each project. |
-| `Epics`, `EpicGroups` | The epics of the tasks, and the groups of those epics. Contract 1.15 added them. |
-
-- **An older instance sends no epics.** `Epics` and `EpicGroups` are `null` from an instance with contract 1.13 or 1.14. If your range accepts those versions, read them with `?? []`.
-- **Membership decides.** Solo omits the tasks of a project that the person left.
-- **Finished tasks stay for 12 days.** After that, Solo omits them. For all tasks of a board, use `TasksAsync`.
-- **No caller, no data.** The result is empty outside a request and for a request with no sign-in.
-
-A page reads the same data from Solo:
-
-```csharp
-var mine = await Api.GetAsync<AssignedTasksDto>("api/users/me/tasks");
-```
-
-To keep the data current, subscribe to [`BoardHubConstants.AssignedTasksTopic`](hooks-and-events.md#user-topics-of-solo).
 
 ## Your own data
 
@@ -287,13 +254,7 @@ public sealed class PicturesController(
 | `GetAsync(projectId, fileId)` | The file, or `null` when the caller cannot read it or it is not a file of your extension. |
 | `OpenReadAsync(projectId, fileId)` | The content of the file, with the same rules. |
 
-A file does not change after its upload. To replace a file, upload a new one and keep the new ID. A failed upload then cannot damage the old file, and a client can keep a file by its ID with no time limit.
-
-Rules for the file that you get:
-
-- **Check `UploadedBy`.** `GetAsync` already refuses a file of a different extension or a different project. It cannot know if the caller is the person who uploaded the file.
-- **Do not trust `Name`.** It is the name on the computer of the uploader. It is never a path, but encode it as you encode other text from a person.
-- **`ContentType` comes from the content.** Solo sets it to PNG, JPEG or WebP when it finds one of them, and to `application/octet-stream` for all other files.
+A file does not change after its upload. To replace a file, upload a new one and keep the new ID.
 
 ### Tell Solo which files you use
 
@@ -312,9 +273,8 @@ public sealed class PictureReferences(PlansDbContext db) : ISoloFileReferences
 ```
 
 - **Without this registration, Solo refuses uploads for your extension.**
-- **Include each row that has a file ID**, also old versions, hidden items and rows that only an export reads. Solo deletes the files that you leave out.
-- **Read your own tables only.** The call has no caller, so `ISoloQuery` returns nothing. An empty answer tells Solo to delete all files.
-- **If you cannot give a correct answer, throw an exception.**
+- **Include each row that has a file ID**, also old versions and hidden items. Solo deletes the files that you leave out.
+- **Read your own tables only.** The call has no caller, so `ISoloQuery` returns nothing.
 
 Solo deletes nothing of your extension while the extension is not loaded, or when this method throws.
 
@@ -359,9 +319,7 @@ A write to a field has these effects:
 
 - It changes the version of the record.
 - It goes into the audit log, as one change of the full field.
-- Solo sends a live update to the open boards, after it saves the change.
-
-For `SetVersionedAsync`, use the version of the core record that the page has. Answer a conflict with status `409`.
+- Solo sends a live update to the open boards.
 
 When an administrator deletes the data of your extension, Solo also deletes your values from these fields.
 

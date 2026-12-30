@@ -139,9 +139,9 @@ volumes:
   - /mnt/tank/apps/solo/themes:/data/themes
 ```
 
-The container runs as a user that is not root, with UID `1654`. Make the host directory readable for that user. A named volume needs no such step, because the image makes the directory for that user.
+The container runs as a user that is not root, with UID `1654`. Make the host directory readable for that user.
 
-If Solo cannot read the directory, it does not load the packages. Solo then starts with the built-in themes only, and gives the reason in the Admin settings and in the startup log. A `Permission denied` message in the startup log has this cause.
+If Solo cannot read the directory, it does not load the packages. Solo then starts with the built-in themes only, and gives the reason in the Admin settings and in the startup log.
 
 Solo writes to the files directory, so make its user the owner:
 

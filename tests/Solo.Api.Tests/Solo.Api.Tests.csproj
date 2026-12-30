@@ -8,14 +8,14 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="coverlet.collector" />
-    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
-    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" />
-    <PackageReference Include="Testcontainers.PostgreSql" />
-    <PackageReference Include="xunit" />
-    <PackageReference Include="xunit.runner.visualstudio" />
-    <PackageReference Include="Xunit.SkippableFact" />
+    <PackageReference Include="coverlet.collector" Version="10.1.1" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.16" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="Testcontainers.PostgreSql" Version="4.17.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
+    <PackageReference Include="Xunit.SkippableFact" Version="1.5.85" />
   </ItemGroup>
 
   <ItemGroup>
@@ -29,18 +29,11 @@
          writes and the shape this server reads cannot drift apart silently. -->
     <None Include="../fixtures/release-manifest.json" Link="release-manifest.json"
           CopyToOutputDirectory="PreserveNewest" />
-    <!-- How versions are read and ordered. SemanticVersionParityTests holds
-         SemanticVersion to it, and build/test-release-artifacts.mjs holds the
-         release script's copy of that ordering to the same file. -->
-    <None Include="../fixtures/version-order.json" Link="version-order.json"
-          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Solo.Api\Solo.Api.csproj" />
     <ProjectReference Include="..\Solo.Api.Testing\Solo.Api.Testing.csproj" />
-    <!-- For ExtensionPackageCheckTests: the check CI runs on every packed extension. -->
-    <ProjectReference Include="..\Solo.Extension.PackageCheck\Solo.Extension.PackageCheck.csproj" />
     <!-- Built, but deliberately NOT referenced: the fixture extension has to
          arrive the way a real package does — discovered on disk and loaded into
          its own AssemblyLoadContext. Referencing it would load it into the

@@ -12,8 +12,7 @@ git tag -a v1.18.0 -m "Solo 1.18.0"
 git push origin v1.18.0
 ```
 
-A stable tag has to be on `main`; every release workflow refuses one that
-isn't ([build/verify-on-main.sh](../build/verify-on-main.sh)).
+A stable tag has to be on `main`; both workflows refuse one that isn't.
 `preview-v<version>` is the same train published as a prerelease and may sit on
 an unmerged branch — see [prereleases.md](prereleases.md).
 
@@ -52,125 +51,13 @@ from, over the inputs that can actually change it:
 
 | Component | Rebuilt when these changed |
 |---|---|
-| Server image | `Dockerfile`, `.dockerignore`, `Directory.Packages.props`, and the project-reference closure `Solo.Api` publishes |
-| Desktop installers | `src/Solo.Desktop`, `src/Solo.Client`, `src/Solo.Shared`, `Directory.Packages.props`, `Icons/`, the desktop workflow |
-| Each extension package | that extension's two projects, `build/pack-extension.sh`, the three files every extension builds with (`extensions/nuget.config`, `extensions/Directory.Packages.props`, `extensions/Directory.Build.props`), `Directory.Packages.props`, and the contract (`src/Solo.Extensibility`, `src/Solo.Shared`) |
+| Server image | `Dockerfile`, `.dockerignore`, and the project-reference closure `Solo.Api` publishes |
+| Desktop installers | `src/Solo.Desktop`, `src/Solo.Client`, `src/Solo.Shared`, `Icons/`, the desktop workflow |
+| Each extension package | that extension's two projects, its pack script, `extensions/nuget.config`, and the contract (`src/Solo.Extensibility`, `src/Solo.Shared`) |
 
 A component whose inputs are untouched is not built and not attached. A
 test-only or docs-only commit therefore releases nothing but notes; an extension
 that didn't change does not get a second identical zip on a new release.
-
-[build/release-inputs.sh](../build/release-inputs.sh) decides this for all
-three, in both workflows, and [its test](../build/test-release-inputs.sh) pins
-each row above. The tag it measures from comes from
-[build/previous-release.sh](../build/previous-release.sh). The extensions are
-found rather than listed: every folder under `extensions/` is one, with its
-manifest at `Solo.<Name>/extension.json`, so a new extension is diffed, tested,
-packed and attached with no change to the workflow. A folder there without that
-manifest fails the run. Passed over, the extension would be neither tested nor
-packaged, and the release would carry its previous package forward.
-
-A package is named `solo-<id>-<version>.zip` from its manifest, so two
-extensions that would make the same name fail the run too: one package would
-replace the other in the release. That is two folders with one id, and also two
-ids with one name between them, since a hyphen can belong to the id or to the
-version (`tool` at `kit-1.0`, `tool-kit` at `1.0`). The id and the version are
-read by [build/extension-manifest.sh](../build/extension-manifest.sh), which
-the pack script names the package with as well, and which refuses a manifest
-that gives either more than once. When the release is assembled, each package's
-name is checked once more against the manifest inside it.
-
-Those checks are about names. Whether a package is one a server would install
-is asked of the server's own code, by
-[tests/Solo.Extension.PackageCheck](../tests/Solo.Extension.PackageCheck):
-`ExtensionPackageLoader` has to load the zip, and its version has to be one the
-updater's `SemanticVersion` can read, which is a narrower thing than what the
-loader accepts (`1.2.3.4` loads, and no server would ever be offered it).
-`build/pack-extension.sh` runs it on every package it makes and deletes one
-that fails, so a package that is there to upload has passed. The scripts hold
-no second copy of those rules to go stale.
-
-That a server could install a package does not mean any server is offered it:
-an update is offered only when the feed's version is above the one the server
-runs. So when the release is assembled, each rebuilt package's version is
-compared with the entry it replaces:
-
-- above it, the package is an update;
-- the same, and nobody who has the extension is offered this build. That is as
-  meant when only something shared was rebuilt, and a mistake when the
-  extension itself changed without its version being raised. The script cannot
-  tell which, so the run says so in a notice and goes on;
-- below it, and the release fails: the newest manifest would offer less than
-  the one before it.
-
-By then the image has been pushed, so a release that failed there would be
-half made. The last case is therefore also asked before anything is built:
-`build/extension-version-gate.sh` runs in the first job of every run, the one
-all the others wait for.
-
-- On every run, pull requests included, it compares each extension's
-  `extension.json` with the one at the previous release's tag, matched by id so
-  that a renamed folder is still the same extension. That needs nothing but the
-  checkout, and it stops a lowered version before it reaches `main`.
-- On a tag it also fetches the manifest the release will be merged over, with
-  the script the release job uses (`build/release-baseline.sh`), and makes that
-  job's comparison with that job's function. The tag and what was published
-  from it should agree, since `extension.json` is an input to its own package;
-  this is for when they don't, so that what passes the first job is what
-  assembly would pass. It compares every extension where assembly compares the
-  ones it rebuilt, which is the same thing unless an extension's sources sit
-  below what was published for it, and that is worth stopping for.
-
-Desktop Release runs the same command in its own first job. It builds nothing
-an extension's version could change, but it writes to the same release from
-the same tag and waits for nothing in `ci.yml`: without it, a tag `ci.yml`
-refused would still get a release, with the installers and a manifest carried
-forward. A tag that fails the check publishes nothing from either. The check at
-assembly stays where it was, with nothing left for it to find.
-
-A refused tag stays where it was pushed, with no release, and would then be the
-previous tag of the next one: the nearest stable tag in the history, with the
-lowered version in it and no manifest to compare with, so that the next tag
-passed whatever it held. The gate therefore refuses a tag whose previous tag
-has no published manifest, and names it. **After a tag is refused, delete it,
-on origin and in your clone**, before tagging again:
-
-```
-git push origin :refs/tags/<tag> && git tag -d <tag>
-```
-
-The same goes for a stable tag whose release never happened for any other
-reason. Until it is gone from origin, a pull request is still measured against
-it, since a pull request has only the checkout, and can pass a version the next
-tag will be refused for.
-
-The clone matters because `build/changelog.sh sync` reads the clone's tags. With
-the refused tag still there it would date the Latest section as a release that
-never happened, and the tag that does ship would take its notes from whatever
-was written after. `sync` refuses a tag that origin does not have, so a tag left
-behind in a clone stops it and is named; another clone that fetched the tag
-needs the same `git tag -d`. If `sync` ran while the refused tag was still on
-origin, it has dated the section already: rename that `## <tag> (<date>)`
-header back to `## Latest` and remove the empty Latest above it.
-
-Refusing a tag in the first job only works while the workflows keep their
-shape, so that is [linted](../build/test-release-first-job.sh) for both: the
-check is a step of that job and is given the tag, every other job needs that
-job, and the release jobs, which run under `always()` to get past a skipped or
-failed build, ask for that job's result by name and not only for its outputs.
-
-What this does not cover is the two workflows that upload the iPhone, iPad and
-Mac builds to TestFlight. They take nothing from an extension and write nothing
-to the release, so a tag refused here still uploads its builds there.
-
-`Directory.Packages.props` holds the version of every package the product is
-built with, so changing it rebuilds all three kinds of component. The packages
-only tests use are in `tests/TestPackages.props`, which is an input to nothing:
-updating a test library releases nothing. `extensions/Directory.Packages.props`
-is shared, so updating a library one extension uses rebuilds the others' packages
-too, at the versions they already had; that is a second zip with the same
-contents, and nothing is offered it as an update. The release says so in a
-notice for each.
 
 The first `v*` tag has no earlier one to measure against, so it builds and
 attaches everything. That is also what establishes the complete manifest every
@@ -187,15 +74,6 @@ while the current installers still live in release N-2. Every release carries a
 version, and every entry names the release whose assets it points at.** An entry
 for something this train didn't rebuild is carried forward untouched, download
 URL included, so it keeps resolving.
-
-An extension deleted from `extensions/` is the one entry that is not carried
-forward. Nothing rebuilds it, so nothing would ever replace or remove its last
-entry, and every later manifest would describe it as part of the product. The
-release job tells [build/release-manifest.mjs](../build/release-manifest.mjs)
-which extensions the repository holds, and an entry for any other id leaves the
-manifest with a notice in the run's log. A server that still has the extension
-installed finds no entry for it and offers no update, which is what it did
-before. Its packages stay on the releases that published them.
 
 ```json
 {
@@ -269,7 +147,7 @@ absolute URLs.
 Windows and Linux, and a Mac is left to the native app (`src/Solo.iOS`), which
 the `mac` job builds, signs with the Developer ID certificate, has notarized,
 and attaches as `Solo-<version>-mac.dmg`
-([build/apple/package-mac-direct.sh](../build/apple/package-mac-direct.sh)). That image is
+([build/package-mac-direct.sh](../build/package-mac-direct.sh)). That image is
 in none of the feeds and not in the manifest: nothing updates from it. It is
 handed to the release job under its own artifact name and kept out of the
 folder the feeds are written from, where `updater-feed.mjs` would take any
@@ -358,12 +236,6 @@ per line.
   whole feed forward: a feed naming a platform whose installer is missing is
   worse than an unchanged one. Its hand-off artifacts are kept so a re-run can
   recover the installers that did build.
-- A rebuilt extension whose package does not reach the release job fails the
-  release ([build/expect-extension-packages.sh](../build/expect-extension-packages.sh)).
-  Each extension is packed in a job of its own and collected by a name pattern,
-  which is satisfied by fewer artifacts than there should be; without the
-  check the manifest would carry the extension's previous entry forward and
-  the release would look whole while offering the old version.
 - **Nothing is published unless every step that produces it succeeded.** The
   steps from resolving the baseline through the release upload carry no `if:` at
   all, so GitHub's default gating applies and any failure among them stops the

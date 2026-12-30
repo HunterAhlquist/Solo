@@ -9,28 +9,28 @@
        Remove the package and the instance loses roadmaps and nothing else; the
        schema is then reported as data without a package and can be purged.
 
-       Versioned independently of the app, in extension.json alone:
-       extensions/Directory.Build.props stamps that version on this assembly,
-       and build/pack-extension.sh puts it in the package filename. -->
+       Versioned independently of the app — build/pack-roadmap-extension.sh stamps
+       this version into the package filename and checks it against extension.json. -->
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <Version>1.10.6</Version>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Kept private for the reasons in Solo.AI.csproj. The host's
+    <!-- Pinned and kept private for the reasons in Solo.AI.csproj. The host's
          copy reaches Solo.Roadmap.Tests through Solo.Api; Solo.Roadmap.Data.Tests,
          which has no host, references the package itself. -->
-    <PackageReference Include="HunterAhlquist.Solo.Extensibility" PrivateAssets="all" />
+    <PackageReference Include="HunterAhlquist.Solo.Extensibility" Version="1.19.0" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- Migrations are scaffolded at build time by the extension author, exactly
          as core's are; the host only applies them. -->
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>

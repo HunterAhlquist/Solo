@@ -34,33 +34,23 @@ fi
 
 # The sample pins the contract version literally, as an author's project would,
 # so it has to be bumped with the contract or it would quietly prove an older one.
-# The extensions under extensions/ pin it too, once for all of them in
-# extensions/Directory.Packages.props, and restore it from the folder this
-# script writes — their one source for it, which holds no other version.
+# The extensions under extensions/ pin it too, and restore it from the folder
+# this script writes — their one source for it, which holds no other version.
 # So do the projects the `dotnet new` template generates, which
 # build/pack-templates.sh builds from the same folder.
-for pinning in "$sample"/*/*.csproj "$root/extensions/Directory.Packages.props" "$root"/templates/content/*/*/*.csproj; do
-    pins=$(sed -n 's/.*Include="HunterAhlquist\.Solo\.[A-Za-z]*" Version="\([^"]*\)".*/\1/p' "$pinning")
-    case "$pinning" in
-        "$sample"/*|"$root/extensions/Directory.Packages.props") pins=${pins:-(none)} ;;
+for project in "$sample"/*/*.csproj "$root"/extensions/*/*/*.csproj "$root"/templates/content/*/*/*.csproj; do
+    pins=$(sed -n 's/.*Include="HunterAhlquist\.Solo\.[A-Za-z]*" Version="\([^"]*\)".*/\1/p' "$project")
+    case "$project" in
+        "$sample"/*) pins=${pins:-(none)} ;;
     esac
     for pinned in $pins; do
         if [ "$pinned" != "$version" ]; then
-            echo "error: ${pinning#"$root/"} references contract $pinned but the contract is $version." >&2
+            echo "error: $(basename "$project") references contract $pinned but the contract is $version." >&2
             echo "       Bump its HunterAhlquist.Solo.* references with build/contract-package.props." >&2
             exit 1
         fi
     done
 done
-
-# An extension project that pinned a version of its own would be refused by
-# restore, but with NU1008 and no word about where the version belongs.
-if stray=$(grep -lE 'Include="HunterAhlquist\.Solo\.[A-Za-z]*"[^>]* Version=' "$root"/extensions/*/*/*.csproj); then
-    echo "error: these projects give the contract a version of their own:" >&2
-    echo "$stray" | sed "s|^$root/|         |" >&2
-    echo "       It is written once, in extensions/Directory.Packages.props." >&2
-    exit 1
-fi
 
 mkdir -p "$output"
 output="$(cd "$output" && pwd)"

@@ -10,7 +10,6 @@ lede: React to changes in Solo. A hook runs before a core write and can refuse i
 | Refuse or change a core write | A [hook](#hooks) |
 | Do work after a core change | An [event handler](#events) |
 | Tell open pages that your data changed | [Live updates](#live-updates) |
-| Get messages from open pages without a request for each one | [Messages from a page](#messages-from-a-page) |
 | Do work on a schedule, as a user | [Background work](#background-work) |
 | Add a line to audit entries | An [audit contributor](#audit-annotations) |
 | Revoke your tokens when an admin signs a user out | A [credential issuer](#credentials-that-you-issue) |
@@ -203,7 +202,7 @@ public async ValueTask DisposeAsync()
 - **The sender gets no message.** The page that made the change does not get its own message. It has the change already.
 - **Delivery is not guaranteed.** A page must still work when it gets no message.
 - **Reconnection.** After a lost connection, Solo subscribes to the same topics again.
-- **Callbacks.** A callback runs outside the render cycle. Call `InvokeAsync` in it. If a callback throws an exception, Solo logs it. The other subscribers still get the message.
+- **Callbacks.** A callback runs outside the render cycle. Call `InvokeAsync` in it.
 - **Limits.** A topic has 200 characters or less. One connection can hold 64 topics.
 
 ### Presence
@@ -218,10 +217,8 @@ _live = await Live.SubscribeAsync(Project.Id, topic,
 await Live.SetPresenceAsync(Project.Id, topic, PresenceMode.Viewing);
 ```
 
-- `SetPresenceAsync` reports the current user as `Viewing` or `Editing`. `PresenceMode.None` clears the report. Subscribe to the topic before you call it.
+- `SetPresenceAsync` reports the current user as `Viewing` or `Editing`. `PresenceMode.None` clears the report.
 - The second callback gets the other people on the topic, one entry for each user. The current user is not in the list.
-- A user with two open pages has one entry. `Editing` has priority over `Viewing`.
-- After a lost connection, Solo reports the presence again.
 - When you dispose the subscription, Solo clears the presence.
 
 ### User topics
@@ -239,101 +236,6 @@ _inbox = await Live.SubscribeUserAsync("inbox", message => InvokeAsync(ReloadAsy
 ```
 
 Solo subscribes the signed-in user to their own topic. A page cannot subscribe to the topic of a different user. A user topic has no presence.
-
-- All open pages of the user get the message.
-- A message on a user topic has an empty `ProjectId`.
-- The other rules are the rules of a project topic: a message is a signal, the sender gets no message, and delivery is not guaranteed.
-
-### User topics of Solo
-
-Solo publishes on user topics of its own. Their names start with `solo:`.
-
-| Constant in `BoardHubConstants` | Topic | When Solo publishes |
-|---|---|---|
-| `AssignedTasksTopic` | `solo:assigned-tasks` | A task that is assigned to the user changed. Contract 1.13 added it. |
-
-For `AssignedTasksTopic`, Solo also publishes in these conditions:
-
-- A person assigns a task to the user, or removes the assignment.
-- A sub-task of an assigned task changes.
-- The board, a label or the project of an assigned task changes.
-
-`Kind` is the entity type: `EntityTypes.Task`, `EntityTypes.SubTask`, `EntityTypes.Board`, `EntityTypes.Label` or `EntityTypes.Project`. `Data` is the ID of the entity.
-
-```csharp
-_tasks = await Live.SubscribeUserAsync(BoardHubConstants.AssignedTasksTopic,
-    message => InvokeAsync(ReloadAsync));
-```
-
-After a message, read the tasks again. See [The tasks of one person](server.md#the-tasks-of-one-person).
-
-### Messages from a page
-
-A page can send a message to your server half on a project topic. Contract 1.10 added this. Use it for content that people edit together, where one request for each change is too slow.
-
-On the server, write one handler and register it:
-
-```csharp
-public sealed class PlanMessages(PlansDbContext db) : ISoloLiveMessageHandler
-{
-    public async ValueTask HandleAsync(LiveMessage message, ILiveMessageReply reply, CancellationToken ct)
-    {
-        var canEdit = message.Sender.Role == ProjectRole.ReadWrite || message.Sender.IsProjectOwner;
-        if (message.Kind == "edit" && !canEdit)
-        {
-            await reply.ToSenderAsync("refused", ct: ct);
-            return;
-        }
-
-        // Save the change here.
-
-        await reply.ToSenderAsync("saved", ct: ct);
-        await reply.ToOthersAsync("changed", message.Data, ct);
-    }
-}
-```
-
-```csharp
-services.AddLiveMessageHandler<PlanMessages>();
-```
-
-In a page, send on a topic that the page subscribes to:
-
-```csharp
-var result = await Live.SendAsync(Project.Id, $"plans:{PlanId:N}", "edit", json);
-```
-
-Rules for the server half:
-
-- **One handler for each extension.** Solo does not load an extension that registers two handlers. `AddLiveMessageHandler` registers the handler as a scoped service, so it can use your `DbContext`.
-- **The prefix of the topic selects the handler.** The text before the first `:` must be your extension ID. Solo gives the message only to the handler of that extension.
-- **Use `message.Sender` for identity.** It has the `UserId`, the `DisplayName`, the `Role` in the project and `IsProjectOwner`. Solo updates them when the membership changes. Do not read the HTTP request.
-- **A member with the Read only role can send.** Your handler must refuse an edit from that member. Let the member read and synchronize.
-- **`Sender.ConnectionId` is a key, not a credential.** Use it to collect the parts of a long message. It changes after a lost connection.
-- **Solo sends no reply for you.** `ToSenderAsync` answers the connection that sent the message. `ToOthersAsync` sends to each other connection on the topic. This includes other pages of the same user.
-- **A reply arrives as a `TopicMessage`.** Its `ActorUserId` is the ID of the sender.
-- **Time limit.** A handler has 5 seconds. Obey the cancellation token.
-- **Keep nothing.** Do not keep the handler, the reply or a scoped service after `HandleAsync` returns.
-- **A user topic cannot get a message from a page.**
-
-`SendAsync` returns a `LiveSendResult`:
-
-| Value | Meaning |
-|---|---|
-| `Accepted` | The handler ran. This does not mean that the handler saved the change. |
-| `NotSubscribed` | The page does not subscribe to the topic. |
-| `NoHandler` | No loaded extension has a handler for the topic. |
-| `TooLarge` | The data is longer than 48,000 characters. |
-| `RateLimited` | The connection sent too many messages. |
-| `Failed` | The handler threw an exception or took longer than 5 seconds, or the kind is not valid. |
-| `NotConnected` | The page has no connection to the instance. |
-
-Rules for the client half:
-
-- **Send your own confirmation.** For an edit that must not be lost, reply from the handler when the change is saved. Wait for that reply in the page.
-- **Limits.** The kind has 1 to 64 characters. The data has 48,000 characters or less. The full message must fit in 64 KiB after JSON encoding, so use ASCII or base64 for binary data. Divide a larger payload into parts.
-- **Rate.** One connection can send a burst of 200 messages, then 50 for each second. The settings are `RateLimiting__Live__Burst` and `RateLimiting__Live__TokensPerSecond`. The limits of the API do not apply.
-- **Synchronize after a lost connection.** `IsConnected` gives the state, and `ConnectionChanged` reports a change. Solo subscribes to the topics again, but the messages from the gap are gone.
 
 ## Background work
 
@@ -357,12 +259,7 @@ public async Task<IActionResult> Enable(
 }
 ```
 
-`GrantAsync` has no user parameter. It records the caller of the current request. It fails in these conditions:
-
-- Outside a request.
-- For a caller with no sign-in.
-- In background work.
-- In a request from [the app for iPhone, iPad and Mac](client.md#the-app-for-iphone-ipad-and-mac). Get the grant on a page in a browser.
+`GrantAsync` has no user parameter. It records the caller of the current request. It fails outside a request and for a caller with no sign-in.
 
 ### 2. Do the work as that user
 
@@ -377,8 +274,7 @@ public sealed class DigestService(
             var ran = await background.RunAsAsync(userId, async (scope, ct) =>
             {
                 var projects = await scope.Query.ProjectsAsync(ct);
-                // Change core data through scope.Api. The addresses are relative.
-                await scope.Api.PutAsJsonAsync($"api/tasks/{taskId}/status", body, Json, ct);
+                // Change core data through scope.Api.
             }, stopping);
 
             if (!ran)
@@ -404,7 +300,6 @@ public sealed class DigestService(
 - **The work has the access of the user at that time.** If the user left a project, the work cannot reach that project.
 - **The work is never a super admin.** `scope.Caller.IsSuperAdmin` is `false`, and the endpoints of the Admin settings refuse the work.
 - **Write through `scope.Api`.** A change then goes through authorization, the hooks of each extension, the audit log and live updates.
-- **A revoked grant stops the next request.** Each request through `scope.Api` has a new credential with a short life. Solo reads the grant again for each request.
 - **Enums are text.** The Solo API reads and writes enum values as text. Use a `JsonStringEnumConverter` when you serialize a request.
 - **Solo owns the grants.** **Sign out everywhere** deletes the grants of a user. The deletion of your extension data deletes all grants of your extension. Call `RevokeAsync` when your feature no longer needs a grant.
 - **Address.** `scope.Api` connects to the address that Solo listens on. If the container cannot connect to that address, the administrator sets `Extensions__ApiBaseUrl`.
@@ -414,12 +309,6 @@ A request from background work has the claim `SoloBackgroundClaims.ExtensionId`.
 ## Audit annotations
 
 An `ISoloAuditContributor` adds a line of text to core audit entries. The Solo AI extension uses it to mark changes as **LLM via MCP**. Contract 1.2 added it.
-
-Register it in `ConfigureServices` as a scoped service:
-
-```csharp
-services.AddScoped<ISoloAuditContributor, MyAuditContributor>();
-```
 
 | Member | Purpose |
 |---|---|
@@ -431,13 +320,10 @@ Rules:
 
 - In `RecordAsync`, write only to your own schema.
 - Do not commit or dispose the connection or the transaction. They belong to Solo.
-- If `RecordAsync` fails, Solo does not save the core change. If the caller of Solo already had a transaction open, that caller must roll it back.
-- Solo returns your text in `AuditEntryDto.Annotations`, with your extension ID as the key. The audit page shows it.
-- `ReadAsync` gets only the audit IDs of a page that the caller can read.
+- If `RecordAsync` fails, Solo does not save the core change.
 - If `ReadAsync` fails, Solo logs the failure and shows the audit page with no annotation.
-- The contributor of a disabled or deleted extension does not run. The audit page then shows no annotation, and the audit entries of Solo stay.
 
-[`McpAuditContributor`](https://github.com/HunterAhlquist/Solo/tree/main/extensions/AI/Solo.AI) in the Solo AI extension is the example. It keeps its rows in the table `ext_mcp.AuditAttributions`.
+[`McpAuditContributor`](https://github.com/HunterAhlquist/Solo/tree/main/extensions/AI/Solo.AI) in the Solo AI extension is the example.
 
 ## Credentials that you issue
 
@@ -466,4 +352,4 @@ Rules:
 - **Return the number of revoked credentials.** Solo shows the number to the admin.
 - **A failure is visible.** If the method throws an exception, Solo tells the admin that your extension did not revoke its credentials. The sessions of Solo stay revoked.
 - **Find the user by issuer and subject.** An email address can change. The issuer and subject cannot.
-- **Put only the issuer and subject on a principal.** When your authentication handler creates a principal, give it the `iss` and `sub` claims only. Solo treats an `email` claim as the current, verified address from the identity provider. Solo activates pending invitations to that address, and replaces the stored address of the user with it. An address that you stored with the token is not current and not verified.
+- **Put only the issuer and subject on a principal.** When your authentication handler creates a principal, give it the `iss` and `sub` claims only. Solo treats an `email` claim as the current, verified address from the identity provider.

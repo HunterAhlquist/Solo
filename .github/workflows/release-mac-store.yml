@@ -12,7 +12,7 @@ on:
 
 permissions:
   contents: read
-  # build/apple/testflight-gate.sh reads this workflow's earlier runs to find the
+  # build/testflight-gate.sh reads this workflow's earlier runs to find the
   # last build that reached TestFlight.
   actions: read
 
@@ -80,10 +80,16 @@ jobs:
       - name: Verify a store build is on main
         if: steps.channel.outputs.app == 'store'
         working-directory: .
-        run: bash build/verify-on-main.sh "$GITHUB_REF_NAME" "refusing to upload it to the store app"
+        run: |
+          if git merge-base --is-ancestor HEAD origin/main; then
+            echo "Tag ${GITHUB_REF_NAME} is on main."
+          else
+            echo "::error::Tag ${GITHUB_REF_NAME} points at a commit that is not on main; refusing to upload it to the store app."
+            exit 1
+          fi
 
       # A Design Docs package preview (preview-v…-design-docs-<label>.N) ships
-      # an extension zip, not the app. Otherwise build/apple/testflight-gate.sh skips
+      # an extension zip, not the app. Otherwise build/testflight-gate.sh skips
       # a preview tag that leaves the app as testers already have it, which is
       # most of them: the app talks to its instance over the API and carries
       # none of the server. A version tag isn't asked, as on iOS: it always
@@ -119,21 +125,24 @@ jobs:
             printf '### TestFlight upload\n\nA version tag: it uploads to the store app, the one SOLO_ASC_APP_ID names.\n' >> "$GITHUB_STEP_SUMMARY"
             echo "upload=true" >> "$GITHUB_OUTPUT"
           else
-            bash build/apple/testflight-gate.sh mac >> "$GITHUB_OUTPUT"
+            bash build/testflight-gate.sh mac >> "$GITHUB_OUTPUT"
           fi
 
       # The newest release (non-beta) Xcode 27 on the image. Fails rather
       # than fall back to a beta, which App Store Connect would reject.
       - name: Select Xcode 27
         if: steps.gate.outputs.upload == 'true'
-        uses: ./.github/actions/select-xcode
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | grep -v -i beta | sort -V | tail -1)"
+          xcodebuild -version
 
       # Written before the build and not just before the upload: the store
       # app's bundle id is asked of App Store Connect with it.
       - name: Write the App Store Connect key
         if: steps.gate.outputs.upload == 'true'
         working-directory: .
-        run: build/apple/write-asc-key.sh "$RUNNER_TEMP/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+        run: build/write-asc-key.sh "$RUNNER_TEMP/private_keys/AuthKey_${ASC_KEY_ID}.p8"
 
       # Which app the build is made as, as on iOS (release-ios.yml): the
       # preview under its own bundle id, name and icon, and the store app under
@@ -149,7 +158,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$APP" = store ]; then
-            bundle=$(swift build/apple/asc-app-bundle-id.swift "$RUNNER_TEMP/private_keys/AuthKey_${ASC_KEY_ID}.p8" "$STORE_ASC_APP_ID")
+            bundle=$(swift build/asc-app-bundle-id.swift "$RUNNER_TEMP/private_keys/AuthKey_${ASC_KEY_ID}.p8" "$STORE_ASC_APP_ID")
             # Never the preview's: that would put a version tag's build in
             # front of the preview's testers, as theirs.
             if [ "$bundle" = com.hunterahlquist.solo.preview ]; then
@@ -173,7 +182,7 @@ jobs:
       # release-ios.yml for why the id goes through SOLO_BUNDLE_ID), so the two
       # are one App Store Connect app with two platforms. Signed for nobody
       # here: the store's signature needs
-      # the certificates below, and is put on by build/apple/package-mac-store.sh,
+      # the certificates below, and is put on by build/package-mac-store.sh,
       # where a manual identity and profile given on this command line would be
       # handed to the packages too, which can't take a profile. So no team, no
       # key, and no development certificate to revoke afterwards.
@@ -265,7 +274,7 @@ jobs:
           else
             echo "$PREVIEW_PROVISIONING_PROFILE" | base64 --decode > "$PROFILE"
           fi
-          bash build/apple/package-mac-store.sh "$RUNNER_TEMP/Solo.xcarchive" "$PROFILE" \
+          bash build/package-mac-store.sh "$RUNNER_TEMP/Solo.xcarchive" "$PROFILE" \
             "$RUNNER_TEMP/mas/$PACKAGE" "$INSTALLED"
 
       # Lands in TestFlight, where only internal testers see it: nothing reaches
@@ -273,7 +282,7 @@ jobs:
       # identity and versions are read back from the archive, so they are what
       # was built. The verdict is read from altool's output, because altool has
       # exited 0 on a failed upload. The step's name is how
-      # build/apple/testflight-gate.sh recognises a run that uploaded; rename both
+      # build/testflight-gate.sh recognises a run that uploaded; rename both
       # together.
       - name: Upload
         if: steps.gate.outputs.upload == 'true'
@@ -302,11 +311,11 @@ jobs:
       # build that hasn't been, and only the last few are the ones meant. The
       # preview app only — the store app's builds are the ones that may go on
       # to a review — and never a reason to fail the job
-      # (build/apple/asc-expire-builds.swift).
+      # (build/asc-expire-builds.swift).
       - name: Expire the preview's older builds
         if: steps.gate.outputs.upload == 'true' && steps.channel.outputs.app != 'store'
         working-directory: .
-        run: swift build/apple/asc-expire-builds.swift "$RUNNER_TEMP/private_keys/AuthKey_${ASC_KEY_ID}.p8" MAC_OS 3
+        run: swift build/asc-expire-builds.swift "$RUNNER_TEMP/private_keys/AuthKey_${ASC_KEY_ID}.p8" MAC_OS 3
 
       - name: Remove the key and profile
         if: always()

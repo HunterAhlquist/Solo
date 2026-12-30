@@ -20,6 +20,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
+    <Version>1.10.0</Version>
     <!-- Nothing here is served through the host's static-web-asset pipeline:
          the package's own content/ folder carries the stylesheet, fetched from
          /api/extensions/mcp/content/. -->
@@ -28,11 +29,11 @@
 
   <ItemGroup>
     <SupportedPlatform Include="browser" />
-    <PackageReference Include="Microsoft.AspNetCore.Components.Web" />
-    <PackageReference Include="MudBlazor" />
-    <!-- Kept private for the reasons in Solo.AI.csproj: here it is
+    <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.16" />
+    <PackageReference Include="MudBlazor" Version="9.17.0" />
+    <!-- Pinned and kept private for the reasons in Solo.AI.csproj: here it is
          Solo.Client, through Solo.AI.Tests, that supplies the host's copy. -->
-    <PackageReference Include="HunterAhlquist.Solo.Shared" PrivateAssets="all" />
+    <PackageReference Include="HunterAhlquist.Solo.Shared" Version="1.19.0" PrivateAssets="all" />
   </ItemGroup>
 
 </Project>

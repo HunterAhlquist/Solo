@@ -16,7 +16,7 @@ namespace Solo.Extensions;
 /// <c>ThemePackageLoader</c>'s, and for the same reason: they are not a sandbox.
 /// A server extension runs in-process with the connection string, so a hostile
 /// package is game over regardless of what this validates (see
-/// docs/plans/extension-plan.md §1). What these do is stop a malformed, truncated or
+/// docs/extension-plan.md §1). What these do is stop a malformed, truncated or
 /// absurdly large zip from taking the instance down, and turn "the extension
 /// didn't load" into a message naming the reason.</para>
 ///

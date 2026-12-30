@@ -58,7 +58,7 @@ services:
       # -- Themes -------------------------------------------------------------
       # Directory scanned for theme packages (*.zip), backed by the volume
       # mounted below. The three built-in themes ship inside the image and are
-      # always available; this is only for ones you add. See docs/themes.md for where that is documented.
+      # always available; this is only for ones you add. See docs/themes.md.
       Themes__Directory: "/data/themes"
 
       # -- Extensions ---------------------------------------------------------
@@ -69,7 +69,7 @@ services:
       #
       # An extension runs in-process with the database connection: installing
       # one is deploying code. Treat a package exactly as you treat this image.
-      # See docs/plans/extension-plan.md.
+      # See docs/extension-plan.md.
       Extensions__Directory: "/data/extensions"
 
       # -- File storage -------------------------------------------------------

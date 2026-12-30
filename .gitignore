@@ -66,27 +66,8 @@ Icon[\r]
 .Trashes
 .VolumeIcon.icns
 .com.apple.timemachine.donotpresent
-
-# npm's folder, wherever a package.json is: the desktop shell, the site's
-# front page, an extension's scripts, and whichever comes next.
-node_modules/
-
-# Editors and agents: state of whoever has the project open. Rider and
-# Obsidian recreate theirs; what the project shares with an agent is under
-# .claude/skills and .claude/launch.json, which stay tracked.
-.vs/
-*.user
-.idea/
-docs/.obsidian/
-.claude/worktrees/
-.claude/settings.local.json
-
-# Secrets beside a compose file or a script. The server reads its own from
-# user-secrets and the environment, never from a file in the repository.
-.env
-.env.*
-
 # Solo.Desktop (Electron shell)
+src/Solo.Desktop/node_modules/
 src/Solo.Desktop/wwwroot/
 src/Solo.Desktop/publish/
 src/Solo.Desktop/dist/
@@ -100,11 +81,14 @@ site/.jekyll-metadata
 site/assets/screenshots/
 site/assets/favicon.svg
 site/assets/js/hero-logo.js
+site/_hero/node_modules/
 
-# Generated Design Docs assets.
+# Generated Design Docs assets and JavaScript dependencies.
+extensions/DesignDocs/Solo.DesignDocs.Client/js/node_modules/
 extensions/DesignDocs/Solo.DesignDocs/content/
 extensions/DesignDocs/Solo.DesignDocs/Drawing/Generated/
 
-# Generated Solo AI scripts. Its stylesheets are written by hand.
+# Generated Solo AI scripts and JavaScript dependencies. Its stylesheets are written by hand.
+extensions/AI/Solo.AI.Client/js/node_modules/
 extensions/AI/Solo.AI/content/*.js
 extensions/AI/Solo.AI/content/THIRD-PARTY-LICENSES.txt

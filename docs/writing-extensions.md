@@ -1,14 +1,12 @@
 # Writing a Solo extension
 
-The recipe for building one. For *why* the system is shaped this way — the trust model, the decisions and their alternatives — see [extension-plan.md](plans/extension-plan.md); you do not need it to build an extension.
-
-This file is the recipe and the mistakes; **the reference for each seam is the documentation site**, whose source is in this repository under [`site/extensions/`](../site/extensions/) and which is published at <https://hunterahlquist.github.io/Solo/extensions/>. [Every seam, by contract version](#every-seam-by-contract-version) at the end says which page documents what. A seam is documented there, once: when the contract gains one, write it up on the site and add its row here.
+The recipe for building one. For *why* the system is shaped this way — the trust model, the decisions and their alternatives — see [extension-plan.md](extension-plan.md); you do not need it to build an extension.
 
 > **The rule that matters most:** an extension **modifies no core project**. Its server half references the `Solo.Extensibility` contract and nothing else of core; its client half references `Solo.Shared` and MudBlazor. If you are editing `Solo.Api`, `Solo.Data`, `Solo.Client`, `Solo.Shared` or `Solo.Extensions`, you are no longer writing an extension.
 >
 > The test is removability: uninstall the package and the instance loses that feature and nothing else. The bundled extensions live under `extensions/`, each its own solution outside `Solo.slnx`, so deleting one's folder leaves core building and its tests passing — no core project knows it exists.
 
-**`extensions/AI` (`Solo.AI` + `Solo.AI.Client`) is the worked reference.** A complete extension: own schema and migrations, namespaced endpoints, its own authentication scheme, a client page with static content, packaged by `build/pack-extension.sh AI` and released by CI. Read it alongside this guide — its csproj comments explain each constraint where it bites.
+**`extensions/AI` (`Solo.AI` + `Solo.AI.Client`) is the worked reference.** A complete extension: own schema and migrations, namespaced endpoints, its own authentication scheme, a client page with static content, packaged by `build/pack-ai-extension.sh` and released by CI. Read it alongside this guide — its csproj comments explain each constraint where it bites.
 
 An extension can add four things, in any combination:
 
@@ -50,7 +48,7 @@ A folder beside the solution, its own repository, or alongside core under `src/`
 
 The contract ships on nuget.org as two packages: `HunterAhlquist.Solo.Extensibility` for the server half, and `HunterAhlquist.Solo.Shared` for the client half (§9). The package version is the contract version. Compile against the newest one and declare the lowest you actually use in the manifest (§2). [`samples/HelloExtension`](../samples/HelloExtension) is the smallest complete extension built from the packages alone.
 
-The bundled extensions under `extensions/` reference the same packages, but not from nuget.org: `extensions/nuget.config` names what `build/pack-contract.sh` packs into `artifacts/nuget` as their one source, so they build against the contract in this checkout rather than a published one — run the script before building one, and again after changing the contract. Their projects also leave out two things an extension outside this repository writes: package versions, which are in `extensions/Directory.Packages.props`, and the `<Version>`, which `extensions/Directory.Build.props` reads from the manifest. Only their test projects reference `src/`, for the host they load the package into.
+The bundled extensions under `extensions/` reference the same packages, but not from nuget.org: `extensions/nuget.config` names what `build/pack-contract.sh` packs into `artifacts/nuget` as their one source, so they build against the contract in this checkout rather than a published one — run the script before building one, and again after changing the contract. Only their test projects reference `src/`, for the host they load the package into.
 
 To start outside this repository without typing any of this, `dotnet new install HunterAhlquist.Solo.Templates` adds a **Solo Extension** template to `dotnet new`, Visual Studio and Rider. It generates both projects, the manifest and a `pack.proj` that builds the package, with options for a schema of its own, a hook and an event handler. Its source is [`templates/`](../templates); `build/pack-templates.sh` packs it and builds an extension from each combination of options.
 
@@ -326,7 +324,7 @@ roadmap.zip
 └── content/                  optional static assets
 ```
 
-**"Private dependencies" means yours alone.** The instance supplies `Solo.Shared`, `Solo.Extensibility`, MudBlazor, ASP.NET Core, EF Core and Npgsql, and a package's own copy of any of them is never the one that runs. A build's output folder contains all of them, so copy out your own assemblies rather than zipping the folder — `build/pack-extension.sh` filters the same list.
+**"Private dependencies" means yours alone.** The instance supplies `Solo.Shared`, `Solo.Extensibility`, MudBlazor, ASP.NET Core, EF Core and Npgsql, and a package's own copy of any of them is never the one that runs. A build's output folder contains all of them, so copy out your own assemblies rather than zipping the folder — `build/pack-ai-extension.sh` filters the same list.
 
 The instance decides for whole families of names, `System.*` and `Microsoft.Extensions.*` among them. From contract 1.19, a library in one of those that the instance *doesn't* have, `Microsoft.Extensions.AI` for example, is taken from the package. The instance goes by name alone: if it has the library at any version, that is the one you get, and a package built against a newer one fails to load. So check the version of everything your library brings with it against what the instance ships.
 
@@ -380,47 +378,924 @@ curl -H "Authorization: Bearer $SOLO_TOKEN" \
 | Nav entry renders once instead of per project | Its route has no `{projectAlias}`, which makes it instance-level by design. |
 | The theme's styling disappears while one page is open | That page uses `<HeadContent>`, which replaces the theme provider's. Put the `<link>` in the page body instead. |
 
-## Every seam, by contract version
+## Task-detail contributions and audit sources (contract 1.2)
 
-The steps above use what contract 1.0 and 1.1 had. Everything since is a seam you reach for when the extension needs it, and each is documented on the site, in the page named here. Declare the version in the range that covers the half using it: `soloApiVersion` for the server half, `soloClientVersion` for the client half.
+A client component marked `[TaskDetailExtension]` (from
+`Solo.Shared.Extensibility`) is rendered below task assignments. It receives
+`Task` (`TaskDto`), `CanWrite` (`bool`), and `OnChanged` (`EventCallback`). Invoke
+`OnChanged` after saving so the host refreshes the task's concurrency version.
+Each contribution has an error boundary; only loaded extension assemblies can
+contribute. Eligibility and authorization still belong in your extension API.
+`Solo.AI.Client/LlmWork.razor` is the example.
 
-| Contract | Half | Seam | Documented in |
-|---|---|---|---|
-| 1.2 | Client | `[TaskDetailExtension]`: a component in the task drawer | [client.md](../site/extensions/client.md#contribute-to-core-pages) |
-| 1.2 | Server | `IExtensionFieldStore.SetVersionedAsync`, `ISoloQuery.TaskAssigneeIdentitiesAsync` | [server.md](../site/extensions/server.md#fields-on-core-records) |
-| 1.2 | Server | `ISoloAuditContributor`: a line on core's audit entries | [hooks-and-events.md](../site/extensions/hooks-and-events.md#audit-annotations) |
-| 1.3 | Both | `TaskDto.StartAt` and the `task.setSchedule` operation | [reference.md](../site/extensions/reference.md#task-dates) |
-| 1.3 | Server | `ISoloQuery.CallerAsync` | [server.md](../site/extensions/server.md#who-is-the-caller) |
-| 1.3 | Client | `[ProjectNavSection]`, `[ExtensionSettings]` | [client.md](../site/extensions/client.md#contribute-to-core-pages) |
-| 1.3 | Client | `ISoloTaskDrawer` | [client.md](../site/extensions/client.md#open-the-task-drawer) |
-| 1.4 | Client | `[ProjectHomeSection]`, `[ProjectCardSection]` | [client.md](../site/extensions/client.md#contribute-to-core-pages) |
-| 1.4 | Both | Live topics and presence: `ISoloLiveUpdates`, `ISoloLiveTopics` | [hooks-and-events.md](../site/extensions/hooks-and-events.md#live-updates) |
-| 1.5 | Client | `ISoloTaskPicker` | [client.md](../site/extensions/client.md#let-a-person-select-a-task) |
-| 1.6 | Client | `ISoloContextMenu` | [client.md](../site/extensions/client.md#show-a-menu) |
-| 1.7 | Server | `ISoloCredentialIssuer` | [hooks-and-events.md](../site/extensions/hooks-and-events.md#credentials-that-you-issue) |
-| 1.8 | Server | The operations `task.setBoard`, `task.setAssignees`, `epic.setAssignees` | [reference.md](../site/extensions/reference.md#operations) |
-| 1.8 | Server | `ISoloQuery.MembersAsync`, `CommentAsync`, `TaskCommentsAsync` | [server.md](../site/extensions/server.md#read-core-data) |
-| 1.8 | Server | `ISoloBackground`: scheduled work as a user who granted it | [hooks-and-events.md](../site/extensions/hooks-and-events.md#background-work) |
-| 1.8 | Both | User topics: `PublishToUserAsync`, `SubscribeUserAsync` | [hooks-and-events.md](../site/extensions/hooks-and-events.md#user-topics) |
-| 1.8 | Client | `[TaskCardExtension]`, `[BoardColumnExtension]`, `[ProjectSettingsSection]`, `[BoardSettingsSection]`, `[AppBarExtension]` | [client.md](../site/extensions/client.md#contribute-to-core-pages) |
-| 1.8 | Client | `ISoloTaskMenuContributor` | [client.md](../site/extensions/client.md#add-commands-to-the-task-menu) |
-| 1.9 | Both | No seam: the instance's name and tagline on core's DTOs | [reference.md](../site/extensions/reference.md#contract-versions) |
-| 1.10 | Both | Messages from a page to the server half: `ISoloLiveMessageHandler`, `ISoloLiveTopics.SendAsync` | [hooks-and-events.md](../site/extensions/hooks-and-events.md#messages-from-a-page) |
-| 1.10 | Client | `ISoloMarkdownEditorAction`, `ISoloMarkdownLinkProvider` | [client.md](../site/extensions/client.md#add-buttons-to-the-markdown-editor) |
-| 1.10 | Client | `ISoloClientApi.GetBytesAsync`, `SendBytesAsync` | [client.md](../site/extensions/client.md#binary-data) |
-| 1.11 | Client | `ISoloWorkspace`; `TaskPickerOptions.IncludeFinished`, `IncludeClosedBoards` | [client.md](../site/extensions/client.md#use-the-full-page) |
-| 1.12 | Server | `updates` in `extension.json` | [manifest.md](../site/extensions/manifest.md#updates), and step 2 above |
-| 1.13 | Both | The Your Tasks dashboard: `ISoloQuery.AssignedTasksAsync`, `GET api/users/me/tasks`, `[DashboardSection]` | [server.md](../site/extensions/server.md#the-tasks-of-one-person) |
-| 1.13 | Client | Core's user topic `BoardHubConstants.AssignedTasksTopic` | [hooks-and-events.md](../site/extensions/hooks-and-events.md#user-topics-of-solo) |
-| 1.14 | Client | `ISoloTaskPicker.PickAssignedAsync` | [client.md](../site/extensions/client.md#let-a-person-select-a-task) |
-| 1.15 | Both | `AssignedTasksDto.Epics`, `EpicGroups` | [server.md](../site/extensions/server.md#the-tasks-of-one-person) |
-| 1.16 | Both | No seam: core's notification and email DTOs | [reference.md](../site/extensions/reference.md#contract-versions) |
-| 1.17 | Client | The kit (`Solo.Shared.Kit`) and `[WebPage]` | [client.md](../site/extensions/client.md#the-kit) |
-| 1.18 | Both | File storage: `ISoloFiles`, `ISoloFileReferences`, `solo.files` | [server.md](../site/extensions/server.md#store-files), [client.md](../site/extensions/client.md#move-files) |
-| 1.19 | Client | `ISoloClientApi.StreamAsync` | [client.md](../site/extensions/client.md#read-an-answer-as-it-arrives) |
-| 1.19 | Client | `ISoloMarkdownRenderer` | [client.md](../site/extensions/client.md#show-markdown) |
-| 1.19 | Server | A package may carry a framework-named library the instance lacks | [step 11](#11-package-and-install) |
+Use the keyed `IExtensionFieldStore` with `[FromKeyedServices("your-id")]`.
+`SetVersionedAsync` takes the core entity version and throws
+`DbUpdateConcurrencyException` on conflict; translate it to HTTP 409. Field
+writes are audited and broadcast to connected board clients after commit.
+`ISoloQuery.TaskAssigneeIdentitiesAsync` returns the OIDC identities of assignees
+only when the caller can read the task. Use it server-side for integrations;
+do not return identity subjects or credential records to the client.
 
-The version history itself, with what moved the number each time, is the remarks on `ContractVersion` in `src/Solo.Shared/Extensibility/ContractVersion.cs`. Limits, policies, registration methods and the operations table are in [reference.md](../site/extensions/reference.md), and what to check when something doesn't load in [troubleshooting.md](../site/extensions/troubleshooting.md).
+Register an `ISoloAuditContributor` to annotate core audit entries. `ShouldRecord`
+selects requests that need attribution. The host calls `RecordAsync` with the new
+audit ids and a shared connection/transaction before committing. Write only to
+your extension's own schema; do not commit or dispose the supplied transaction.
+A write failure rolls back the host-owned save. With an existing explicit
+transaction, its caller remains responsible for rollback. No core entity or
+DbContext crosses this contract, and no core migration is needed.
 
-`extensions/Roadmap` uses every seam from 1.3 to 1.6, `extensions/AI` the credential issuer, the audit contributor and the streamed answer, and `extensions/DesignDocs` the live messages, the Markdown contributions, the workspace and file storage, if you want one working.
+`ReadAsync` receives only the ids on an already-authorized audit page. Its labels
+are returned in `AuditEntryDto.Annotations`, keyed by the host using the
+extension's id, and rendered by the audit UI. Read failures are logged and do
+not hide the core audit page. Disabled or uninstalled contributors do not run.
+The Solo AI extension's `McpAuditContributor` and `ext_mcp.AuditAttributions` show the
+pattern; removing MCP removes these annotations from the UI while preserving
+core audit history.
+
+## Contract 1.3
+
+Declare `"soloApiVersion": ">=1.3 <2.0"` (and the same `soloClientVersion` for a
+client half) to use anything in this section. `extensions/Roadmap`'s
+`Solo.Roadmap` and `Solo.Roadmap.Client` use every addition here (calling `task.setSchedule`
+rather than hooking it), if you want a working example.
+
+### Task start dates and `task.setSchedule`
+
+`TaskDto.StartAt` (`DateOnly?`, the record's last parameter) is a task's optional
+first day. With it, `DeadlineAt` is the end of a date range rather than only a due
+date. A task's **effective start** is `StartAt ?? DateOnly.FromDateTime(CreatedAt)`,
+so a task with only a deadline still has a range.
+
+A start needs a deadline and can't fall after it. `PUT api/tasks/{taskId}/schedule`
+with `{ startAt, deadlineAt, version }` is the only way to set it, and it answers
+400 for either violation and 409 for a stale version. `PUT api/tasks/{taskId}` never
+carries a start, so older clients can't wipe one. When that update clears the
+deadline, or moves it before the start, the server clears the start.
+
+The schedule endpoint is hookable as `Operations.TaskSetSchedule`
+(`"task.setSchedule"`). `ISoloQuery` stays read-only: an extension that changes
+a task's dates does it from its client half, through `ISoloClientApi`, so the
+change passes through core's authorization, hooks, audit and broadcast like
+any other edit.
+
+### Project sidebar sections
+
+A project's group in the sidebar is split into labelled sections: **Boards**
+first, then one per contributed section, then Project settings and manifest
+nav entries below a plain divider. A client component marked
+`[ProjectNavSection("Title", Order = 0)]` (from `Solo.Shared.Extensibility`)
+becomes one of those sections. Core draws the `Title ────` header, and your
+component renders only the items under it, usually `MudNavLink`s plus the
+section's own create action. It receives:
+
+| Parameter | Type | |
+|---|---|---|
+| `Project` | `ProjectSummaryDto` | The project whose group this is. |
+| `CanWrite` | `bool` | The same test core uses to show **Add board**. Use it to gate your create action. |
+
+Sections are ordered by `Order`, then by extension id. Each renders inside its
+own error boundary: a section that throws shows one line of error text and the
+rest of the sidebar keeps working. Only loaded extension assemblies contribute,
+and they load after sign-in, so a section appears a moment after the boards do.
+A project group renders its children only once it is expanded. Load your data
+when the component first renders, not before.
+
+A client half can't register DI services, because its assembly loads after the
+container is built. To refresh the section when your own pages change something,
+use a static event inside your assembly and unsubscribe in `Dispose`.
+
+### Opening the task drawer: `ISoloTaskDrawer`
+
+To show a task in the same drawer a board uses, with its presence, editing
+warning, checklist and comments, inject `ISoloTaskDrawer` (from
+`Solo.Shared.Extensibility`) into a client page and call
+`OpenAsync(taskId)`. The drawer opens over your page. You can't render
+`DetailDrawer` yourself, because it depends on board state inside `Solo.Client`.
+
+```razor
+@inject ISoloTaskDrawer Drawer
+@implements IDisposable
+
+@code {
+    protected override void OnInitialized() => Drawer.Changed += OnDrawerChanged;
+
+    private void OnDrawerChanged(TaskDrawerChange change) => InvokeAsync(() =>
+    {
+        // Saved: change.Task is the fresh TaskDto, version included.
+        // Moved: change.Task has its new board; the drawer then navigates there.
+        // Deleted: change.Task is null.
+        StateHasChanged();
+    });
+
+    public void Dispose() => Drawer.Changed -= OnDrawerChanged;
+}
+```
+
+`Changed` reports every change to the open task: edits in the drawer, checklist
+ticks, assignee changes, and remote edits. `Closed` fires when the drawer closes.
+The drawer uses the board page's permission rules, so a read-only member sees
+it read-only. Navigating away closes it. If a board page is already showing a
+different board when you call `OpenAsync`, the host follows the task to its own
+board page, as a task link does.
+
+### Settings panels on Admin settings
+
+Admin settings lists every extension. A client component marked
+`[ExtensionSettings]` (from `Solo.Shared.Extensibility`) renders inside its own
+extension's entry there, below the id, version and schema line. It receives one
+parameter, `ExtensionId` (`string`).
+
+The panel only renders for a **loaded** extension whose client assembly loaded.
+A disabled extension, or one whose package is missing, shows no panel. Each
+panel has its own error boundary, so one that throws shows a line of error text
+and the rest of the page keeps working.
+
+Nothing about this is special on the server. Your panel calls your own
+endpoints through `ISoloClientApi`, and those endpoints guard themselves with
+`[Authorize(Policy = SoloPolicies.SuperAdmin)]`. The page is for super admins,
+but that alone doesn't protect an endpoint.
+
+### Who is calling: `ISoloQuery.CallerAsync`
+
+`CallerAsync()` returns the signed-in caller as an `ExtensionCaller`, with their
+Solo user id, email, display name and super-admin flag, plus their role and owner
+flag when the route names a project. Use it to record who created a row in your
+own schema. The user id is `Guid.Empty` for an anonymous request.
+
+## Contract 1.4
+
+Declare `"soloApiVersion": ">=1.4 <2.0"` (and the same `soloClientVersion` for a
+client half) to use anything in this section. Roadmaps 1.2 uses all of it.
+
+### Project home and project card sections
+
+Two more places a client component can contribute to, both from
+`Solo.Shared.Extensibility` and both given the same parameters as a sidebar
+section (`Project` and `CanWrite`):
+
+| Attribute | Where it renders |
+|---|---|
+| `[ProjectHomeSection("Title", Order = 0)]` | The project home's first tab, below the boards. Core puts a **Boards** header over the boards and a `Title` header over each section. The tab is named after them ("Boards & Roadmaps"). |
+| `[ProjectCardSection("Title", Order = 0)]` | Each project's card on All projects, as a surface of its own below the card's boards, titled `Title`. |
+
+Core draws the header or title. Your component renders only what goes under it.
+As with sidebar sections, each one has its own error boundary, sections order by
+`Order` and then extension id, and they appear a moment after the boards do,
+once extension assemblies have loaded.
+
+A card section renders once per project on All projects, so it loads once per
+project. Keep its read cheap.
+
+### Live topics: `ISoloLiveUpdates` and `ISoloLiveTopics`
+
+Core's own broadcasts cover core's entities. To keep your pages current while
+someone else edits your data, publish on a **topic** from the server half and
+subscribe from the client half. Both go over the host's existing realtime
+connection.
+
+```csharp
+// Server half: after the change is saved.
+public sealed class PlansController(PlansDbContext db, ISoloLiveUpdates live) : ControllerBase
+{
+    [HttpPut("projects/{projectId:guid}/plans/{id:guid}")]
+    public async Task<IActionResult> Update(Guid projectId, Guid id, UpdatePlanRequest request, CancellationToken ct)
+    {
+        // ... save ...
+        await live.PublishAsync(projectId, $"plans:{id:N}", "changed", ct: ct);
+        return NoContent();
+    }
+}
+```
+
+```csharp
+// Client half.
+[Inject] private ISoloLiveTopics Live { get; set; } = null!;
+
+private IAsyncDisposable? _live;
+
+protected override async Task OnInitializedAsync()
+{
+    _live = await Live.SubscribeAsync(Project.Id, $"plans:{PlanId:N}",
+        message => InvokeAsync(ReloadAsync),
+        others => InvokeAsync(() => { _others = others; StateHasChanged(); }));
+    await Live.SetPresenceAsync(Project.Id, $"plans:{PlanId:N}", PresenceMode.Viewing);
+}
+
+public async ValueTask DisposeAsync()
+{
+    if (_live is not null)
+    {
+        await _live.DisposeAsync();
+    }
+}
+```
+
+- **A message is a nudge, not state.** `Kind` and `Data` are yours to define. Say
+  what changed and refetch through your API, which applies the access checks.
+  Publishing doesn't check access; only members of the project can subscribe to
+  its topics.
+- **The sender is left out.** When the publishing request came from a client
+  with a live connection, that connection doesn't hear its own change, as with
+  core's broadcasts. Its page already applied it.
+- **Topics** are up to 200 characters and are scoped to the project. Prefix them
+  with something of your own so two extensions can't collide. A connection can
+  hold 64 at once.
+- **Presence** is optional and separate from subscribing. `SetPresenceAsync`
+  reports the signed-in user as `Viewing` or `Editing` on a topic they hold, and
+  `PresenceMode.None` clears it. The `onPresence` callback hears everyone else on
+  the topic, one entry per user (their strongest mode), with the signed-in user
+  left out. Disposing the subscription clears presence.
+- **Reconnects are handled.** Held topics and reported presence are restated on
+  the new connection. Delivery is best-effort, so a page should still work if it
+  hears nothing.
+- **Callbacks arrive off the render cycle**, so wrap them in `InvokeAsync`. A
+  handler that throws is logged and doesn't stop other subscribers.
+
+## Contract 1.5
+
+Declare `"soloClientVersion": ">=1.5 <2.0"` to use this section. It adds nothing
+on the server, so `soloApiVersion` can stay where it was. Roadmaps 1.3 uses it.
+
+### Choosing a task: `ISoloTaskPicker`
+
+To let someone choose one of a project's tasks, inject `ISoloTaskPicker` (from
+`Solo.Shared.Extensibility`) into a client page and call `PickAsync`. Don't
+build your own picker. The host's picker searches by name, serial or epic, and
+groups by board and then by epic in the order the board draws them, epic groups
+included. Finished tasks and closed boards' tasks are hidden until the person
+switches them on.
+
+```csharp
+[Inject] private ISoloTaskPicker Picker { get; set; } = null!;
+
+private async Task LinkAsync()
+{
+    var task = await Picker.PickAsync(Project.Id, new TaskPickerOptions
+    {
+        Title = "Link a task",
+        Exclude = _linked.Select(l => l.TaskId).ToHashSet(),
+        AllExcludedText = "Every task in this project is already linked.",
+    });
+    if (task is null)
+    {
+        return; // Cancelled.
+    }
+
+    await Client.SendAsync(HttpMethod.Post, $"api/ext/links/projects/{Project.Id}/links",
+        new { taskId = task.Id });
+}
+```
+
+- **It returns a `TaskDto`, or null** when the person cancels or your
+  `CancellationToken` fires, which also closes the dialog. Navigating away
+  closes it too.
+- **`Exclude` is yours to fill.** Use it for what your feature already has,
+  such as the tasks on this roadmap. The picker reads core's API as the
+  signed-in user, so it can't know your data, and it only offers tasks that
+  user can already see.
+- **Picking isn't permission.** Your own endpoint still checks that the task
+  belongs to the project and that the caller can write.
+- **Presence is yours.** If your page reports `Editing` while one of its own
+  dialogs is open, do the same around `PickAsync`.
+
+## Contract 1.6
+
+Declare `"soloClientVersion": ">=1.6 <2.0"` to use this section. Like 1.5 it
+adds nothing on the server. Roadmaps 1.4 uses it.
+
+### Right-click menus: `ISoloContextMenu`
+
+To show a menu where someone right-clicked, inject `ISoloContextMenu` (from
+`Solo.Shared.Extensibility`) and call `ShowAsync` with the pointer event's
+viewport position and the items. Don't draw your own. In the desktop app the
+host shows the operating system's own menu, which a page can't reach any other
+way; in a browser it draws one that matches the app.
+
+```csharp
+[Inject] private ISoloContextMenu Menu { get; set; } = null!;
+
+private async Task OnRowMenuAsync(MouseEventArgs e, Milestone milestone)
+{
+    var choice = await Menu.ShowAsync(e.ClientX, e.ClientY,
+    [
+        new ContextMenuItem("open", "Open milestone") { Icon = Icons.Material.Filled.OpenInNew },
+        new ContextMenuItem("delete", "Delete milestone")
+        {
+            Icon = Icons.Material.Filled.Delete,
+            Danger = true,
+            SeparatorBefore = true,
+        },
+    ]);
+
+    switch (choice)
+    {
+        case "open":
+            await OpenAsync(milestone);
+            break;
+        case "delete":
+            await DeleteAsync(milestone);
+            break;
+    }
+}
+```
+
+- **It returns the chosen item's `Id`, or null** when the person dismisses the
+  menu, when your `CancellationToken` fires, or when another menu opens over
+  it. Navigating away dismisses it too.
+- **Suppress the browser's own menu.** Handle `contextmenu` with
+  `@oncontextmenu:preventDefault="true"`, or call `preventDefault()` in your
+  own script before calling into .NET. Otherwise the browser's menu opens as
+  well.
+- **The label is all a native menu shows.** `Icon` and `Danger` only change the
+  drawn menu, so a destructive item has to say so in its words.
+- **Leave out what the person can't do.** The menu doesn't check permissions;
+  your endpoint does. An item that would only fail is worse than no item.
+- **Touchscreens have no right-click.** Open the same menu from a long press, or
+  from a visible button, such as a `⋯` on the row.
+
+## Contract 1.7
+
+Declare `"soloApiVersion": ">=1.7 <2.0"` to use this section. It adds nothing
+on the client. MCP 1.6 uses it.
+
+### Credentials you issue: `ISoloCredentialIssuer`
+
+If your extension mints credentials of its own on a user's behalf (API
+tokens, keys), register a revoker for them. A super admin's **Sign out
+everywhere** in Admin settings revokes core's sessions and then calls every
+enabled issuer, so one action cuts off everything that person holds. Without
+one, your tokens survive it.
+
+```csharp
+public sealed class TokenIssuer(MyDbContext db) : ISoloCredentialIssuer
+{
+    public Task<int> RevokeAllAsync(CredentialHolder holder, CancellationToken ct) =>
+        db.Tokens
+            .Where(t => t.Issuer == holder.Issuer && t.Subject == holder.Subject && t.RevokedAt == null)
+            .ExecuteUpdateAsync(u => u.SetProperty(t => t.RevokedAt, DateTimeOffset.UtcNow), ct);
+}
+
+// In ConfigureServices:
+services.AddCredentialIssuer<TokenIssuer>();
+```
+
+- **Return how many you revoked.** The count is shown to the admin.
+- **It's awaited, and a failure is reported.** Unlike an event handler, this
+  runs in the admin's request. If it throws, the admin is told your extension
+  couldn't revoke its credentials. Core's sessions stay revoked either way.
+- **Match on issuer and subject**, the pair core keys users on, rather than on a
+  stored email. An email can change; the identity can't.
+- **Put only `iss` and `sub` on a principal your credential produces.** Core's
+  provisioning reads an `email` claim as the provider's current word for it. It
+  activates pending invites to that address and overwrites the user's own. A
+  copy you stored when the token was minted is neither current nor verified.
+
+## Contract 1.8
+
+Both halves changed. Declare `"soloApiVersion": ">=1.8 <2.0"` to use the
+server additions and `"soloClientVersion": ">=1.8 <2.0"` to use the client ones;
+a package using only one half's additions needs 1.8 only in that range.
+
+### More hookable operations
+
+Three more write paths carry `[SoloOperation]`:
+
+| Operation | Endpoint | Note |
+|---|---|---|
+| `task.setBoard` | `PUT api/tasks/{taskId}/board` | Moving to another board. Not `task.move`, which reorders within one. The destination is the request's `BoardId`; `Target.BoardId` is empty. |
+| `task.setAssignees` | `PUT api/tasks/{taskId}/assignees` | The request carries the whole new list. |
+| `epic.setAssignees` | `PUT api/epics/{epicId}/assignees` | The same, for an epic. |
+
+A WIP limit on "work in progress per person" needs both `task.setStatus` and
+`task.setAssignees`: without the second, assigning someone a task that is
+already in progress gets around the limit.
+
+### Members and comments: `ISoloQuery`
+
+- **`MembersAsync(projectId)`** returns the members, pending invites included,
+  as core's own members endpoint shows them to anyone who can read the project.
+  Emails included, because that endpoint includes them. It reveals nothing a
+  member couldn't already see, and there is no instance-wide user list.
+- **`CommentAsync(commentId)`** returns one comment, or null when the caller
+  can't read what it is on. A `comment` event carries only the id, so this is
+  how a handler gets the text, for @mentions or a chat feed.
+- **`TaskCommentsAsync(taskId)`** returns a task's thread, oldest first.
+
+### Background work: `ISoloBackground`
+
+Outside a request there is no caller, so `ISoloQuery` returns nothing and there
+is no credential to write with. `ISoloBackground` gives scheduled work both, as
+a user who said it may.
+
+```csharp
+// The endpoint a person uses to switch the feature on: their grant.
+[HttpPost("projects/{projectId:guid}/digest")]
+[Authorize(Policy = SoloPolicies.ProjectRead)]
+public async Task<IActionResult> Enable(
+    Guid projectId, [FromKeyedServices("digest")] ISoloBackground background, CancellationToken ct)
+{
+    await background.GrantAsync(ct);
+    // ... save the subscription in your own schema ...
+    return NoContent();
+}
+
+// Later, from a hosted service.
+public sealed class DigestService([FromKeyedServices("digest")] ISoloBackground background) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stopping)
+    {
+        foreach (var userId in await SubscribersAsync(stopping))
+        {
+            var ran = await background.RunAsAsync(userId, async (scope, ct) =>
+            {
+                var projects = await scope.Query.ProjectsAsync(ct);   // as this user
+                await scope.Api.PutAsJsonAsync($"api/tasks/{id}/status", body, Json, ct);  // as this user
+            }, stopping);
+            // ran is false when the grant is gone: skip them, or tidy up.
+        }
+    }
+}
+```
+
+- **A grant can only come from the person.** `GrantAsync` takes no user id; it
+  records the caller of the request it runs in, and refuses outside a request,
+  for an anonymous caller, from background work, and from a hosted session (see
+  "What a client that draws the kit runs your code with").
+- **Core keeps the grants**, so core can revoke them: a super admin signing a
+  user out everywhere deletes theirs along with their sessions, and the answer
+  reports them against your extension. Purging the extension deletes its grants.
+  `RevokeAsync` is for when the last thing that needed one is gone.
+- **The work can do what a request from that user could, checked when it
+  runs.** A member who has left a project can no longer touch it. It never
+  carries super admin: Admin settings' endpoints refuse it, and
+  `scope.Caller.IsSuperAdmin` is false.
+- **Write through `scope.Api`.** It is core's REST API, authenticated as the
+  user, so a change passes authorization, every extension's hooks, the audit log
+  and the live broadcast. Each request carries a fresh short-lived credential
+  that names the grant, which core re-reads every time, so a revoked grant stops
+  the very next call. Core reads and writes enums as strings; serialize with a
+  `JsonStringEnumConverter`.
+- **Requests from it carry `SoloBackgroundClaims.ExtensionId`**, set by core
+  from the grant. An `ISoloAuditContributor` can use it to attribute a change to
+  your extension rather than to the person alone.
+- **The API is reached over loopback**, at the address the server listens on.
+  When that can't be dialled from inside the container, set
+  `Extensions__ApiBaseUrl`.
+
+### User topics
+
+A project topic is open to every member of the project, so
+`"inbox:{someoneElse}"` on one would be readable by all of them. A user topic
+belongs to one person:
+
+```csharp
+// Server half.
+await live.PublishToUserAsync(recipientId, "inbox", "unread", count.ToString(), ct);
+
+// Client half: the signed-in user's own topic, in every tab they have open.
+_inbox = await Live.SubscribeUserAsync("inbox", message => InvokeAsync(ReloadAsync));
+```
+
+The hub joins a user topic on behalf of whoever is signed in on the connection,
+so there is no way to ask for someone else's. Messages carry an empty
+`ProjectId`. There is no presence on a user topic. Otherwise it behaves like a
+project topic: a nudge, sender left out, best-effort.
+
+### Task cards and board columns
+
+| Attribute | Where it renders | Parameters |
+|---|---|---|
+| `[TaskCardExtension(Order = 0)]` | Every task card on a board, in its bottom row beside the deadline ring | `Task` (`TaskDto`), `ProjectId` (`Guid`), `CanWrite` (`bool`) |
+| `[BoardColumnExtension(Order = 0)]` | Beside each column's title in the board header, after core's count | `Board` (`BoardDto`), `Status` (`TaskState`), `Tasks` (`IReadOnlyList<TaskDto>`), `CanWrite` (`bool`) |
+
+- **A card contribution renders once per card**, and a board can show
+  hundreds. Load per board, not per card: one fetch shared through a static
+  cache in your assembly, keyed by board id and refreshed from a live topic.
+- **Keep it to a glance:** a badge, a chip, a count. Render nothing when there is
+  nothing to say.
+- **The card opens the drawer when clicked**, so anything interactive inside
+  your contribution needs `@onclick:stopPropagation`.
+- **`Tasks` is the column across all the board's lanes**, folded finished cards
+  included, the same set core counts. A WIP badge needs no request.
+- **The phone layout hides the board header**, so column contributions don't
+  show there.
+
+### The task menu: `ISoloTaskMenuContributor`
+
+Core shows a menu for a task when someone right-clicks its card, and from a ⋯
+button in its drawer, which is how a touchscreen reaches it. An extension adds
+items with a class, not a component:
+
+```csharp
+[TaskMenuContributor(Order = 0)]
+public sealed class SprintMenu(ISoloClientApi api, ISoloTaskPicker picker) : ISoloTaskMenuContributor
+{
+    public ValueTask<IReadOnlyList<ContextMenuItem>> ItemsAsync(TaskMenuContext context, CancellationToken ct) =>
+        ValueTask.FromResult<IReadOnlyList<ContextMenuItem>>(context.CanWrite
+            ? [new ContextMenuItem("add", "Add to sprint")]
+            : []);
+
+    public Task OnChosenAsync(string itemId, TaskMenuContext context) =>
+        api.SendAsync(HttpMethod.Post, $"api/ext/sprints/tasks/{context.Task.Id}", null);
+}
+```
+
+- **The host creates it for each menu** from its own services, so the
+  constructor can take `ISoloClientApi`, `ISoloTaskPicker`, `IDialogService` and
+  the rest. It is disposed after the menu closes if it is disposable.
+- **`ItemsAsync` is awaited before the menu shows.** Answer from what you
+  already hold. A contributor that throws or takes longer than a second is left
+  out of that menu, and the rest still show.
+- **Ids are yours alone.** The host prefixes them, so two extensions can both
+  say `"open"`, and `OnChosenAsync` gets your own id back.
+- **Core's items come first** ("Open task" on a card), then each contributor's
+  as a group of its own. A board only takes over the right click on its cards
+  while some extension contributes; with none installed, it stays the browser's.
+- **Leave out what the person can't do.** The menu checks nothing, so an item
+  that would only fail is worse than no item.
+
+### Project and board settings
+
+| Attribute | Where it renders | Parameters |
+|---|---|---|
+| `[ProjectSettingsSection("Title", Order = 0)]` | A project's Settings tab, below core's fields and above the danger zone | `Project` (`ProjectSummaryDto`), `CanWrite` (`bool`) |
+| `[BoardSettingsSection("Title", Order = 0)]` | A board's settings dialog, below its name, alias and icon | `Board` (`BoardDto`), `CanWrite` (`bool`) |
+
+Core draws the title. Your section saves through your own endpoint, on its own
+control or as it changes, and that endpoint checks for itself: the Settings tab
+only shows to owners, but that is a hiding place, not a guard. Use
+`SoloPolicies.ProjectOwner` or `ProjectWrite` on a route carrying the project or
+board id.
+
+The board dialog's Save button saves core's fields only. Per-board values fit
+the board's extension field bag (`IExtensionFieldStore` with
+`ExtensionEntity.Board`); saving one moves the board's version, and the dialog
+carries that forward rather than answering the person's own change with a
+conflict.
+
+### The app bar
+
+`[AppBarExtension(Order = 0)]` marks a component rendered in the app bar,
+before the connection indicator and the account menu, on every page once
+signed in. It receives no parameters. It is the one place always on screen,
+which makes it the place for state that changes while the person is elsewhere:
+an unread count, a running timer. Keep it to an icon button with a badge. The
+bar is narrow on a phone and every extension shares it. A manifest nav entry is
+still the way to a page. Pair it with a user topic to keep the count live.
+
+## Contract 1.9
+
+No new seam. The version moved because `Solo.Shared` gained members, and a
+member of a published assembly is part of the contract whether or not an
+extension was meant to use it: `AuthConfigDto` and the instance settings DTOs
+carry the instance's `DisplayName` and `Tagline`, and `InstanceBranding` holds
+their limits and defaults. Core's own client and API are what use them.
+
+Nothing an extension does today needs 1.9, so leave your ranges where they
+are. There is still no seam for reading the instance's name from a client
+page — an extension's `<PageTitle>` that ends in "Solo" stays that way on a
+named instance.
+
+
+## Contract 1.10: collaborative content
+
+The server can receive messages from project-topic subscribers. Register one scoped
+`ISoloLiveMessageHandler` with `services.AddLiveMessageHandler<MyHandler>()`.
+A second handler from the same extension is a load failure. A topic's prefix before
+its first colon is its owner: only that extension's handler receives the message.
+Disabled extensions and topics without handlers refuse sends; user topics cannot
+receive client messages. Use `LiveMessage.Sender` for identity and project role,
+including `IsProjectOwner`, rather than HTTP request state. `ConnectionId` is an
+opaque key for bounded multipart buffers or leases; it changes on reconnect and
+is not a credential. Core refreshes those
+values when membership changes. Read members can send messages; the handler must
+refuse edits while permitting reads and sync.
+
+`ILiveMessageReply.ToSenderAsync` answers just that connection;
+`ToOthersAsync` reaches every other connection on the topic, including other tabs
+of the same user. Neither call is automatic. Messages arrive as `TopicMessage`
+with the sender's `ActorUserId`. Handlers have five seconds and must honor
+cancellation. Do not retain a handler, reply, or invocation-scoped service.
+
+Clients use `ISoloLiveTopics.SendAsync(projectId, topic, kind, data, ct)`.
+`LiveSendResult.Accepted` means the handler ran; it does not promise that it saved
+anything. Define acknowledgments in your protocol for durable edits. Kinds are
+1–64 characters and data is at most 48,000 characters. The hub wire envelope is
+limited to 64 KiB, so use ASCII/base64 and allow room for JSON escaping when
+splitting payloads. Per-connection defaults are a burst of 200 and 50 tokens per
+second (`RateLimiting:Live:Burst` / `TokensPerSecond`), separate from REST limits.
+Watch `IsConnected` and `ConnectionChanged`: on reconnect, held topics have been
+resubscribed, but messages during the gap must be resynced by your protocol.
+
+The markdown editor discovers classes marked `[MarkdownEditorAction]` implementing
+`ISoloMarkdownEditorAction`. `ButtonsAsync` gets one second; `OnChosenAsync` can
+open a dialog and returns plain markdown to insert at the cursor, replacing the
+selection. Null inserts nothing. `MarkdownEditorContext` identifies the project,
+entity, surface (task description, epic description, or comment), and selection.
+The editor refuses inserts beyond its character limit. Button IDs are isolated
+between contributors. The host constructs contributors with constructor injection
+and disposes them with their component.
+
+`[MarkdownLinkProvider]` classes implement `ISoloMarkdownLinkProvider`.
+`Claims` must be synchronous and cheap. `LabelsAsync` receives all claimed safe
+links in a batch, with a one-second deadline. Return plain-text labels keyed by
+URL. Images, unsafe destinations, and omitted URLs keep their original rendering;
+failures leave written labels intact. Core renders immediately, then replaces
+labels. **Core calls on every render; providers own caching.** When uninstalled,
+links still render with their stored labels.
+
+`ISoloClientApi.GetBytesAsync` returns `SoloBinary(Content, ContentType)`;
+`SendBytesAsync<T>` sends raw bytes with a media type and reads a JSON response.
+Both share core's sign-in credential and `SoloApiException` handling. Its optional
+`RetryAfter` delay preserves an HTTP `Retry-After` header (seconds or a date), so
+bulk uploaders can pace retries after a 429. Fetch
+members-only images through this API and create/revoke object URLs in JavaScript.
+Both browser and desktop CSPs permit `blob:` images; uploaded files still need
+an isolated response policy and authorization on every fetch.
+
+## Contract 1.11: page workspaces and reference pickers
+
+Client pages can inject `ISoloWorkspace` and keep the lease returned by
+`Enter(new WorkspaceOptions(FullWidth: true, FillHeight: true,
+CollapseNavigation: true))`. Dispose it when the page leaves. The host removes
+its readable-width cap and footer for a page that fills the available height;
+the page supplies its own scrolling. Navigation collapses on entry, and the
+person can reopen it with the normal menu button. Leaving restores the prior
+layout. Nested leases restore the previous workspace's options.
+
+A task picker used to reference existing work can initially include finished
+tasks and closed boards with `new TaskPickerOptions { IncludeFinished = true,
+IncludeClosedBoards = true }`. The person can still change those filters.
+Scheduling pickers keep their existing defaults.
+
+## Contract 1.13: the Your Tasks dashboard
+
+The landing page is the signed-in person's own board: every task assigned to
+them on an open board of a project they belong to, drawn with the board's cards
+and moved with the board's drag. Three seams let an extension build on it.
+
+### Reading one person's work: `ISoloQuery.AssignedTasksAsync`
+
+```csharp
+var mine = await query.AssignedTasksAsync(ct);   // AssignedTasksDto
+```
+
+`AssignedTasksDto` carries `Tasks` and, beside them, the `Projects`, `Boards`
+(open ones only), `Labels` and `Members` those tasks need to be drawn — one
+member entry per distinct user, for avatars, not a membership list. From
+contract 1.15 it also carries the `Epics` the tasks sit under and the
+`EpicGroups` those epics belong to; both are null from a 1.13 or 1.14 host, so
+a package whose range admits those reads them with `?? []`. It is
+scoped to the caller the way every `ISoloQuery` read is, and empty for an
+anonymous caller or outside a request. Membership is the filter, not the
+assignment: a person removed from a project stops seeing its tasks even where
+an assignment row survives. Finished tasks are included for 12 days after they
+were finished and then drop out, as they do from the dashboard; for a task's
+full history, read its board with `TasksAsync`.
+
+The browser reads the same shape from core at `GET api/users/me/tasks`, through
+`ISoloClientApi`:
+
+```csharp
+var mine = await Api.GetAsync<AssignedTasksDto>("api/users/me/tasks", ct);
+```
+
+### Sections above the personal board
+
+```csharp
+[DashboardSection("Your roadmap", Order = 10)]
+public sealed class PersonalRoadmap : ComponentBase { … }
+```
+
+Core renders each section above the board under a collapsible header drawn
+from the title, and remembers per person whether they folded it away. A
+collapsed section is not rendered at all, so load inside the component rather
+than ahead of it. Components receive no parameters: the page is the signed-in
+person's, and `api/users/me/tasks` is theirs to fetch. As with every section,
+each has its own error boundary and sections order by `Order`, then extension id.
+
+Task card contributions (`[TaskCardExtension]`) render on the dashboard's cards
+as on a board's; board column contributions do not, as there is no one board
+for them to describe.
+
+### Staying current: `BoardHubConstants.AssignedTasksTopic`
+
+Core's own user topic, `"solo:assigned-tasks"`, is nudged whenever a task
+assigned to the person changes — including being assigned to or taken off
+them, a sub-task of it, or the board, labels or project around one. `Kind` is
+the entity type (`EntityTypes.Task`, `EntityTypes.SubTask`, `EntityTypes.Board`,
+`EntityTypes.Label`, `EntityTypes.Project`) and `Data` the entity id. Like every
+topic it is a prompt to refetch, and the connection that made the change is
+left out.
+
+```csharp
+_nudges = await Live.SubscribeUserAsync(BoardHubConstants.AssignedTasksTopic,
+    message => InvokeAsync(ReloadAsync));
+```
+
+## Contract 1.14: picking from one person's work
+
+```csharp
+var task = await Picker.PickAssignedAsync(new TaskPickerOptions
+{
+    Title = "Add one of your tasks",
+    Exclude = alreadyShown,
+}, ct);
+```
+
+`ISoloTaskPicker.PickAssignedAsync` opens the host picker over the signed-in
+person's own work rather than one project: every task `api/users/me/tasks`
+returns, grouped under "Project · Board" headings and then by epic in each
+board's order. Closed boards are never in it, as they are never on the
+dashboard, so `IncludeClosedBoards` is ignored and the dialog has no switch for
+it. Everything else in `TaskPickerOptions` means what it does for `PickAsync`.
+Client-only: a package that calls it needs 1.14 in `soloClientVersion`.
+
+## Contract 1.17: the kit
+
+Declare `"soloClientVersion": ">=1.17 <2.0"` to use this section. It adds nothing on the server.
+
+A contribution to one of core's pages is ordinary Razor: MudBlazor, your own markup, your own stylesheet. That is the right tool for anything with a look of its own, and it has one limit — only a browser can draw it. **The kit** is for the contributions that don't need a look of their own: a badge on a card, a list of links under a project, a switch on a task. A kit component says what a piece *is* and leaves the drawing to the client. The web client draws it with the same components core uses for the same job, so it matches without any styling from you; a client that is not a browser can draw the same contribution with controls of its own.
+
+The app for iPhone, iPad and Mac draws the kit with controls of its own; the web is the only other client that does.
+
+```razor
+@attribute [ProjectCardSection("Sprints")]
+@using Solo.Shared.Kit
+@inject ISoloClientApi Api
+
+@if (_sprints is null)
+{
+    <SoloText Text="Loading…" Variant="SoloTextVariant.Caption" Tone="SoloTone.Muted" />
+}
+else
+{
+    <SoloStack Spacing="SoloSpacing.None">
+        @foreach (var sprint in _sprints)
+        {
+            <SoloRow @key="sprint.Id" Icon="Flag" Title="@sprint.Name" Href="@($"sprints/{Project.Alias}/{sprint.Id}")">
+                @if (sprint.Remaining > 0)
+                {
+                    <SoloBadge Text="@($"{sprint.Remaining} left")" Tone="SoloTone.Warning" />
+                }
+            </SoloRow>
+        }
+    </SoloStack>
+}
+
+@code {
+    private List<SprintDto>? _sprints;
+
+    [Parameter] public ProjectSummaryDto Project { get; set; } = null!;
+    [Parameter] public bool CanWrite { get; set; }
+
+    protected override async Task OnInitializedAsync() =>
+        _sprints = await Api.GetAsync<List<SprintDto>>($"api/ext/sprints/projects/{Project.Id}/sprints");
+}
+```
+
+Everything around the kit components is unchanged: the attribute that places the contribution, the parameters core hands it, `ISoloClientApi`, live topics, your own `@code`.
+
+| Component | What it is | Parameters |
+|---|---|---|
+| `SoloStack` | Arrangement: its children in a line, down or across. | `Direction` (`Vertical`, `Horizontal`), `Spacing` (`None`, `Small`, `Medium`, `Large`), `Align` (`Start`, `Center`, `End`, `Stretch`), `ChildContent` |
+| `SoloText` | A piece of text. | `Text`, `Variant` (`Body`, `Caption`, `Label`, `Heading`), `Tone` |
+| `SoloIcon` | An icon, by name. | `Name`, `Tone`, `Label` (what it means, when nothing beside it says) |
+| `SoloBadge` | A word or two in a pill. To read, not to press. | `Text`, `Icon`, `Tone` |
+| `SoloButton` | Something to press. | `Text`, `Icon`, `Variant` (`Primary`, `Secondary`, `Plain`), `Destructive`, `Disabled`, `OnClick`, `Href` |
+| `SoloRow` | One line of a list: icon, title, and what follows it. | `Title`, `Subtitle`, `Icon`, `Disabled`, `OnClick`, `Href`, `ChildContent` (the far end) |
+| `SoloProgress` | How far along something is. | `Value` (0 to 1), `Tone`, `Label` |
+| `SoloToggle` | A setting that is on or off. | `Label`, `Value`, `ValueChanged` (so `@bind-Value` works), `Disabled` |
+| `SoloTextField` | Somewhere to write: a line, or several. | `Label`, `Value`, `ValueChanged` (so `@bind-Value` works), `Placeholder`, `Multiline`, `Disabled` |
+| `SoloPicker` | One choice out of a few. | `Label`, `Value`, `ValueChanged` (so `@bind-Value` works), `Options` (a list of `SoloOption(Value, Label)`), `Placeholder`, `Disabled` |
+
+`Tone` is one of `Default`, `Muted`, `Primary`, `Success`, `Warning`, `Danger`.
+
+- **Text is text.** `Text`, `Title`, `Label` and the rest are strings and are shown as written. There is no markup inside a piece of kit text and no way to pass any.
+- **There is nothing to style.** No `Class`, no `Style`. A kit component takes its look from the client, which is what lets every client draw it. When you need a look of your own, write ordinary Razor instead.
+- **`Href` for somewhere to go, `OnClick` for something to do.** `Href` is a page of the app, relative to the instance: `projects/DMD/boards/main`, or one of your own routes. Prefer it over navigating from a handler — a client that has a screen of its own for that address can then open it. With both, the click is handled and then the client goes.
+- **A text field's value is yours.** `ValueChanged` is raised as the person writes, each time they pause, and when they leave the field — not once per key. What the field shows once they have left it is the `Value` you hand back, so a handler can tidy what was written (`value.Trim()`) or keep the old value to refuse it. Everything arrives as text: there is no kind of field for a number or a date, and saying what is wrong with what was written is yours to do, in a `SoloText` beside it.
+- **A picker is for a handful of options**, the number that fits in a menu. A `Value` that is none of the options is nothing picked, and the picker shows its `Placeholder`. Only an option's value is ever handed to `ValueChanged`.
+- **Icons are names**, the ones a manifest's `nav` entry takes: `Flag`, `Calendar`, `Chat`, `People`, `Dashboard`, `Book`, `Star`, `Bolt`, `Robot` and the rest of `SoloIcons` in `Solo.Client`. A name a client doesn't know is drawn as a neutral icon, never as a gap.
+- **Keep kit and other markup apart.** `SoloStack` and `SoloRow` take children, and those should be kit components. Anything else inside them is drawn on the web, and is simply not there for a client that draws the kit itself. A contribution is either built from the kit or it isn't; one that is half of each will look different from one client to the next.
+- **The kit is closed.** Its components are sealed and there is no base class to derive from: each one is a promise that every client can draw it. Nothing in it belongs to one platform, and nothing will be added that does. A new one is a contract change.
+- **In your own tests** there is no host to draw the kit, so each component draws itself as plain HTML — a real `<button>`, a real checkbox — marked `data-solo-kit="button"`, `"row"`, `"toggle"` and so on. Clicks and changes work, so a bUnit test can find a kit component and press it.
+
+### A whole page from the kit, and `[WebPage]`
+
+The kit is not only for contributions. A page of your own — a routable component your manifest's `nav` points at — can be built from it too, and then a client that draws the kit can draw the page as a screen of its own, while your code runs where it always does. Nothing marks such a page: it is what a page is by saying nothing.
+
+A page that needs more than the kit has says so:
+
+```razor
+@page "/burndown/{ProjectAlias}"
+@attribute [WebPage]
+@using Solo.Shared.Kit
+
+<MudChart ChartType="ChartType.Line" ... />
+```
+
+`[WebPage]` means the web client draws this page wherever it is shown. A client that is not a browser shows it from the web client, inside its own bars, without first trying to draw it. In a browser it changes nothing.
+
+- **A page is one or the other, whole.** There is no screen that is half native controls and half web. Mark the page if any part of it is not the kit.
+- **An unmarked page that is not all kit still works.** Such a client notices the first thing the page renders that is not a kit component — a word of text, an image, a MudBlazor control — and shows the page from the web from then on. Nothing is lost, but the person sees it change over; mark the page and it opens as what it is. This is also what happens to every page written before 1.17.
+- **Mark a page that reads its query string.** Route parameters reach a page however it is shown. A `[SupplyParameterFromQuery]` parameter, or anything read from `NavigationManager.Uri`, belongs to the address the browser is at, which only a page the web client is showing has; a page with such a parameter is treated as marked.
+- **A page drawn from the kit has no layout and no `PageTitle`.** The client titles it with the label of the `nav` entry that led to it, or your extension's name.
+- **While loading, render kit or nothing.** There is no kit spinner; a `MudProgressCircular` shown for a moment is something that is not the kit, and makes the page the web's.
+- **Dialogs and snackbars still work** from a kit page's handlers — `ISoloTaskPicker`, MudBlazor's `IDialogService` and `ISnackbar` — as they do from a contribution's.
+
+### What a client that draws the kit runs your code with
+
+Your code still runs in the web client. A client that draws the kit itself, as the app for iPhone, iPad and Mac does, keeps that web client in a page of its own, and signs the page in with a stand-in for its session: a hosted session (`POST api/auth/sessions/hosted`), which lasts an hour and is renewed by the app. It is the person, with two things a page could otherwise keep after the hour withheld:
+
+- **It doesn't administer the instance.** An endpoint behind `SoloPolicies.SuperAdmin` refuses it with 403, even when the person is a super admin. Their access to projects is unchanged. So an `[ExtensionSettings]` panel built from the kit that saves through such an endpoint works on the web, and its save is refused in the app; the app says under the panel that changes needing a super admin are made on the web. A panel that is ordinary Razor and not the kit isn't drawn in the app at all.
+- **It can't grant background access.** `ExtensionBackground.GrantAsync` throws `InvalidOperationException` for it, as it does for background work: a grant outlives the credential that made it. Ask for the grant from a page the web client shows in a browser.
+
+
+## Contract 1.18: file storage
+
+Declare `"soloApiVersion": ">=1.18 <2.0"` for the server half and `"soloClientVersion": ">=1.18 <2.0"` if your script calls `solo.files`.
+
+File storage is for files people replace as a whole and that are too big for a column: a layered PSD, a video, a build. Text people edit together belongs in your own tables. An instance has file storage only once its operator mounts a volume, so check `ISoloFiles.IsAvailable` and leave out what depends on it.
+
+A file goes from the browser straight to core, and your extension only ever handles its id:
+
+```js
+const file = await solo.files.upload(blob, { projectId, extensionId: 'plans', name: blob.name, onProgress, signal });
+// then send file.id to your own endpoint
+```
+
+```csharp
+public sealed class PicturesController(
+    [FromKeyedServices("plans")] ISoloFiles files, ISoloQuery query, PlansDbContext db) : ControllerBase
+{
+    [HttpPut("projects/{projectId:guid}/pictures/{id:guid}/file/{fileId:guid}")]
+    [Authorize(Policy = SoloPolicies.ProjectWrite)]
+    public async Task<IActionResult> SetFile(Guid projectId, Guid id, Guid fileId, CancellationToken ct)
+    {
+        var file = await files.GetAsync(projectId, fileId, ct);
+        if (file is null || file.UploadedBy != (await query.CallerAsync(ct))?.UserId)
+        {
+            return NotFound();
+        }
+        // point your row at file.Id
+    }
+}
+```
+
+- **Register your references, or nothing can be uploaded for you.** `services.AddFileReferences<T>()`, where `T : ISoloFileReferences` answers which of the ids it is handed any of your rows still holds. Core asks once a day and deletes a file nobody has claimed for seven days. Count every row that holds an id: old versions, archived items, things only an export reads.
+- **There is no delete.** Your rows and core's files can't share a transaction, and your rows also go through database cascades you never see. Drop the id and let the sweep do it.
+- **Read your own tables in `InUseAsync`.** It runs outside any request with no caller, so `ISoloQuery` answers with nothing, and "nothing" there means "delete everything". If you can't tell, throw: an extension that throws, is disabled or didn't load loses no files.
+- **A file never changes.** Replacing is uploading another and moving the id, which is what keeps a failed upload from damaging what was there, and lets a client cache by id for good.
+- **Check `UploadedBy` before pointing a row at a file.** `GetAsync` already refuses another extension's file and another project's. What it can't know is whether the id was this caller's to hand you.
+- **Don't trust `Name`.** It is what the uploader's computer called it. It is never a path, but it is text to encode like any other. `ContentType` is what the bytes were seen to be: PNG, JPEG or WebP, and `application/octet-stream` for the rest.
+- **`solo.files.upload` resumes.** `onStarted` hands you the upload's id; pass it back as `resume` with the same file, after a reload even, and only the missing pieces are sent. A different file, or the same one edited since, is told by its content and rejected, so the two never mix; upload it without `resume`. Two tabs carrying on one upload with different versions can't mix either: finishing fails with `status` 409. Telling takes a secure context: on a plain `http` address, resuming sends the whole file again. Unfinished uploads are kept for seven days after their last piece.
+- **`solo.files.save` for a download, `solo.files.open` to read.** A plain link to a file can't work, since a link can't sign itself in; `save` gets a single-use address the browser downloads from directly.
+- **Never send a large file through `ISoloClientApi.SendBytesAsync`.** It takes a `byte[]`, which is the whole file in WebAssembly memory.
+
+## Contract 1.19: streamed answers, core's Markdown, and libraries the instance lacks
+
+Declare 1.19 in `soloClientVersion` for either of the client seams, and in `soloApiVersion` if the package ships a library described under [Package and install](#11-package-and-install).
+
+### Read an answer while it is written
+
+`ISoloClientApi.StreamAsync` sends a request and yields server-sent events as they arrive:
+
+```csharp
+await foreach (var item in Api.StreamAsync(HttpMethod.Post, "api/ext/plans/explain", new { planId }, _stop.Token))
+{
+    if (item.Type == "text") _answer += item.Data;
+    if (item.Type == "done") _complete = true;
+    StateHasChanged();
+}
+```
+
+```csharp
+[HttpPost("explain"), Authorize]
+public IResult Explain(ExplainRequest request, CancellationToken ct)
+{
+    // Or a reverse proxy such as nginx keeps the pieces until it has a bufferful.
+    Response.Headers["X-Accel-Buffering"] = "no";
+    return TypedResults.ServerSentEvents(ExplainAsync(request, ct));
+}
+```
+
+- **Check everything before the first event.** Until then a refusal is an ordinary status, and the page gets a `SoloApiException`. After that the status has gone out, and a failure has to be an event of your own.
+- **End with an event that says so.** A stream cut off on the way looks exactly like one that finished.
+- **Stop when the page does.** Cancelling, or leaving the loop, closes the connection and cancels the action's `ct`. Pass it on to whatever is doing the work.
+- **Send something every 15 seconds or so** while there is nothing to say. Proxies close connections that are quiet for long.
+
+It is for one reader waiting for one answer. To tell open pages that something changed, use [live topics](#contract-14) instead.
+
+### Draw Markdown
+
+`ISoloMarkdownRenderer` draws Markdown as core draws descriptions and comments: raw HTML and script links taken out, `||SERIAL||` linked to its task, note links labelled.
+
+```razor
+@inject ISoloMarkdownRenderer Markdown
+
+@Markdown.Render(plan.Summary)
+@Markdown.Render(_answer, new() { Images = false })
+```
+
+Set `Images = false` for text a program wrote. A page may load an image from any https address, so drawing `![](https://elsewhere.example/?q=…)` sends whatever the address carries, without a click. Shown as a link, it goes nowhere until someone follows it.

@@ -94,7 +94,7 @@ All paths are relative to the root of the package, for example `content/theme.cs
 | `buttonWeight` | The font weight of button text. | `500` |
 | `letterSpacing` | The letter spacing of body text, as a CSS length. | None |
 
-> Write font family names without quotation marks: `"Segoe UI"`, not `"'Segoe UI'"`. Solo adds the quotation marks in the CSS. A second pair makes the full `font-family` rule invalid, so Solo removes the quotation marks that you write.
+> Write font family names without quotation marks: `"Segoe UI"`, not `"'Segoe UI'"`. Solo adds the quotation marks in the CSS. A second pair makes the full `font-family` rule invalid.
 {: .warning}
 
 ## Layout

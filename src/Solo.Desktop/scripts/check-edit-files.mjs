@@ -73,15 +73,10 @@ try {
     assert.equal(launched.at(-1)[0], 'app-3');
     refuse = false;
 
-    // Written over in place, in pieces: told once, when it is whole. The pieces have to
-    // come sooner one after another than the file takes to settle, and a machine that
-    // stalls for 40 ms between two of them is nothing rare: with the 80 ms of the rest of
-    // this check, a runner told of the first seven bytes as if they were the save.
-    edits.settle = 1000;
+    // Written over in place, in pieces: told once, when it is whole.
     const handle = fs.openSync(boss.file, 'w');
     for (const part of ['sec', 'ond ', 'version']) { fs.writeSync(handle, part); await wait(40); }
     fs.closeSync(handle);
-    edits.settle = 80;
     let change = await next();
     assert.deepEqual([change.instance, change.id, change.tag, change.changed.size], ['one', boss.id, 'tag', 14]);
     assert.equal(await read(boss.id, change.changed), 'second version');

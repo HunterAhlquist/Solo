@@ -328,18 +328,18 @@ From 1.4:
 From 1.5, `ISoloTaskPicker` for choosing the task to add. From 1.6,
 `ISoloContextMenu` for the bar and day menus. Both are client-only, hence
 `>=1.4 <2.0` for `soloApiVersion` and `>=1.6 <2.0` for `soloClientVersion`.
-See [Show a menu](../../../site/extensions/client.md#show-a-menu).
+See [writing-extensions.md](../../docs/writing-extensions.md#contract-16).
 
 ## Building the package
 
 ```bash
-build/pack-extension.sh Roadmap
+build/pack-roadmap-extension.sh
 ```
 
 Produces `artifacts/solo-roadmap-<version>.zip`, containing `extension.json`,
 `server/Solo.Roadmap.dll`, `client/Solo.Roadmap.Client.dll` and `content/`.
-The version is the manifest's, and is written only there:
-`extensions/Directory.Build.props` stamps it on both assemblies.
+The script refuses to run if the manifest and either csproj disagree about the
+version; bump all three together.
 
 CI builds this package on every pull request. For a `v*` tag, it attaches
 the package to the GitHub release only when the Roadmaps sources, shared

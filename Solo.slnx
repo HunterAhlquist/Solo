@@ -15,6 +15,5 @@
     <Project Path="tests/Solo.Data.Tests/Solo.Data.Tests.csproj" />
     <Project Path="tests/Solo.Extension.Fixture/Solo.Extension.Fixture.csproj" />
     <Project Path="tests/Solo.Extension.Fixture.Client/Solo.Extension.Fixture.Client.csproj" />
-    <Project Path="tests/Solo.Extension.PackageCheck/Solo.Extension.PackageCheck.csproj" />
   </Folder>
 </Solution>

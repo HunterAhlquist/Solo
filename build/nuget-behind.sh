@@ -26,16 +26,10 @@ else
 fi
 
 # The flat index lists versions lower-cased, oldest first, prereleases included.
-# Read line by line, and expanded below as ${listed[@]+…}, so that the bash a
-# Mac comes with (3.2: no mapfile, and an empty array is "unbound" under
-# `set -u`) runs this as CI's does.
-listed=()
-while IFS= read -r v; do
-    listed+=("$v")
-done < <(grep -o '"[^"]*"' <<< "$index" | tr -d '"' | grep -v '^versions$' || true)
+mapfile -t listed < <(grep -o '"[^"]*"' <<< "$index" | tr -d '"' | grep -v '^versions$' || true)
 
 lower=$(tr '[:upper:]' '[:lower:]' <<< "$version")
-for v in ${listed[@]+"${listed[@]}"}; do
+for v in "${listed[@]}"; do
     if [ "$v" = "$lower" ]; then
         echo "${id} ${version} is already on nuget.org." >&2
         echo "behind=false"
@@ -43,7 +37,7 @@ for v in ${listed[@]+"${listed[@]}"}; do
     fi
 done
 
-newest=$(printf '%s\n' ${listed[@]+"${listed[@]}"} "$lower" | sort -V | tail -1)
+newest=$(printf '%s\n' "${listed[@]}" "$lower" | sort -V | tail -1)
 if [ "$newest" != "$lower" ]; then
     echo "::warning::${id} ${version} is older than ${newest} on nuget.org; not publishing a version behind the feed." >&2
     echo "behind=false"

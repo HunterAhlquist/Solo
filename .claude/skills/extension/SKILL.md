@@ -7,9 +7,8 @@ description: Build a Solo extension — a self-contained package adding endpoint
 
 **Read [docs/writing-extensions.md](../../../docs/writing-extensions.md) before writing
 code.** It is the authoring recipe: project setup, manifest, entry point, data,
-endpoints, hooks, events, client pages, packaging, a table of common
-mistakes, and an index of every later seam with the page under
-`site/extensions/` that documents it. `docs/plans/extension-plan.md` is the design record explaining *why* the
+endpoints, hooks, events, client pages, packaging, and a table of common
+mistakes. `docs/extension-plan.md` is the design record explaining *why* the
 system is shaped this way — not what you need in order to build one.
 
 ## The failure this exists to prevent
@@ -70,7 +69,7 @@ start in core intending to extract later.
 **`extensions/AI`** (`Solo.AI` + `Solo.AI.Client`, with `Solo.AI.slnx`) is the
 worked example: own schema and migrations, namespaced endpoints, its own
 authentication scheme, a client page with static content, tests that load the
-package into the real host, packaged by `build/pack-extension.sh AI`. Its
+package into the real host, packaged by `build/pack-ai-extension.sh`. Its
 csproj comments explain each constraint where it applies. Read it before writing
 a new extension.
 
@@ -85,16 +84,6 @@ are on nuget.org, but `extensions/nuget.config` allows one source for them: what
 `build/pack-contract.sh` writes to `artifacts/nuget`, packed from this checkout —
 so run it first, and again after changing the contract, then
 `dotnet test extensions/<Name>/Solo.<Name>.slnx`.
-
-A new one is a folder `extensions/<Name>/` with `Solo.<Name>` (holding
-`extension.json`), `Solo.<Name>.Client` and `Solo.<Name>.slnx`. That shape is
-how `build/pack-extension.sh <Name>` and CI find it, so neither needs editing.
-Its projects differ from one built outside the repository in two ways:
-
-- A `PackageReference` carries no `Version`. Versions are in
-  `extensions/Directory.Packages.props`, which also holds the contract version.
-- Neither project has a `<Version>`. `extensions/Directory.Build.props` reads it
-  from `extension.json`, so a release is a bump there and nowhere else.
 
 ## Development loop
 
