@@ -9,7 +9,7 @@ namespace Solo.Roadmap.Tests;
 
 public sealed class RoadmapTimelineViewTests
 {
-    private static readonly RoadmapSettingsDto DefaultSettings = new(2, DayOfWeek.Monday, 2, 0);
+    private static readonly RoadmapSettingsDto DefaultSettings = new(30, 90, DayOfWeek.Monday, 2, 0);
 
     private static RoadmapEntryDto MakeEntry(
         Guid? id = null,
@@ -18,7 +18,7 @@ public sealed class RoadmapTimelineViewTests
         DateOnly? deadline = null,
         TaskState status = TaskState.InProgress,
         RoadmapScheduleDto? schedule = null,
-        string? projectAlias = "GAME",
+        string projectAlias = "GAME",
         string boardAlias = "CORE",
         int number = 42,
         string name = "Build renderer")
@@ -32,20 +32,23 @@ public sealed class RoadmapTimelineViewTests
             null,
             null,
             status,
-            rank,
-            start,
+            new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc),
             deadline,
+            rank,
+            1,
             [],
-            1);
+            [],
+            start);
         return new RoadmapEntryDto(
             id ?? Guid.NewGuid(),
             rank,
-            task,
+            start ?? new DateOnly(2026, 5, 1),
             boardAlias,
             "Core",
-            schedule,
+            task,
             ProjectAlias: projectAlias,
-            ProjectName: "Game");
+            ProjectName: "Game",
+            Schedule: schedule);
     }
 
     [Fact]
