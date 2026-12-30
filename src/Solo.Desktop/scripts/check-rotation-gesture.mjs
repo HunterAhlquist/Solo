@@ -32,6 +32,7 @@ const scope=vm.createContext({
         id==='./main/settings'?{save(){}}:
         id==='./main/menu'?{buildMenu(){}}:
         id==='./main/context-menu'?{attachContextMenu(){}}:
+        id==='./main/backdrop'?{createBackdropController:()=>({nativeEffectsEnabled:()=>false,createWindowBackdrop:bg=>({useGlassBackdrop:false,windowGlass:null,useLiquidGlass:false,useVibrancyFallback:false,windowOptions:{backgroundColor:bg,transparent:false}}),attachWindowBackdrop(){},sendBackgroundAlpha(){}})}:
         id.startsWith('./main/')?{}:require(id),
     process:{env:{},platform:'darwin',on(){}},__dirname:root,console,
 });
