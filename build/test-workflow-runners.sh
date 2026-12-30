@@ -135,10 +135,12 @@ lint() {
             next ["#{name}: #{label}, from a matrix value that is not a list"] unless listed.nil? || listed.is_a?(Array)
             includes = matrix["include"]
             next ["#{name}: #{label}, from a matrix include that is not written out"] unless includes.nil? || includes.is_a?(Array)
-            values = Array(listed)
-            Array(includes).each do |row|
-              values << (row.is_a?(Hash) ? row[key] : :unreadable) unless row.is_a?(Hash) && !row.key?(key)
-            end
+            # A new list, and never one of the two being read: an alias can
+            # make the include the very list of values, and appending to a
+            # list while walking it does not end.
+            given = Array(includes).reject { |row| row.is_a?(Hash) && !row.key?(key) }
+                                   .map { |row| row.is_a?(Hash) ? row[key] : :unreadable }
+            values = Array(listed) + given
             next ["#{name}: #{label}, which the matrix gives no value"] if values.empty?
             values.reject { |value| FREE.include?(value) }
                   .map { |value| "#{name}: #{value.is_a?(String) ? value : "a matrix value that is not text"}" }
@@ -255,6 +257,10 @@ workflow "$pr" "$(matrix os $'        include:\n          - os: xcode-27')";    
 workflow "$pr" "$(matrix os $'        os: [ubuntu-latest]\n        include:\n          - os: xcode-27\n            name: mac')"
 refused "a Mac runner added to a free matrix by an include"
 workflow "$pr" "$(matrix os $'        name: [a, b]')";                                 refused "a matrix that never says what the runner is"
+# One list under two names. Read carelessly this does not end: each row of the
+# include adds a value to the list the include is.
+workflow "$pr" "$(matrix os $'        os: &same [ubuntu-latest, xcode-27]\n        include: *same')"
+refused "a matrix whose include is its own list of runners"
 workflow "$pr" $'    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}'"$steps"
 refused "a matrix that is worked out when the workflow runs"
 workflow "$pr" $'    uses: ./.github/workflows/other.yml';             refused "a job that runs another workflow"
