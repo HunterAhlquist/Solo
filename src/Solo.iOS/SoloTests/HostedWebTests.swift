@@ -30,4 +30,39 @@ import Testing
         #expect(try origin("http://[::1]:5156") == "http://[::1]:5156")
         #expect(try origin("https://[FE80::1]:443") == "https://[fe80::1]")
     }
+
+    @Test func sameOriginRequiresHttpOrHttpsAndNormalizedOrigin() throws {
+        let instance = try #require(URL(string: "https://solo.example.com"))
+        #expect(HostedWeb.isSameOrigin(try #require(URL(string: "HTTPS://Solo.Example.com:443/projects/demo")), as: instance))
+        #expect(!HostedWeb.isSameOrigin(try #require(URL(string: "http://solo.example.com/projects/demo")), as: instance))
+        #expect(!HostedWeb.isSameOrigin(try #require(URL(string: "javascript://solo.example.com/projects/demo")), as: instance))
+        #expect(!HostedWeb.isSameOrigin(try #require(URL(string: "https://evil.example/projects/demo")), as: instance))
+    }
+
+    @Test func externalSchemesAreCaseInsensitiveAndBounded() throws {
+        #expect(HostedWeb.isAllowedExternalScheme(try #require(URL(string: "HTTPS://example.com"))))
+        #expect(HostedWeb.isAllowedExternalScheme(try #require(URL(string: "Mailto:user@example.com"))))
+        #expect(!HostedWeb.isAllowedExternalScheme(try #require(URL(string: "javascript:alert(1)"))))
+        #expect(!HostedWeb.isAllowedExternalScheme(try #require(URL(string: "file:///etc/passwd"))))
+    }
+
+    @Test @MainActor func hostedPageRefusesOffOriginPaths() throws {
+        let instance = try #require(URL(string: "https://solo.example.com"))
+        let user = User(id: UUID(), email: "a@example.com", displayName: "A", avatarUrl: nil, isSuperAdmin: false)
+        let setup = HostedWeb.Setup(instance: instance, user: user, routes: [])
+        let page = HostedPage()
+
+        for path in ["https://evil.example/phish", "//evil.example/phish", "javascript:alert(1)"] {
+            page.open(path: path, setup: setup, token: "solo_hosted_test", siteName: "Solo")
+            #expect(page.webView == nil)
+            #expect(page.problem != nil)
+        }
+    }
+
+    @Test func soloLinksRouteRequiresMatchingOriginAndScheme() throws {
+        let instance = try #require(URL(string: "https://solo.example.com"))
+        #expect(SoloLinks.route(for: try #require(URL(string: "HTTPS://Solo.Example.com:443/projects/demo")), instance: instance) == .project(alias: "DEMO"))
+        #expect(SoloLinks.route(for: try #require(URL(string: "http://solo.example.com/projects/demo")), instance: instance) == nil)
+        #expect(SoloLinks.route(for: try #require(URL(string: "custom://solo.example.com/projects/demo")), instance: instance) == nil)
+    }
 }

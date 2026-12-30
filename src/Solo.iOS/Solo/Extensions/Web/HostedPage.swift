@@ -92,10 +92,20 @@ enum HostedWeb {
         return text
     }
 
+    /// True when `url` is an http(s) address with the same origin as `instance` and no embedded credentials.
+    static func isSameOrigin(_ url: URL, as instance: URL) -> Bool {
+        RedirectGuard.sameOrigin(url, as: instance)
+    }
+
+    /// Schemes safe to hand off to the system browser or mail app.
+    static func isAllowedExternalScheme(_ url: URL) -> Bool {
+        Platform.opensOutside(url)
+    }
+
     /// What a hosted page said, if it was the instance's own page in the main frame saying it.
     static func notice(_ message: WKScriptMessage, from instance: URL?) -> (type: String, body: [String: Any], data: Data)? {
         guard let instance, message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
-              address(of: url) == address(of: instance),
+              isSameOrigin(url, as: instance),
               let text = message.body as? String, let data = text.data(using: .utf8),
               let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let type = body["type"] as? String else { return nil }
@@ -126,6 +136,7 @@ final class HostedPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         close()
         let instance = setup.instance
         guard let url = URL(string: path, relativeTo: instance)?.absoluteURL,
+              HostedWeb.isSameOrigin(url, as: instance),
               let configuration = HostedWeb.configuration(setup, token: token, listener: self) else {
             problem = "This page's address couldn't be read."
             return
@@ -180,7 +191,7 @@ final class HostedPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
 
     private func isInstance(_ url: URL) -> Bool {
         guard let origin else { return false }
-        return HostedWeb.address(of: url) == HostedWeb.address(of: origin)
+        return HostedWeb.isSameOrigin(url, as: origin)
     }
 
     /// The web client titles a page "Roadmap · Instance"; the bar wants the first part.
@@ -221,7 +232,7 @@ final class HostedPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         if action.targetFrame?.isMainFrame == false { return .allow }
         if isInstance(url) { return .allow }
         // A link that leaves the instance opens in the browser; nothing else may take the page elsewhere.
-        if action.navigationType == .linkActivated, ["http", "https", "mailto"].contains(url.scheme ?? "") {
+        if action.navigationType == .linkActivated, Platform.opensOutside(url) {
             Platform.open(url)
         }
         return .cancel
@@ -233,7 +244,7 @@ final class HostedPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         guard let url = action.request.url else { return nil }
         if isInstance(url) {
             webView.load(URLRequest(url: url))
-        } else if ["http", "https", "mailto"].contains(url.scheme ?? "") {
+        } else if Platform.opensOutside(url) {
             Platform.open(url)
         }
         return nil

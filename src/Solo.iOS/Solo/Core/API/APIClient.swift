@@ -112,8 +112,13 @@ final class APIClient {
         cache = ResponseCache(namespace: self.baseURL.absoluteString)
     }
 
+    private func resolve(_ path: String) -> URL? {
+        let relative = path.hasPrefix("/") ? String(path.dropFirst()) : path
+        return URL(string: relative, relativeTo: baseURL)?.absoluteURL
+    }
+
     func url(_ path: String) -> URL {
-        URL(string: path.hasPrefix("/") ? String(path.dropFirst()) : path, relativeTo: baseURL)!.absoluteURL
+        resolve(path)!
     }
 
     var host: String { baseURL.host() ?? baseURL.absoluteString }
@@ -144,7 +149,7 @@ final class APIClient {
     }
 
     func bytes(_ path: String) async throws -> (Data, String?) {
-        var request = request("GET", path)
+        var request = try request("GET", path)
         request.setValue("*/*", forHTTPHeaderField: "Accept")
         let (data, response) = try await perform(request)
         return (data, response.value(forHTTPHeaderField: "Content-Type"))
@@ -152,7 +157,7 @@ final class APIClient {
 
     func upload<T: Decodable & Sendable>(_ method: String = "POST", _ path: String, data body: Data, contentType: String,
                                          as type: T.Type = T.self) async throws -> T {
-        var request = request(method, path)
+        var request = try request(method, path)
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         return try await SoloJSON.decode(type, from: try await data(for: request))
@@ -162,12 +167,28 @@ final class APIClient {
     func uploadFile<T: Decodable & Sendable>(_ path: String, method: String = "POST", field: String = "file", fileName: String,
                                              contentType: String, data file: Data, as type: T.Type = T.self) async throws -> T {
         let boundary = "solo-\(UUID().uuidString)"
+        let body = Self.multipartBody(boundary: boundary, field: field, fileName: fileName, contentType: contentType, data: file)
+        return try await upload(method, path, data: body, contentType: "multipart/form-data; boundary=\(boundary)")
+    }
+
+    static func multipartBody(boundary: String, field: String, fileName: String, contentType: String, data file: Data) -> Data {
+        let safeField = sanitizeHeaderValue(field, stripQuotes: true)
+        let safeName = sanitizeHeaderValue(fileName, stripQuotes: true)
+        let safeType = sanitizeHeaderValue(contentType, stripQuotes: false)
         var body = Data()
-        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(field)\"; filename=\"\(fileName)\"\r\n".data(using: .utf8)!)
-        body.append("Content-Type: \(contentType)\r\n\r\n".data(using: .utf8)!)
+        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(safeField)\"; filename=\"\(safeName)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: \(safeType)\r\n\r\n".data(using: .utf8)!)
         body.append(file)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
-        return try await upload(method, path, data: body, contentType: "multipart/form-data; boundary=\(boundary)")
+        return body
+    }
+
+    private static func sanitizeHeaderValue(_ value: String, stripQuotes: Bool) -> String {
+        String(value.unicodeScalars.filter { scalar in
+            if scalar.value < 0x20 || scalar.value == 0x7F { return false }
+            if stripQuotes && (scalar == "\"" || scalar == "\\") { return false }
+            return true
+        })
     }
 
     func clearCache() async {
@@ -177,10 +198,10 @@ final class APIClient {
     /// Asks the instance whether it is there, and nothing else: never answered from what is
     /// kept, and not waited on for long. Any answer at all is a yes.
     func ping() async -> Bool {
-        var request = request("GET", "api/config/version")
-        request.timeoutInterval = 6
-        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         do {
+            var request = try request("GET", "api/config/version")
+            request.timeoutInterval = 6
+            request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
             _ = try await perform(request)
             return true
         } catch is ConnectionError {
@@ -192,8 +213,11 @@ final class APIClient {
 
     // MARK: Plumbing
 
-    func request(_ method: String, _ path: String, body: (any Encodable & Sendable)? = nil) -> URLRequest {
-        var request = URLRequest(url: url(path))
+    func request(_ method: String, _ path: String, body: (any Encodable & Sendable)? = nil) throws -> URLRequest {
+        guard !path.hasPrefix("//"), let target = resolve(path), RedirectGuard.sameOrigin(target, as: baseURL) else {
+            throw URLError(.badURL)
+        }
+        var request = URLRequest(url: target)
         request.httpMethod = method
         if let token {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -268,11 +292,15 @@ final class APIClient {
     /// Sends a request that is answered a piece at a time, for as long as the answer is being
     /// made. Cancelling the task that reads it closes the connection.
     func events(_ method: String, _ path: String, body: (any Encodable & Sendable)? = nil) -> AsyncThrowingStream<ServerSentEvent, any Error> {
-        var request = request(method, path, body: body)
-        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        // Counted from the last sign of life, which an instance with nothing to tell still gives.
-        request.timeoutInterval = 60
-        let asked = request
+        let asked: URLRequest
+        do {
+            var request = try request(method, path, body: body)
+            request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+            request.timeoutInterval = 60
+            asked = request
+        } catch {
+            return AsyncThrowingStream { $0.finish(throwing: error) }
+        }
         return AsyncThrowingStream { continuation in
             let reading = Task {
                 do {
@@ -311,7 +339,7 @@ final class APIClient {
 
     /// Sends a file's bytes from memory a piece at a time (FileStorage.swift), telling how much of them has gone.
     func send(piece: Data, _ path: String, progress: @escaping @Sendable (Double) -> Void) async throws -> Data {
-        var request = request("PUT", path)
+        var request = try request("PUT", path)
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         // Counted from the last sign of life. The answer waits for the instance's disk.
         request.timeoutInterval = 60
@@ -324,7 +352,7 @@ final class APIClient {
 
     /// Downloads to a file, never through memory. The file is the caller's to move or remove.
     func download(_ path: String, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
-        var request = request("GET", path)
+        var request = try request("GET", path)
         request.setValue("*/*", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 60
         let (file, response) = try await reaching {
