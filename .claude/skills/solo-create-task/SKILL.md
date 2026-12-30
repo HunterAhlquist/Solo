@@ -1,1 +1,1 @@
-../../../extensions/Mcp/Solo.Mcp/Skills/solo-create-task.md
+../../../extensions/AI/Solo.AI/Skills/solo-create-task.md

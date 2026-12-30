@@ -91,15 +91,15 @@ whoever asked, so it reads what they can read. An MCP token can't use it.
 ## Building the package
 
 ```bash
-build/pack-ai-extension.sh
+build/pack-extension.sh AI
 ```
 
 Produces `artifacts/solo-mcp-<version>.zip`: `extension.json`,
 `server/Solo.AI.dll` with the Assistant's providers beside it,
 `client/Solo.AI.Client.dll` and `content/`, for which it needs Node. Nothing
 else — the host provides `Solo.Shared`, `Solo.Extensibility`, MudBlazor and the
-framework, on both sides. The script refuses to run if the manifest and either
-csproj disagree about the version; bump all three together.
+framework, on both sides. The version is the manifest's, and is written only
+there: `extensions/Directory.Build.props` stamps it on both assemblies.
 
 CI builds this package on every pull request. For a `v*` tag, it attaches
 the package to the GitHub release only when the MCP sources, shared contracts,
@@ -147,7 +147,7 @@ writing. A concurrent edit produces a conflict rather than being retried or
 overwritten. Group deletion returns `{ "deleted": true, "groupId": "…" }`;
 its epics take the group's former position in their existing order.
 
-Build the updated archive with `build/pack-ai-extension.sh`, install it, and
+Build the updated archive with `build/pack-extension.sh AI`, install it, and
 restart Solo. Reconnect MCP clients to refresh their tool catalog.
 
 ## LLM work and audit attribution (1.2.0)
@@ -220,7 +220,7 @@ than guessed at, because `01/02/2026` is two different days depending on who
 wrote it.
 
 These call core endpoints that have existed since before this package, so the
-contract range is unchanged. Rebuild with `build/pack-ai-extension.sh`,
+contract range is unchanged. Rebuild with `build/pack-extension.sh AI`,
 install, and restart; reconnect MCP clients to refresh their tool catalog.
 
 ## Workflow guides as prompts (1.3.0)
@@ -251,7 +251,7 @@ questions the data cannot answer.
 **Why embedded rather than in `content/`.** That folder is served anonymously,
 and structurally has to be: a page links it with a plain `<link>` or `<img>`,
 and a subresource fetch carries no Authorization header. A guide should reach
-the same people the tools do — holders of a token — and nobody else. Embedding also means `pack-ai-extension.sh` needs no
+the same people the tools do — holders of a token — and nobody else. Embedding also means `pack-extension.sh` needs no
 change, because the DLL already ships.
 
 ### Tool access for clients without prompt support (1.3.1)
@@ -288,7 +288,7 @@ example, "What work has been done recently in Solo?" should lead to
 This is guidance to the assistant, not a server-enforced trigger. Native prompt
 methods remain available for clients with prompt menus.
 
-Rebuild with `build/pack-ai-extension.sh`, install the updated package, restart
+Rebuild with `build/pack-extension.sh AI`, install the updated package, restart
 Solo, and reconnect MCP clients to refresh their tool catalog and instructions.
 
 The same files are the source for the repo's own `.claude/skills/` entries,
@@ -324,7 +324,7 @@ check; the same board check is what stops a mispaired id from deleting an epic
 somewhere else the caller can write.
 
 These call core endpoints that predate the 1.2 contract floor, so the range is
-unchanged. Rebuild with `build/pack-ai-extension.sh`, install, and restart;
+unchanged. Rebuild with `build/pack-extension.sh AI`, install, and restart;
 reconnect MCP clients to refresh their tool catalog.
 
 ## Board labels (1.4.0)
@@ -359,7 +359,7 @@ clears the start too.
 The server half now compiles against `CreateTaskRequest.StartAt`, which only
 exists from contract 1.3, so `soloApiVersion` rises to `>=1.3`. The client half
 touches nothing new and keeps `>=1.2`, so an older desktop shell still shows
-the MCP access page. Rebuild with `build/pack-ai-extension.sh`, install,
+the MCP access page. Rebuild with `build/pack-extension.sh AI`, install,
 restart, and reconnect MCP clients to refresh their tool catalog.
 
 ## Reading for an answer (1.7.0)
@@ -390,7 +390,7 @@ Tools that only read carry `annotations.readOnlyHint`, which lets a client run
 them without asking. `McpReadOnlyTests` runs each one and fails if it sends
 anything but a GET.
 
-The contract range is unchanged. Rebuild with `build/pack-ai-extension.sh`,
+The contract range is unchanged. Rebuild with `build/pack-extension.sh AI`,
 install, restart, and reconnect MCP clients to refresh their tool catalog.
 
 ## Looking at pictures (1.9.0)

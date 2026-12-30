@@ -16,7 +16,7 @@ From the repository root:
 
 ```sh
 build/pack-contract.sh
-build/pack-design-docs-extension.sh
+build/pack-extension.sh DesignDocs
 dotnet test extensions/DesignDocs/Solo.DesignDocs.slnx
 ```
 
@@ -38,6 +38,6 @@ the assembly embeds; the packaging script runs it.
 
 Three clients show concept art: `js/media/art*.js` in this package, the desktop shell's file bridge
 (`src/Solo.Desktop/main/edit-files.js`) for **Edit in app**, and the native app (`src/Solo.iOS`), which
-has its own code. See the [concept art plan](../../docs/concept-art-plan.md) for the design and what is not tested.
-See the [design record](../../docs/design-docs-plan.md#implementation-summary) for sync invariants and pending device checks.
+has its own code. See the [concept art plan](../../docs/plans/concept-art-plan.md) for the design and what is not tested.
+See the [design record](../../docs/plans/design-docs-plan.md#implementation-summary) for sync invariants and pending device checks.
 See [preview builds](../../docs/prereleases.md) for isolated release channels.
