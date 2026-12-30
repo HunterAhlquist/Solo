@@ -103,6 +103,18 @@ compared with the entry it replaces:
 - below it, and the release fails: the newest manifest would offer less than
   the one before it.
 
+By then the image has been pushed, so a release that failed there would be
+half made. The last case is therefore also asked before anything is built:
+`build/extension-versions.mjs` runs in the first job of every run, the one all
+the others wait for, and compares each extension's `extension.json` with the one
+at the previous release's tag, matched by id so that a renamed folder is still
+the same extension. A lowered version fails a pull request before it reaches
+`main`, and a tag that has one anyway publishes nothing. It reads the tag where
+the release job reads the published manifest; the two say the same thing,
+because `extension.json` is an input to its own package and a release that
+changed it republished it. The check at assembly stays for a manifest that says
+otherwise.
+
 The comparison is the server's, written a second time in
 `build/release-manifest.mjs` because the release job has no server to ask.
 [tests/fixtures/version-order.json](../tests/fixtures/version-order.json) is
