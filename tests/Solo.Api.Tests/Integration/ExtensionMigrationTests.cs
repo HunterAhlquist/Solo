@@ -38,9 +38,12 @@ public sealed class ExtensionMigrationTests(PostgresFixture postgres)
     }
 
     [SkippableTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Downgrade_remains_disabled_across_restarts(bool autoMigrate)
+    [InlineData(true, "2.0.0")]
+    [InlineData(false, "2.0.0")]
+    [InlineData(true, "2.0.0-rc.1")]
+    [InlineData(false, "2.0.0+build")]
+    [InlineData(true, "1.0.0.1")]
+    public async Task Downgrade_remains_disabled_across_restarts(bool autoMigrate, string migratedVersion)
     {
         postgres.SkipUnlessDockerAvailable();
         var connectionString = await postgres.CreateDatabaseAsync("extension_downgrade");
@@ -49,7 +52,7 @@ public sealed class ExtensionMigrationTests(PostgresFixture postgres)
             using var scope = initial.Services.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<SoloDbContext>();
             var registration = await db.ExtensionRegistrations.SingleAsync(r => r.ExtensionId == "fixture");
-            registration.LastSeenVersion = "2.0.0";
+            registration.LastSeenVersion = migratedVersion;
             await db.SaveChangesAsync();
         }
 
@@ -60,7 +63,7 @@ public sealed class ExtensionMigrationTests(PostgresFixture postgres)
                 builder.UseSetting("Database:AutoMigrate", autoMigrate.ToString()));
             var state = host.Services.GetRequiredService<ExtensionState>();
             Assert.True(state.IsDisabled("fixture", out var reason));
-            Assert.Contains("2.0.0", reason);
+            Assert.Contains(migratedVersion, reason);
         }
     }
 
