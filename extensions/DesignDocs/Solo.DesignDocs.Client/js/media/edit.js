@@ -100,7 +100,7 @@ export class ArtEdits {
             pending.delete(started.get(blob));if(blob===file)kept=!!stored.local;return stored.id;
         };
         try{
-            for(;;){
+            while (true) {
                 try{
                     say('Reading the file…');
                     if(!file){

@@ -155,7 +155,8 @@ class FileEdits {
             this.save();
         }
         const type = typeOf(edit.name);
-        for (let asking = choose === true || !this.apps[type]; ; asking = true) {
+        let asking = choose === true || !this.apps[type];
+        while (true) {
             if (asking) {
                 const app = await this.ask(type, window);
                 if (!app) {
@@ -172,6 +173,7 @@ class FileEdits {
                 if (asking) {
                     throw new Error(`That app couldn’t open the file. ${error.message}`);
                 }
+                asking = true;
             }
         }
         this.watch(edit);

@@ -70,7 +70,14 @@ export function zipNames(taken){
     return (folder,title,extension)=>{
         // What Windows refuses in a name; a title already holds nothing that an embed can't.
         const name=title.replace(/[*?"<>]/g,'-');
-        for(let n=1;;n++){const path=`${folder}${name}${n>1?' '+n:''}${extension}`;if(!used.has(path.toLowerCase())){used.add(path.toLowerCase());return path;}}
+        let path = `${folder}${name}${extension}`;
+        let suffix = 2;
+        while (used.has(path.toLowerCase())) {
+            path = `${folder}${name} ${suffix}${extension}`;
+            suffix++;
+        }
+        used.add(path.toLowerCase());
+        return path;
     };
 }
 // Points every embed of concept art at the file that stands for it in the ZIP. `files` maps the one to the other.
