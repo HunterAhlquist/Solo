@@ -31,6 +31,20 @@ import Testing
         let event = try AssistantEvent(ServerSentEvent(type: "tool", data: #"{"id":"c1","tool":"list_boards","text":"Read the boards","done":true,"failed":false}"#))
         #expect(event.type == "tool" && event.id == "c1" && event.tool == "list_boards" && event.done == true)
     }
+
+    @Test func oversizedEventsTripOverflowWithoutEmittingPartialPayloads() {
+        var singleLine = ServerSentEventReader(maxEventBytes: 32)
+        for byte in ("data: " + String(repeating: "x", count: 64) + "\n\n").utf8 {
+            #expect(singleLine.take(byte) == nil)
+        }
+        #expect(singleLine.overflowed)
+
+        var multiLine = ServerSentEventReader(maxEventBytes: 24)
+        for byte in "data: 0123456789abcdef\ndata: 0123456789abcdef\n\n".utf8 {
+            #expect(multiLine.take(byte) == nil)
+        }
+        #expect(multiLine.overflowed)
+    }
 }
 
 @Suite struct AssistantSpeechTests {

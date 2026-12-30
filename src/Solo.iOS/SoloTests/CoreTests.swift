@@ -1562,15 +1562,50 @@ private func symbolExists(_ name: String) -> Bool {
         #expect(stays("http://10.0.0.4:5155/api/a", "http://10.0.0.4:5155/api/b"))
         // A proxy sending plain http on to its secure port is the same server.
         #expect(stays("http://solo.example.com/api/a", "https://solo.example.com/api/a"))
+        #expect(stays("http://solo.example.com:8080/api/a", "https://solo.example.com/api/a"))
+        #expect(stays("http://solo.example.com:8443/api/a", "https://solo.example.com:8443/api/a"))
 
         #expect(!stays("https://solo.example.com/api/a", "https://elsewhere.example/api/a"))
         #expect(!stays("https://solo.example.com/api/a", "https://solo.example.com.elsewhere.example/api/a"))
         #expect(!stays("https://solo.example.com/api/a", "https://solo.example.com:8443/api/a"))
+        #expect(!stays("http://solo.example.com:8080/api/a", "https://solo.example.com:9443/api/a"))
         // Never down from https, though the name is the same.
         #expect(!stays("https://solo.example.com/api/a", "http://solo.example.com/api/a"))
         #expect(!stays("http://10.0.0.4:5155/api/a", "http://10.0.0.4:5156/api/a"))
         #expect(!stays("https://solo.example.com/api/a", "ftp://solo.example.com/a"))
         #expect(!RedirectGuard.staysHome(from: URL(string: "https://solo.example.com"), to: nil))
+    }
+}
+
+@Suite struct APIClientSecurityTests {
+    @Test func urlResolutionStaysOnTheInstanceOriginAndNeverCrashes() throws {
+        let base = try #require(URL(string: "https://solo.example.com"))
+        let api = APIClient(baseURL: base, token: "solo_secret")
+
+        #expect(api.url("api/projects").absoluteString == "https://solo.example.com/api/projects")
+        #expect(api.url("/api/projects?x=1").absoluteString == "https://solo.example.com/api/projects?x=1")
+
+        for malicious in [
+            "https://evil.example/steal",
+            "http://solo.example.com/downgrade",
+            "//evil.example/steal",
+            "///evil.example/steal",
+            "/\\evil.example/steal",
+            "\\evil.example/steal",
+            "javascript:alert(1)",
+            "https://user@solo.example.com/api/projects",
+            "http://[::1",
+        ] {
+            let resolved = api.url(malicious)
+            #expect(resolved.host() == "solo.example.com", "Escaped host for \(malicious): \(resolved)")
+            #expect(resolved.scheme == "https")
+            #expect(resolved.path() == "/__invalid_path__")
+        }
+    }
+
+    @Test func multipartHeadersStripControlCharsAndEscapeQuotes() {
+        #expect(APIClient.sanitizeHeaderParam("photo\"\r\nX-Injected: yes\\end.png") == "photo_X-Injected: yes_end.png")
+        #expect(APIClient.sanitizeHeaderLine("image/png\r\nX-Evil: 1") == "image/pngX-Evil: 1")
     }
 }
 

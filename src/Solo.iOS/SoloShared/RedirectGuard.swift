@@ -18,7 +18,10 @@ nonisolated final class RedirectGuard: NSObject, URLSessionTaskDelegate {
     static func staysHome(from origin: URL?, to destination: URL?) -> Bool {
         guard let origin, let destination, let from = origin.host()?.lowercased(), let to = destination.host()?.lowercased(),
               from == to, let scheme = destination.scheme?.lowercased() else { return false }
-        if scheme == "https", origin.scheme?.lowercased() == "http" { return true }
+        if scheme == "https", origin.scheme?.lowercased() == "http" {
+            let targetPort = port(of: destination)
+            return targetPort == 443 || targetPort == port(of: origin)
+        }
         return scheme == origin.scheme?.lowercased() && port(of: destination) == port(of: origin)
     }
 

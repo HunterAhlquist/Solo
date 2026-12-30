@@ -113,7 +113,49 @@ final class APIClient {
     }
 
     func url(_ path: String) -> URL {
-        URL(string: path.hasPrefix("/") ? String(path.dropFirst()) : path, relativeTo: baseURL)!.absoluteURL
+        if path.hasPrefix("//") || path.hasPrefix("/\\") || path.hasPrefix("\\") {
+            return baseURL.appending(path: "__invalid_path__")
+        }
+        let relative = path.hasPrefix("/") ? String(path.dropFirst()) : path
+        if let candidate = URL(string: relative, relativeTo: baseURL)?.absoluteURL,
+           Self.isSameOrigin(candidate, as: baseURL) {
+            return candidate
+        }
+        return baseURL.appending(path: "__invalid_path__")
+    }
+
+    static func isSameOrigin(_ candidate: URL, as origin: URL) -> Bool {
+        guard candidate.user == nil, candidate.password == nil,
+              let candidateScheme = candidate.scheme?.lowercased(),
+              let originScheme = origin.scheme?.lowercased(),
+              candidateScheme == originScheme,
+              let candidateHost = candidate.host()?.lowercased(),
+              let originHost = origin.host()?.lowercased(),
+              candidateHost == originHost else {
+            return false
+        }
+        let defaultPort = originScheme == "https" ? 443 : 80
+        return (candidate.port ?? defaultPort) == (origin.port ?? defaultPort)
+    }
+
+    static func sanitizeHeaderParam(_ value: String) -> String {
+        var result = ""
+        result.reserveCapacity(value.count)
+        for scalar in value.unicodeScalars {
+            if scalar.value < 0x20 || scalar.value == 0x7F {
+                continue
+            }
+            if scalar == "\"" || scalar == "\\" {
+                result.append("_")
+            } else {
+                result.unicodeScalars.append(scalar)
+            }
+        }
+        return result
+    }
+
+    static func sanitizeHeaderLine(_ value: String) -> String {
+        String(value.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F })
     }
 
     var host: String { baseURL.host() ?? baseURL.absoluteString }
@@ -162,9 +204,12 @@ final class APIClient {
     func uploadFile<T: Decodable & Sendable>(_ path: String, method: String = "POST", field: String = "file", fileName: String,
                                              contentType: String, data file: Data, as type: T.Type = T.self) async throws -> T {
         let boundary = "solo-\(UUID().uuidString)"
+        let safeField = Self.sanitizeHeaderParam(field)
+        let safeFileName = Self.sanitizeHeaderParam(fileName)
+        let safeContentType = Self.sanitizeHeaderLine(contentType)
         var body = Data()
-        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(field)\"; filename=\"\(fileName)\"\r\n".data(using: .utf8)!)
-        body.append("Content-Type: \(contentType)\r\n\r\n".data(using: .utf8)!)
+        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(safeField)\"; filename=\"\(safeFileName)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: \(safeContentType)\r\n\r\n".data(using: .utf8)!)
         body.append(file)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
         return try await upload(method, path, data: body, contentType: "multipart/form-data; boundary=\(boundary)")
@@ -304,6 +349,10 @@ final class APIClient {
         var reader = ServerSentEventReader()
         for try await byte in bytes {
             if let event = reader.take(byte) { continuation.yield(event) }
+            if reader.overflowed {
+                throw APIError(status: 502, title: "Event too large",
+                               detail: "The server sent a stream event exceeding the 4 MB limit.")
+            }
         }
     }
 

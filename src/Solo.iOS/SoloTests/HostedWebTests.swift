@@ -30,4 +30,24 @@ import Testing
         #expect(try origin("http://[::1]:5156") == "http://[::1]:5156")
         #expect(try origin("https://[FE80::1]:443") == "https://[fe80::1]")
     }
+
+    @Test func hostedPathsResolveOnlyInsideTheInstanceOrigin() throws {
+        let instance = try #require(URL(string: "https://solo.example.com/"))
+        #expect(HostedWeb.resolve(path: "/projects/GAME/roadmap", relativeTo: instance)?.absoluteString ==
+            "https://solo.example.com/projects/GAME/roadmap")
+        #expect(HostedWeb.resolve(path: "ext/page", relativeTo: instance)?.absoluteString ==
+            "https://solo.example.com/ext/page")
+
+        for external in [
+            "https://evil.example/page",
+            "http://solo.example.com/page",
+            "//evil.example/page",
+            "/\\evil.example/page",
+            "\\evil.example/page",
+            "javascript:alert(1)",
+            "https://user@solo.example.com/page",
+        ] {
+            #expect(HostedWeb.resolve(path: external, relativeTo: instance) == nil, "Accepted \(external)")
+        }
+    }
 }

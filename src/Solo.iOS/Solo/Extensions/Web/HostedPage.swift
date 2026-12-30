@@ -92,6 +92,19 @@ enum HostedWeb {
         return text
     }
 
+    /// Resolves a hosted page path against the instance, refusing any URL that escapes the instance's origin.
+    static func resolve(path: String, relativeTo instance: URL) -> URL? {
+        if path.hasPrefix("//") || path.hasPrefix("/\\") || path.hasPrefix("\\") {
+            return nil
+        }
+        guard let url = URL(string: path, relativeTo: instance)?.absoluteURL,
+              url.user == nil, url.password == nil,
+              address(of: url) == address(of: instance) else {
+            return nil
+        }
+        return url
+    }
+
     /// What a hosted page said, if it was the instance's own page in the main frame saying it.
     static func notice(_ message: WKScriptMessage, from instance: URL?) -> (type: String, body: [String: Any], data: Data)? {
         guard let instance, message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
@@ -125,7 +138,7 @@ final class HostedPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
     func open(path: String, setup: HostedWeb.Setup, token: String, siteName: String) {
         close()
         let instance = setup.instance
-        guard let url = URL(string: path, relativeTo: instance)?.absoluteURL,
+        guard let url = HostedWeb.resolve(path: path, relativeTo: instance),
               let configuration = HostedWeb.configuration(setup, token: token, listener: self) else {
             problem = "This page's address couldn't be read."
             return
