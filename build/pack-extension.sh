@@ -28,6 +28,12 @@
 # Both halves build from the contract packages, through extensions/nuget.config,
 # so build/pack-contract.sh has to have packed them first.
 #
+# The finished package is then put to the host's own code
+# (tests/Solo.Extension.PackageCheck): the loader has to load it, and its
+# version has to be one the updater can read. One that fails is deleted and the
+# script fails, so no step after this one finds a package that servers would
+# refuse or never be offered.
+#
 # With SOLO_DEVELOPMENT_PACKAGE set to a folder, the package is also laid out
 # there unzipped, for Extensions__DevelopmentDirectories.
 #
@@ -139,6 +145,16 @@ archive="$output/solo-$id-$version.zip"
 rm -f "$archive"
 # -X drops extra file attributes so the same input produces the same bytes.
 (cd "$package" && zip -qrX "$archive" .)
+
+# Whether a server would take this as an update is asked of the code a server
+# runs, not checked here a second time in shell: the rules are the loader's and
+# the updater's, and a copy of them is what goes stale. The package is removed
+# when the answer is no, because an upload step looks for it by name.
+if ! dotnet run --project "$root/tests/Solo.Extension.PackageCheck" -c Release -- "$archive"; then
+    rm -f "$archive"
+    echo "error: $(basename "$archive") was not kept: it is not a package a server would install." >&2
+    exit 1
+fi
 
 if [ -n "${SOLO_DEVELOPMENT_PACKAGE:-}" ]; then
     mkdir -p "$SOLO_DEVELOPMENT_PACKAGE"

@@ -17,8 +17,10 @@ src/Solo.iOS            native SwiftUI client for iPhone, iPad and Mac, with its
                         app, `v*` to the store app; and release-desktop.yml attaches the Mac
                         build to the release as a notarized .dmg
 tests/                  Solo.Data.Tests, Solo.Api.Tests, Solo.Client.Tests, plus the harnesses
-                        (Solo.Api.Testing, Solo.Client.Testing) and the fixture extension;
-                        client-scripts tests the client's JavaScript under Node
+                        (Solo.Api.Testing, Solo.Client.Testing), the fixture extension, and
+                        Solo.Extension.PackageCheck, which build/pack-extension.sh runs on
+                        every package it makes; client-scripts tests the client's JavaScript
+                        under Node
 build/                  packaging and release scripts, each with its `test-*` beside it; the ones
                         that sign and upload the Apple builds are in build/apple/
 docs/                   releases, prereleases, updates and the extension recipe; docs/plans/ holds the
