@@ -29,6 +29,11 @@
          writes and the shape this server reads cannot drift apart silently. -->
     <None Include="../fixtures/release-manifest.json" Link="release-manifest.json"
           CopyToOutputDirectory="PreserveNewest" />
+    <!-- How versions are read and ordered. SemanticVersionParityTests holds
+         SemanticVersion to it, and build/test-release-artifacts.mjs holds the
+         release script's copy of that ordering to the same file. -->
+    <None Include="../fixtures/version-order.json" Link="version-order.json"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
