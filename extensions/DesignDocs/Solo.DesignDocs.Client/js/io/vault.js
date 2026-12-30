@@ -9,6 +9,9 @@ import { pageSize,paint } from '../sketch/render.js';
 import { loadFont } from '../sketch/font.js';
 const encoder=new TextEncoder(),decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
 const imageType=path=>/\.(png|jpe?g|webp|gif)$/i.test(path);
+// Match ImportController so an unsupported note doesn't reject its entire batch.
+const maxPathLength = 1024;
+const maxFolderDepth = 64;
 const metadata=new Set(['__macosx','.ds_store','.appledouble','.spotlight-v100','.trashes','.fseventsd','.temporaryitems','.obsidian','.git','.svn','.hg','thumbs.db','desktop.ini']);
 export function inspectZip(bytes,existing=[]){
     const skipped=[],seen=new Set(),videoFiles=new Set(),missingVideos=new Set();let expanded=0;
@@ -21,6 +24,10 @@ export function inspectZip(bytes,existing=[]){
         if(mediaType(path)==='video'){videoFiles.add(path);return omit('video skipped; video import is not supported yet');}
         if(/\.(canvas|excalidraw)(\.md)?$/i.test(path))return omit('unsupported canvas or Excalidraw content');
         if(!/\.md$/i.test(path)&&!imageType(path))return omit('not a markdown note or supported raster image');
+        if (path.length > maxPathLength) return omit('path exceeds the import length limit');
+        if (/\.md$/i.test(path) && path.split('/').length > maxFolderDepth + 1) {
+            return omit('too many nested folders');
+        }
         if(file.originalSize>(/\.md$/i.test(path)?1048576:25*1024*1024))return omit('file exceeds the import size limit');
         expanded+=file.originalSize;if(expanded>256*1024*1024)throw new Error('Expanded import exceeds 256 MB. Split the vault into smaller zips.');return true;
     }});

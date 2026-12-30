@@ -6,6 +6,28 @@ namespace Solo.DesignDocs.Tests;
 public sealed partial class VaultTests
 {
     [SkippableFact]
+    public async Task Invalid_import_paths_are_rejected_before_any_folders_are_created()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var vault = await Vault();
+        var url = $"{Root}/{vault.Id}/import/notes";
+        var deepest = string.Concat(Enumerable.Repeat("f/", 64)) + "Note.md";
+        var tooLong = string.Concat(Enumerable.Repeat(new string('x', 200) + "/", 6)) + "Note.md";
+        foreach (var path in new[] { "f/" + deepest, tooLong, "Folder/../Note.md", "Folder/ Note.md" })
+        {
+            var notes = new[] { new { path = "Valid/First.md", markdown = "" }, new { path, markdown = "" } };
+            using var response = await _writer.PostAsJsonAsync(url, new { notes });
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+
+        var tree = await _reader.GetJson<TreeDto>($"{Root}/{vault.Id}");
+        Assert.Empty(tree.Folders);
+        Assert.Empty(tree.Notes);
+        using var accepted = await _writer.PostAsJsonAsync(url, new { notes = new[] { new { path = deepest, markdown = "" } } });
+        accepted.EnsureSuccessStatusCode();
+    }
+
+    [SkippableFact]
     public async Task Imported_markdown_is_preserved_as_a_seed_and_folders_are_reused()
     {
         postgres.SkipUnlessDockerAvailable();var v=await Vault();var original="\uFEFF---\r\ntitle: Café\r\n---\r\n# Note\r\n";
