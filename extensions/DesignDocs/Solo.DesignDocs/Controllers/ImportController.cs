@@ -6,7 +6,6 @@ using Microsoft.EntityFrameworkCore;
 using Solo.DesignDocs.Contracts;
 using Solo.DesignDocs.Data;
 using Solo.Extensibility;
-using Solo.Shared;
 
 namespace Solo.DesignDocs.Controllers;
 
@@ -24,7 +23,7 @@ public sealed class ImportController(DesignDocsDbContext db, ISoloQuery query, I
     public async Task<IActionResult> Notes(Guid projectId, Guid vaultId, Batch request, CancellationToken ct)
     {
         var caller = await query.CallerAsync(ct);
-        if (!VaultsController.CanManage(caller) && caller.Role != ProjectRole.ReadWrite)
+        if (!VaultAccess.CanWrite(caller))
         {
             return Forbid();
         }
@@ -54,9 +53,8 @@ public sealed class ImportController(DesignDocsDbContext db, ISoloQuery query, I
         }
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var vault = await db.LockVaultAsync(projectId, vaultId, ct);
-        if (vault is null) return NotFound();
-        if (vault.IsClosed) return Problem(statusCode: 409, title: "Design doc is closed");
+        var (_, error) = await VaultAccess.LockOpenVaultAsync(db, projectId, vaultId, ct);
+        if (error is not null) return error;
 
         var folders = await db.Folders.AsNoTracking().Where(f => f.VaultId == vaultId)
             .ToDictionaryAsync(f => (f.ParentId, f.Name), f => f.Id, ct);
