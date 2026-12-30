@@ -139,10 +139,37 @@ rm -rf "$RELEASES/v1.1.0"
 refuses "the releases cannot be read" "Could not read release" \
     env API_FAILS=1 bash "$gate" v1.0.0 v1.1.0
 
-# No release to compare with is an answer, and the first release has none.
+# No release to compare with is an answer only for the first release, which
+# has no tag before it either.
 passes "the first release" bash "$gate" "" v1.0.0-first
-rm -rf "$RELEASES/v1.0.0"
-passes "a previous tag that was never released" bash "$gate" v1.0.0 v1.1.0
+
+# A tag the gate refused stays in the history with no release, and is then the
+# previous tag of the next one. v1.1.0 is pushed with Roadmap lowered and
+# refused; v1.1.1 is pushed on top without the version having been put back.
+# Measured against v1.1.0 nothing went down, and v1.1.0 has no manifest to say
+# otherwise, so v1.1.1 has to be refused for what is in its way. With v1.1.0
+# deleted it is measured against v1.0.0 again, and refused for the version.
+manifest Roadmap roadmap 1.4.1
+commit "lowered"
+git tag v1.1.0
+refuses "the tag that lowers a version" "below the 1.4.2 that v1.0.0 offers" bash "$gate" v1.0.0 v1.1.0
+commit_empty() { git commit --quiet --allow-empty --message "$1"; }
+commit_empty "something else"
+passes "after a refused tag, on a pull request, which cannot tell" bash "$gate" v1.1.0
+refuses "the tag after a refused tag" "v1.1.0 is the stable tag before v1.1.1, and neither has a release" \
+    bash "$gate" v1.1.0 v1.1.1
+git tag --delete v1.1.0 > /dev/null
+refuses "the same tag once the refused one is deleted" "below the 1.4.2 that v1.0.0 offers" bash "$gate" v1.0.0 v1.1.1
+manifest Roadmap roadmap 1.4.3
+passes "and once the version is raised" bash "$gate" v1.0.0 v1.1.1
+
+# The same when the previous tag has a release with no manifest in it, which is
+# what a release that never finished looks like.
+mv "$RELEASES/v1.0.0/release-manifest.json" "$work/kept.json"
+echo installer > "$RELEASES/v1.0.0/Solo-1.0.0.dmg"
+refuses "a previous release with no manifest" "neither has a release with a release-manifest.json" \
+    bash "$gate" v1.0.0 v1.1.1
+mv "$work/kept.json" "$RELEASES/v1.0.0/release-manifest.json"
 
 # A folder under extensions/ that is not an extension stops the gate, as it
 # stops everything else that lists them: its version could not be checked.
