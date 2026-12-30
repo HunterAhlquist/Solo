@@ -91,6 +91,22 @@ jobs:
             bash build/release-inputs.sh "${PREVIOUS}" >> "$GITHUB_OUTPUT"
           fi
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # A package below the version the previous release published is one no
+      # server would be offered. The release job refuses it when it assembles
+      # the manifest, but that is after the image has been pushed, which would
+      # leave a release half made. Asked here, in the job every other job waits
+      # for, a tag with this fault publishes nothing; and asked on pull
+      # requests, the fault does not reach main to be tagged.
+      - name: Check that no extension's version went down
+        env:
+          PREVIOUS: ${{ steps.diff.outputs.previous }}
+          EXTENSIONS: ${{ steps.diff.outputs.extensions }}
+        run: node build/extension-versions.mjs "$PREVIOUS" "$EXTENSIONS"
+
   build-test:
     needs: changes
     if: >-
@@ -108,7 +124,7 @@ jobs:
           node-version: 24
 
       - name: Check browser input, offline caching, file transfers and release assembly
-        run: node --test build/test-tooltip-input.mjs build/test-offline-cache.mjs build/test-file-transfer.mjs build/test-release-artifacts.mjs
+        run: node --test build/test-tooltip-input.mjs build/test-offline-cache.mjs build/test-file-transfer.mjs build/test-release-artifacts.mjs build/test-extension-versions.mjs
 
       - name: Check release channels, manifest baselines and release gating
         run: |
