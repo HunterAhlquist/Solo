@@ -281,6 +281,7 @@ public sealed class ArtController(
             return NotFound();
         }
 
+        // A retried request must not refresh LeftAt and evict a newer version from history.
         if (version.IsConflict)
         {
             version.IsConflict = false;
@@ -364,6 +365,7 @@ public sealed class ArtController(
 
         var caller = (await query.CallerAsync(ct)).UserId;
         var source = await files.GetAsync(projectId, fileId, ct);
+        // Only the uploader may attach a file; knowing its id alone proves nothing.
         if (source is null || source.UploadedBy != caller)
         {
             return (null, Problem(statusCode: 400, title: "That file was not uploaded"));

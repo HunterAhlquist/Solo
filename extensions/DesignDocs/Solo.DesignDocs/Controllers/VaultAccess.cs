@@ -11,6 +11,10 @@ internal static class VaultAccess
         caller.IsSuperAdmin || caller.IsProjectOwner;
 
     public static bool CanWrite(ExtensionCaller caller) =>
+        caller.IsProjectOwner || caller.Role == ProjectRole.ReadWrite;
+
+    // Note imports intentionally admit super admins (see ImportTests).
+    public static bool CanImport(ExtensionCaller caller) =>
         CanManage(caller) || caller.Role == ProjectRole.ReadWrite;
 
     public static async Task<(Vault? Vault, ActionResult? Error)> LockOpenVaultAsync(

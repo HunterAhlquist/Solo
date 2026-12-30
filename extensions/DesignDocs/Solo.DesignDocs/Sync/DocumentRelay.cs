@@ -141,6 +141,7 @@ public sealed class DocumentRelay(DesignDocsDbContext db, RelayState memory, ISo
             }
             else
             {
+                // Older clients still receive their original replay format.
                 foreach (var row in rows)
                 {
                     await Chunks(reply, "state", row.Seq, row.Data, ct);
