@@ -19,6 +19,29 @@ public sealed partial class VaultTests
         Assert.Equal(HttpStatusCode.Conflict,(await _writer.PostAsJsonAsync(url,new{notes=new[]{new{path="No.md",markdown="No"}}})).StatusCode);
     }
     [SkippableFact]
+    public async Task Import_refuses_a_note_filed_deeper_than_anyone_files_one()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        var vault = await Vault();
+        var url = $"{Root}/{vault.Id}/import/notes";
+        // ImportController.MaximumFolderDepth; the server's assembly is not referenced from here.
+        const int deepest = 32;
+        string Nested(int folders) => string.Concat(Enumerable.Repeat("a/", folders)) + "Note.md";
+
+        var tooDeep = await _writer.PostAsJsonAsync(url, new { notes = new[] { new { path = Nested(deepest + 1), markdown = "Deep" } } });
+        Assert.Equal(HttpStatusCode.BadRequest, tooDeep.StatusCode);
+        var tooLong = await _writer.PostAsJsonAsync(url, new { notes = new[] { new { path = string.Join('/', Enumerable.Repeat(new string('a', 200), 6)) + ".md", markdown = "Long" } } });
+        Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
+        var tree = await _reader.GetJson<TreeDto>($"{Root}/{vault.Id}");
+        Assert.Empty(tree.Folders);
+        Assert.Empty(tree.Notes);
+
+        (await _writer.PostAsJsonAsync(url, new { notes = new[] { new { path = Nested(deepest), markdown = "Deep" } } })).EnsureSuccessStatusCode();
+        tree = await _reader.GetJson<TreeDto>($"{Root}/{vault.Id}");
+        Assert.Equal(deepest, tree.Folders.Count);
+        Assert.Single(tree.Notes);
+    }
+    [SkippableFact]
     public async Task Import_batch_is_atomic_on_a_name_conflict()
     {
         postgres.SkipUnlessDockerAvailable();var v=await Vault();await NewNote(v);
