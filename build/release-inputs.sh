@@ -131,11 +131,18 @@ fi
 # The names are compared without regard to case, since a disk that does not
 # tell Solo-A from solo-a keeps only one of the two. The id and the version are
 # read the way build/pack-extension.sh reads them to name the package (see
-# build/extension-manifest.sh), and their shapes are the loader's own
-# (ExtensionPackageLoader.IdPattern and VersionPattern): what it would refuse
-# is refused here. An id may hold a hyphen and so may a version, which is how
-# two different ids can still make one name: `tool` at `kit-1.0` and
-# `tool-kit` at `1.0`.
+# build/extension-manifest.sh). An id may hold a hyphen and so may a version,
+# which is how two different ids can still make one name: `tool` at `kit-1.0`
+# and `tool-kit` at `1.0`.
+#
+# The two fields also have to be what the loader accepts for them
+# (ExtensionPackageLoader.Validate): its pattern for each, and no ".." in a
+# version. build/test-release-inputs.sh holds these lines to that file. This
+# is those two fields and no more, the two that become a file's name. The rest
+# of what the loader asks of a manifest, and that the id is the manifest's own
+# and not one of an object inside it, is not looked at here: an extension's
+# tests load its package through the loader itself, and the release reads each
+# package's manifest as JSON before it describes it.
 . "$(dirname "${BASH_SOURCE[0]}")/extension-manifest.sh"
 id_shape='^[a-z0-9][a-z0-9-]{0,63}$'
 version_shape='^[A-Za-z0-9][A-Za-z0-9.+-]{0,31}$'
@@ -157,7 +164,7 @@ for name in ${extensions[@]+"${extensions[@]}"}; do
         echo "::error::${manifest} needs an \"id\" of lower-case letters, digits and hyphens; it gives \"${id}\"." >&2
         exit 1
     fi
-    if ! [[ "$version" =~ $version_shape ]]; then
+    if ! [[ "$version" =~ $version_shape ]] || [[ "$version" == *..* ]]; then
         echo "::error::${manifest} needs a \"version\" the loader accepts; it gives \"${version}\"." >&2
         exit 1
     fi

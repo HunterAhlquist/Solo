@@ -149,7 +149,7 @@ for wrong in 'Roadmap' 'road map' '' '-roadmap'; do
     manifest extensions/Roadmap/Solo.Roadmap/extension.json "$wrong"
     refuses "the id \"$wrong\"" "extensions/Roadmap/Solo.Roadmap/extension.json"
 done
-for wrong in '' '-1.0' '1.0 beta' '1.0/2'; do
+for wrong in '' '-1.0' '1.0 beta' '1.0/2' '1..0' '1.0..' 'a123456789b123456789c123456789d12'; do
     manifest extensions/Roadmap/Solo.Roadmap/extension.json roadmap "$wrong"
     refuses "the version \"$wrong\"" "extensions/Roadmap/Solo.Roadmap/extension.json"
 done
@@ -165,6 +165,32 @@ refuses "a manifest with two versions" "extensions/Roadmap/Solo.Roadmap/extensio
 # Read with the case minded: "ID" is not the id.
 echo '{ "ID": "roadmap", "version": "1.0.0" }' > extensions/Roadmap/Solo.Roadmap/extension.json
 refuses "a manifest whose id is spelled ID" "extensions/Roadmap/Solo.Roadmap/extension.json"
+
+# The longest id and version the loader takes are taken, and one character more is not.
+manifest extensions/Roadmap/Solo.Roadmap/extension.json \
+    a123456789b123456789c123456789d123456789e123456789f123456789g123 a123456789b123456789c123456789d1
+test "$(bash "$script" --all v1.0.0 2>/dev/null)" = "$everything"
+manifest extensions/Roadmap/Solo.Roadmap/extension.json \
+    a123456789b123456789c123456789d123456789e123456789f123456789g1234
+refuses "an id of 65 characters" "extensions/Roadmap/Solo.Roadmap/extension.json"
+
+# Those rules are the loader's, written a second time. If the loader's change,
+# this is where it shows: the script is held to the lines of the loader.
+loader="$root/src/Solo.Extensions/ExtensionPackageLoader.cs"
+for shape in '[a-z0-9][a-z0-9-]{0,63}' '[A-Za-z0-9][A-Za-z0-9.+-]{0,31}'; do
+    if ! grep -qF "@\"\\A${shape}\\z\"" "$loader"; then
+        echo "The loader no longer has the pattern ${shape}; build/release-inputs.sh has to follow it." >&2
+        exit 1
+    fi
+    if ! grep -qF "'^${shape}\$'" "$script"; then
+        echo "build/release-inputs.sh no longer has the loader's pattern ${shape}." >&2
+        exit 1
+    fi
+done
+if ! grep -qF 'manifest.Version.Contains("..", StringComparison.Ordinal)' "$loader"; then
+    echo "The loader no longer refuses \"..\" in a version as it did; build/release-inputs.sh has to follow it." >&2
+    exit 1
+fi
 
 # Two ids, one package name: a hyphen may be the id's or the version's. And a
 # name that differs only in case is one name to a disk that does not mind case.

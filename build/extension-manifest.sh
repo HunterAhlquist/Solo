@@ -10,11 +10,18 @@
 #
 # The shell has no JSON parser, and this is not one. It is strict instead: the
 # field has to be written once in the whole file, with a string for its value,
-# and anything else is an error. With one "id" in the file, every reader finds
-# the same one, the loader's JSON parser included; with two, which of them a
+# and anything else is an error. With two "id"s in a file, which of them a
 # reader takes depends on the reader, and that is how the check and the package
-# come to disagree. It is all done in the shell, with no command whose failure
-# could pass for a manifest without the field.
+# come to disagree; with one, the scripts all take that one. It is all done in
+# the shell, with no command whose failure could pass for a manifest without
+# the field.
+#
+# What it cannot tell is where in the file the field is. An "id" written once,
+# inside an object of the manifest, is read here as the manifest's id, and the
+# loader, which parses the file, finds the manifest has none. That package does
+# not get as far as a release: the extension's tests load it through the loader,
+# and build/release-manifest.mjs parses the manifest in each package before it
+# describes it.
 #
 # Prints the value. Fails, with the reason on stderr, when the file cannot be
 # read or the field is not there exactly once as a string. Assign it on a line

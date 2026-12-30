@@ -11,7 +11,7 @@ import test from 'node:test';
 
 const root = path.resolve(import.meta.dirname, '..');
 const { buildFeed } = await import(path.join(root, 'build/updater-feed.mjs'));
-const { merge, describeExtensions, extensionIds, retire } = await import(path.join(root, 'build/release-manifest.mjs'));
+const { merge, describeExtensions, extensionIds, retire, idShape, versionShape } = await import(path.join(root, 'build/release-manifest.mjs'));
 
 const BASE = 'https://github.com/owner/repo/releases/download/v1.18.0/';
 
@@ -239,6 +239,8 @@ test('an extension that left the repository leaves the manifest, and only that o
     await source('NoId', JSON.stringify({ version: '1.0.0' }));
     await source('Cut', '{ "id": "cu');
     await assert.rejects(extensionIds({ sources, names: '["AI","NoId"]' }), /no id/);
+    await source('Shouted', JSON.stringify({ id: 'Shouted', version: '1.0.0' }));
+    await assert.rejects(extensionIds({ sources, names: '["AI","Shouted"]' }), /no id the loader accepts/);
     await assert.rejects(extensionIds({ sources, names: '["AI","Cut"]' }));
     // Two folders, one id: one package would stand in for both.
     await source('Copy', JSON.stringify({ id: 'roadmap', version: '2.0.0' }));
@@ -293,6 +295,20 @@ test('an extension entry is read out of the package it describes', async () => {
     assert.match(entry.sha512, /^[A-Za-z0-9+/]+=*$/);
 });
 
+test('the id and version rules are the loader\'s', async () => {
+    // Written a second time in build/release-manifest.mjs. If the loader's change, this is
+    // where it shows.
+    const loader = await fs.readFile(path.join(root, 'src/Solo.Extensions/ExtensionPackageLoader.cs'), 'utf8');
+    const pattern = name => {
+        const found = loader.match(new RegExp(String.raw`\[GeneratedRegex\(@"\\A(.+)\\z"\)\]\s+private static partial Regex ${name}\(\);`));
+        assert.ok(found, `The loader has no ${name} of the shape expected`);
+        return `^${found[1]}$`;
+    };
+    assert.equal(idShape.source, pattern('IdPattern'));
+    assert.equal(versionShape.source, pattern('VersionPattern'));
+    assert.ok(loader.includes('manifest.Version.Contains("..", StringComparison.Ordinal)'), 'The loader no longer refuses ".." in a version as it did');
+});
+
 test('a package is the one its name says, and a release holds one of an extension', async () => {
     const dir = await scratch();
     const pack = async (name, manifest) => {
@@ -320,6 +336,23 @@ test('a package is the one its name says, and a release holds one of an extensio
     await assert.rejects(describe(['solo-none-1.0.0.zip']), /an id and a version/);
     await pack('solo-half-.zip', { id: 'half', version: '' });
     await assert.rejects(describe(['solo-half-.zip']), /an id and a version/);
+    // The id of an object inside is not the manifest's: read as JSON, it has none.
+    await pack('solo-inner-1.0.0.zip', { nav: [{ id: 'inner' }], version: '1.0.0' });
+    await assert.rejects(describe(['solo-inner-1.0.0.zip']), /an id and a version/);
+    // Named as its manifest says, and still nothing a server would load: every rule the loader
+    // has for the two fields.
+    const unloadable = [
+        ['Roadmap', '1.0.0'], ['-roadmap', '1.0.0'], ['road_map', '1.0.0'], ['a'.repeat(65), '1.0.0'],
+        ['roadmap', '1..0'], ['roadmap', '-1.0'], ['roadmap', '1.0_0'], ['roadmap', '1'.repeat(33)],
+        [7, '1.0.0'], ['roadmap', 1],
+    ];
+    for (const [id, version] of unloadable) {
+        const name = `solo-${id}-${version}.zip`;
+        await pack(name, { id, version });
+        await assert.rejects(describe([name]), /the loader accepts/, `${id} ${version} was described`);
+    }
+    await pack(`solo-${'a'.repeat(64)}-${'1'.repeat(32)}.zip`, { id: 'a'.repeat(64), version: '1'.repeat(32) });
+    assert.equal((await describe([`solo-${'a'.repeat(64)}-${'1'.repeat(32)}.zip`])).length, 1);
 
     // An agent's preview has its word after the version, and then every package has it.
     await pack('solo-roadmap-1.9.0-lumen.zip', { id: 'roadmap', version: '1.9.0' });
