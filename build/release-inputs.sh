@@ -9,7 +9,8 @@
 # The extensions are found, not listed: every folder under extensions/ is one,
 # its manifest is Solo.<Name>/extension.json, and its inputs follow from its
 # name. A new extension needs no change here or in the workflow. A folder
-# without that manifest is refused, not passed over.
+# without that manifest is refused, not passed over, and so are two folders
+# whose manifests give the same id.
 #
 # Usage: build/release-inputs.sh [--all] [<previous-tag>]
 #
@@ -133,6 +134,44 @@ if [ "${#without_manifest[@]}" -gt 0 ]; then
     for name in "${without_manifest[@]}"; do
         echo "::error::extensions/${name}/ has no Solo.${name}/extension.json. Every folder under extensions/ has to be an extension with its manifest there; without it the extension would be neither tested nor packaged." >&2
     done
+    exit 1
+fi
+
+# A package is named for its manifest's id, solo-<id>-<version>.zip, and the
+# release's manifest keeps one entry for an id. Two folders with one id would
+# each build a package, and one would take the other's place in the release
+# with nothing to show for it. So an id belongs to one folder, and the run
+# stops here, on the pull request, when it does not.
+#
+# The id is read line by line in the shell, with no command whose failure
+# could be taken for a manifest without one. The pattern is the loader's own
+# (ExtensionPackageLoader.IdPattern): an id it would refuse is refused here.
+id_field='"id"[[:space:]]*:[[:space:]]*"([^"]*)"'
+id_shape='^[a-z0-9][a-z0-9-]{0,63}$'
+ids=()
+clash=false
+for name in ${extensions[@]+"${extensions[@]}"}; do
+    manifest="extensions/$name/Solo.$name/extension.json"
+    id=""
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [[ "$line" =~ $id_field ]]; then
+            id="${BASH_REMATCH[1]}"
+            break
+        fi
+    done < "$manifest"
+    if ! [[ "$id" =~ $id_shape ]]; then
+        echo "::error::${manifest} needs an \"id\" of lower-case letters, digits and hyphens; it gives \"${id}\"." >&2
+        exit 1
+    fi
+    for (( at = 0; at < ${#ids[@]}; at++ )); do
+        if [ "${ids[$at]}" = "$id" ]; then
+            echo "::error::extensions/${extensions[$at]}/ and extensions/${name}/ both have the id \"${id}\". Their packages would have one name, and one would replace the other in a release." >&2
+            clash=true
+        fi
+    done
+    ids+=("$id")
+done
+if [ "$clash" = true ]; then
     exit 1
 fi
 

@@ -68,7 +68,9 @@ found rather than listed: every folder under `extensions/` is one, with its
 manifest at `Solo.<Name>/extension.json`, so a new extension is diffed, tested,
 packed and attached with no change to the workflow. A folder there without that
 manifest fails the run. Passed over, the extension would be neither tested nor
-packaged, and the release would carry its previous package forward.
+packaged, and the release would carry its previous package forward. Two folders
+whose manifests give the same id fail it too: a package is named for its id, so
+one would replace the other in the release.
 
 `Directory.Packages.props` holds the version of every package the product is
 built with, so changing it rebuilds all three kinds of component. The packages
