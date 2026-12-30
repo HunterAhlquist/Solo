@@ -2,6 +2,7 @@
 // published, asked before anything is built.
 //
 //   node build/extension-versions.mjs <previous tag> '<extensions>'
+//       [--baseline <manifest> --tag <tag> --rebuilt '<extensions>']
 //
 // <previous tag> is the release a tag is measured against, as ci.yml works it
 // out; empty when there is none. <extensions> is the `extensions` list
@@ -15,18 +16,29 @@
 // pushed: the release would be half made, with a registry holding a version
 // that no release describes. This is the same question asked in the first job,
 // the one every other job waits for, so that a release with this fault never
-// starts. It runs on pull requests too, which is the earliest it can be said.
+// starts.
 //
-// The previous versions are read from the manifests at the previous tag, by
-// id and not by folder, so a folder that was renamed is still the same
-// extension. An extension the previous release did not have has nothing to be
-// below. The same version as before is not a fault and is not mentioned here:
-// the release says so in a notice when it replaces the entry (see `progress`
-// in build/release-manifest.mjs).
+// It is asked of two things, because one of them is not there on every run:
+//
+//   * the manifests at the previous tag, on every run. That needs nothing but
+//     the checkout, so it is what a pull request gets, and it is the earliest
+//     the fault can be said. They are matched by id and not by folder, so a
+//     folder that was renamed is still the same extension.
+//   * with --baseline, the manifest the release would be merged over: the file
+//     build/release-baseline.sh finds, which is the one the release job will
+//     find. This is the release job's own comparison (`progress` in
+//     build/release-manifest.mjs), made with the same function over the same
+//     file and the same extensions, the ones --rebuilt names. A tag gets both.
+//     The first is only as good as the tag agreeing with what was published
+//     from it; the second cannot pass what the release job would then refuse.
+//
+// An extension the previous release did not have has nothing to be below. The
+// same version as before is not a fault and is not mentioned here: the release
+// says so in a notice when it replaces the entry.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { isNewer, readVersion } from './release-manifest.mjs';
+import { isNewer, progress, readVersion } from './release-manifest.mjs';
 
 const manifestPath = /^extensions\/([^/]+)\/Solo\.\1\/extension\.json$/;
 
@@ -65,25 +77,35 @@ export function versionsAt(tag, cwd) {
     return found;
 }
 
-// The faults, in words for the run's log. Empty when no version went down.
-export async function wentDown({ previous, names, cwd }) {
+function folders(names) {
     let list;
     try {
         list = JSON.parse(names);
     } catch {
-        throw new Error(`The extensions are not a JSON list: ${names}`.replace(/\.$/, ''));
+        throw new Error(`The extensions are not a JSON list: ${names}`);
     }
-    if (!Array.isArray(list) || list.length === 0
-        || !list.every(name => typeof name === 'string' && /^[A-Za-z0-9._-]+$/.test(name))) {
-        throw new Error(`The extensions have to be a list of one or more folders: ${names}`);
+    if (!Array.isArray(list) || !list.every(name => typeof name === 'string' && /^[A-Za-z0-9._-]+$/.test(name))) {
+        throw new Error(`The extensions have to be a list of folders: ${names}`);
     }
+    return list;
+}
+
+async function current(name, cwd) {
+    const file = path.join(cwd, 'extensions', name, `Solo.${name}`, 'extension.json');
+    const { id, version } = JSON.parse(await fs.readFile(file, 'utf8'));
+    return { id, version };
+}
+
+// The faults, in words for the run's log. Empty when no version went down.
+export async function wentDown({ previous, names, cwd }) {
+    const list = folders(names);
+    if (list.length === 0) throw new Error(`The extensions have to be a list of one or more folders: ${names}`);
     if (!previous) return [];
 
     const before = versionsAt(previous, cwd);
     const faults = [];
     for (const name of list) {
-        const file = path.join(cwd, 'extensions', name, `Solo.${name}`, 'extension.json');
-        const { id, version } = JSON.parse(await fs.readFile(file, 'utf8'));
+        const { id, version } = await current(name, cwd);
         if (readVersion(version) === null) {
             faults.push(`extensions/${name} is at version ${JSON.stringify(version)}, which no server can read to offer it`);
             continue;
@@ -96,17 +118,58 @@ export async function wentDown({ previous, names, cwd }) {
     return faults;
 }
 
+// The same, against the manifest a release would be merged over. `rebuilt` is
+// the folders this release packages, which may be none: an entry that is only
+// carried forward is not compared with itself. Each is asked on its own, so
+// that every fault is reported and not only the first `progress` throws at.
+export async function belowManifest({ baseline, tag, rebuilt, cwd }) {
+    const manifest = JSON.parse(await fs.readFile(baseline, 'utf8'));
+    const faults = [];
+    for (const name of folders(rebuilt)) {
+        const entry = await current(name, cwd);
+        try {
+            progress(manifest, [entry], tag);
+        } catch {
+            // Its own words are for a package that has been made. This is
+            // before that, so the same fault is put as what to change.
+            const before = manifest.extensions.find(old => old.id === entry.id);
+            faults.push(`extensions/${name} (${entry.id}) is at ${entry.version}, below the ${before.version} that ${before.release} offers in the manifest ${tag} is merged over. No server that has it would be offered this, so raise the version in its extension.json`);
+        }
+    }
+    return faults;
+}
+
+function options(rest) {
+    const known = ['--baseline', '--tag', '--rebuilt'];
+    const found = {};
+    for (let i = 0; i < rest.length; i += 2) {
+        if (!known.includes(rest[i]) || rest[i + 1] === undefined) {
+            throw new Error(`Usage: extension-versions.mjs <previous tag> '<extensions>' [--baseline <manifest> --tag <tag> --rebuilt '<extensions>']`);
+        }
+        found[rest[i].slice(2)] = rest[i + 1];
+    }
+    const given = known.filter(name => found[name.slice(2)] !== undefined).length;
+    if (given !== 0 && given !== known.length) {
+        throw new Error('--baseline, --tag and --rebuilt go together: the manifest, the tag being released, and the extensions it rebuilds');
+    }
+    return given === 0 ? null : found;
+}
+
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
-    const [previous = '', names = ''] = process.argv.slice(2);
+    const [previous = '', names = '', ...rest] = process.argv.slice(2);
     try {
-        const faults = await wentDown({ previous, names, cwd: process.cwd() });
+        const release = options(rest);
+        const cwd = process.cwd();
+        const faults = await wentDown({ previous, names, cwd });
+        if (release) faults.push(...await belowManifest({ ...release, cwd }));
         for (const fault of faults) console.error(`::error::${fault}.`);
         if (faults.length > 0) process.exit(1);
         console.log(previous
             ? `No extension's version is below what ${previous} published.`
             : 'No previous release, so no version to be below.');
+        if (release) console.log(`Nor is any that ${release.tag} rebuilds below the manifest it is merged over.`);
     } catch (error) {
-        console.error(`::error::${error.message}.`);
+        console.error(`::error::${error.message.replace(/\.$/, '')}.`);
         process.exit(1);
     }
 }

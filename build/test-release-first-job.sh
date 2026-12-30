@@ -9,7 +9,9 @@
 #
 #   * the version check is a step of that job, not of one that runs after the
 #     image has been pushed (which is where the same question is asked a
-#     second time, when the manifest is assembled);
+#     second time, when the manifest is assembled), and so is the step that
+#     fetches the manifest a tag is checked against, with the check handed
+#     what it found;
 #   * every other job needs that job, so none starts beside it;
 #   * a job that runs under always(), failure() or !cancelled() names that
 #     job's result. Those functions drop the implicit "everything I need
@@ -25,6 +27,7 @@ workflow="$root/.github/workflows/ci.yml"
 
 first=changes
 step="Check that no extension's version went down"
+fetch="Find the manifest this release would replace"
 
 # What the lint needs to know of a workflow, one fact a line:
 #   job <name> | needs <job> <text> | if <job> <text> | step <job> <name>
@@ -68,7 +71,7 @@ facts() {
 # Prints what is wrong with the workflow at $1; nothing when nothing is.
 lint() {
     local all kind job text
-    local jobs=() needing=() guarded=() has_step=false
+    local jobs=() needing=() guarded=() has_step=false has_fetch=false
     all=$(facts "$1")
 
     while read -r kind job text; do
@@ -83,6 +86,13 @@ lint() {
                     else
                         echo "'$step' is a step of the $job job. It has to be in $first, which runs before anything is published."
                     fi
+                fi
+                if [ "$job" = "$first" ] && [ "$text" = "$fetch" ]; then
+                    # It has to come first: the check reads what it wrote.
+                    if $has_step; then
+                        echo "'$fetch' comes after '$step', which is the step that reads what it finds."
+                    fi
+                    has_fetch=true
                 fi ;;
             if)
                 case "$text" in
@@ -105,6 +115,14 @@ lint() {
     esac
     if ! $has_step; then
         echo "The $first job has no step named '$step'."
+    fi
+    if ! $has_fetch; then
+        echo "The $first job has no step named '$fetch', so a tag is not compared with the manifest its release replaces."
+    fi
+    # That the manifest is fetched is no use unless the check is given it.
+    if ! grep -qF -- '--baseline "$REPLACED"' "$1" \
+        || ! grep -qxF '          REPLACED: ${{ steps.replaced.outputs.path }}' "$1"; then
+        echo "The manifest '$fetch' finds is not handed to the check as --baseline."
     fi
     for job in "${jobs[@]}"; do
         [ "$job" != "$first" ] || continue
@@ -149,6 +167,14 @@ notices() {
 notices "the version check taken out of the first job" \
     "has no step named" \
     "s/^      - name: Check that no extension's version went down\$/      - name: Something else/"
+
+notices "a tag no longer compared with the manifest it replaces" \
+    "has no step named '$fetch'" \
+    "s/^      - name: Find the manifest this release would replace\$/      - name: Something else/"
+
+notices "the manifest fetched and then not used" \
+    "is not handed to the check as --baseline" \
+    's/^            args+=(--baseline "\$REPLACED" /            args+=(/'
 
 notices "a job that does not wait for the first job" \
     "does not need $first" \
