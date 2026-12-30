@@ -174,24 +174,31 @@ nonisolated struct LoopbackRequestBuffer {
 /// redeems nothing.
 nonisolated final class LoopbackListener: @unchecked Sendable {
     static let maxRequestBytes = 16_384
-    private static let requestTimeout: TimeInterval = 5
+    static let defaultRequestTimeout: TimeInterval = 5
 
     private let listener: NWListener
+    private let requestTimeout: TimeInterval
     private let queue = DispatchQueue(label: "solo.signin.loopback")
     private var waiter: CheckedContinuation<URL?, Error>?
     private var result: Result<URL?, Error>?
 
     private(set) var port: UInt16 = 0
 
-    private init(listener: NWListener) {
+    private init(listener: NWListener, requestTimeout: TimeInterval) {
         self.listener = listener
+        self.requestTimeout = requestTimeout
     }
 
-    static func start() async throws -> LoopbackListener {
+    /// `requestTimeout` is how long a connection has to send its whole
+    /// request before it is dropped. It is a parameter for the tests' sake:
+    /// one that sends a request in two pieces is about the pieces, and on a
+    /// machine that stalls for longer than the five seconds a browser gets,
+    /// the connection was gone before the first piece was written.
+    static func start(requestTimeout: TimeInterval = defaultRequestTimeout) async throws -> LoopbackListener {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
         parameters.acceptLocalOnly = true
-        let instance = LoopbackListener(listener: try NWListener(using: parameters))
+        let instance = LoopbackListener(listener: try NWListener(using: parameters), requestTimeout: requestTimeout)
         try await instance.listen()
         return instance
     }
@@ -268,8 +275,9 @@ nonisolated final class LoopbackListener: @unchecked Sendable {
 
     private func accept(_ connection: NWConnection) {
         connection.start(queue: queue)
+        let requestTimeout = requestTimeout
         let timeout = Task {
-            try? await Task.sleep(for: .seconds(Self.requestTimeout))
+            try? await Task.sleep(for: .seconds(requestTimeout))
             if !Task.isCancelled {
                 connection.cancel()
             }

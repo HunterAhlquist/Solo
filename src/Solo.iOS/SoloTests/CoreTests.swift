@@ -1691,7 +1691,11 @@ private func symbolExists(_ name: String) -> Bool {
     }
 
     @Test func listenerAcceptsCallbackSplitAcrossTcpWrites() async throws {
-        let listener = try await LoopbackListener.start()
+        // Far longer than the test can take. With the five seconds a browser
+        // gets, a runner that stalled for longer between the connection and
+        // the first write had the listener drop the connection, and the
+        // second write then failed as not connected.
+        let listener = try await LoopbackListener.start(requestTimeout: 600)
         defer { listener.stop() }
         let port = listener.port
 
