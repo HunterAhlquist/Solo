@@ -43,6 +43,7 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
         .ToList();
 
     private static readonly string[] Personal = ["email", "avatarUrl", "authorAvatarUrl", "isSuperAdmin"];
+    private static readonly string[] Called = ["displayName", "authorDisplayName"];
 
     public sealed record Result(string Text, string Label, bool Failed = false, DataContent? Picture = null);
 
@@ -172,6 +173,14 @@ public sealed class AssistantTools(McpToolCatalog catalog, SoloRestClient rest)
                 foreach (var known in Personal)
                 {
                     item.Remove(known);
+                }
+
+                foreach (var known in Called)
+                {
+                    if (item[known] is JsonValue called && McpToolCatalog.NameOf(called.ToString()) is null)
+                    {
+                        item[known] = null;
+                    }
                 }
 
                 foreach (var (_, value) in item)

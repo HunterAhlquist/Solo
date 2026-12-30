@@ -39,7 +39,7 @@ public sealed partial class AssistantContext(ISoloQuery query, McpToolCatalog ca
         string question, string? page, bool forgotten, ExtensionCaller caller, AssistantScope scope, SerialLinks links, CancellationToken ct)
     {
         var about = new StringBuilder();
-        about.Append("<context>\nAsked by ").Append(caller.DisplayName ?? "a member who has no name in Solo")
+        about.Append("<context>\nAsked by ").Append(McpToolCatalog.NameOf(caller.DisplayName) ?? "a member who has no name in Solo")
             .Append(" on ").Append(DateTime.UtcNow.ToString("dddd, yyyy-MM-dd")).Append(" (UTC).\n");
         if (forgotten)
         {

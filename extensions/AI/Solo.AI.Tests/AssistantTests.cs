@@ -217,6 +217,38 @@ public sealed class AssistantTests(PostgresFixture postgres) : IAsyncLifetime
         Assert.All(new[] { "@example.com", "\\u0040example.com", "avatarUrl", "authorAvatarUrl", "isSuperAdmin" }, known => Assert.DoesNotContain(known, sent, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>Of those whose sign-in gives no name, or gives the address as one.</summary>
+    [SkippableFact]
+    public async Task An_address_doesnt_stand_in_for_a_name_that_isnt_there()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        await SetUpAsync();
+        var task = await _admin.PostJson<TaskDto>($"/api/boards/{_board.Id}/tasks", new { name = "Dragon model" });
+        var people = new List<(HttpClient Browser, Guid Id)>();
+        foreach (var (who, name) in new[] { ("nameless", ""), ("addressed", "addressed@example.com") })
+        {
+            await _admin.PostJson<ProjectMemberDto>($"/api/projects/{_project.Id}/members", new { email = $"{who}@example.com", role = "ReadWrite" });
+            var signedIn = _factory!.As(who, $"{who}@example.com", name);
+            var id = (await signedIn.GetJson<UserDto>("/api/users/me")).Id;
+            await signedIn.PostJson<CommentDto>($"/api/tasks/{task.Id}/comments", new { body = "Mine" });
+            people.Add((await BrowserAsync(signedIn), id));
+        }
+
+        await _admin.PutJson<TaskDto>($"/api/tasks/{task.Id}/assignees", new { userIds = people.Select(p => p.Id) });
+        foreach (var (browser, _) in people)
+        {
+            await AcceptAsync(browser);
+            _model.Calls("get_me", new { }).Calls("list_members", new { projectId = _project.Id })
+                .Calls("get_project_overview", new { projectId = _project.Id }).Says("You two.");
+            await AskAsync(browser, "Who has what?", page: "/projects/RED/boards/SP?task=1");
+
+            var sent = _model.Asked[^1]["messages"]!.ToJsonString();
+            Assert.Contains("Asked by a member who has no name in Solo", sent);
+            Assert.All(people, p => Assert.Contains($"a member without a name (userId {p.Id})", sent));
+            Assert.DoesNotContain("example.com", sent, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     /// <summary>An instance that had the Assistant before there was a notice.</summary>
     [SkippableFact]
     public async Task One_set_up_before_there_was_a_notice_gets_a_key_of_its_own_for_it()

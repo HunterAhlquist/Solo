@@ -154,6 +154,9 @@ import Testing
     var asked: [(UUID?, String, String?)] = []
     var askedUnder: [String?] = []
     var acceptsSlowly = false
+    /// It is answered with what there was when it was asked.
+    var answersLate = false
+    private(set) var answeringLate: CheckedContinuation<Void, Never>?
     private(set) var accepting: CheckedContinuation<Void, Never>?
     var steered: [String] = []
     var steeredTo: [UUID?] = []
@@ -169,9 +172,12 @@ import Testing
 
     func assistantStatus() async throws -> AssistantStatus {
         if unreachable { throw URLError(.notConnectedToInternet) }
-        return AssistantStatus(available: available, notice: notice)
+        let status = AssistantStatus(available: available, notice: notice)
+        if answersLate { await withCheckedContinuation { answeringLate = $0 } }
+        return status
     }
     func assistantAccept(_ notice: String) async throws {
+        if unreachable { throw URLError(.notConnectedToInternet) }
         guard notice == self.notice?.id else { throw APIError(status: 409, title: "The notice changed") }
         accepted.append(notice)
         if acceptsSlowly { await withCheckedContinuation { accepting = $0 } }
@@ -256,9 +262,13 @@ import Testing
 
         // It was changed while it was being read: that one is shown, and nothing has been accepted.
         instance.notice?.id = "two"
-        await chat.accept()
+        let read = chat.notice!
+        await chat.accept(read)
         #expect(chat.isDue && chat.notice?.id == "two" && chat.noticeProblem != nil && instance.accepted.isEmpty)
-        await chat.accept()
+        // Pressed before the new one took its place, it isn't a yes to that one.
+        await chat.accept(read)
+        #expect(chat.isDue && instance.accepted.isEmpty)
+        await chat.accept(chat.notice!)
         #expect(!chat.isDue && chat.noticeProblem == nil && instance.accepted == ["two"])
         #expect(chat.greeting != nil && chat.draft == "What next?")
     }
@@ -308,12 +318,38 @@ import Testing
         instance.notice = AssistantNotice(id: "one", title: "Before you ask", points: ["An AI."], reminder: "Small.", accepted: false)
         instance.acceptsSlowly = true
         await chat.load(installed: true)
-        let accepting = Task { await chat.accept() }
+        let accepting = Task { await chat.accept(chat.notice!) }
         await until { instance.accepting != nil }
         instance.notice = AssistantNotice(id: "two", title: "Before you ask", points: ["An AI."], reminder: "Another's.", accepted: false)
         await chat.load(installed: true)
         instance.accepting?.resume()
         await accepting.value
+        #expect(chat.isDue && chat.notice?.id == "two")
+    }
+
+    @Test func whatWentWrongWithOneNoticeIsNotSaidOfTheNext() async {
+        instance.notice = AssistantNotice(id: "one", title: "Before you ask", points: ["An AI."], reminder: "Small.", accepted: false)
+        await chat.load(installed: true)
+        instance.unreachable = true
+        await chat.accept(chat.notice!)
+        #expect(chat.noticeProblem != nil)
+        instance.unreachable = false
+        instance.notice?.id = "two"
+        await chat.load(installed: true)
+        #expect(chat.isDue && chat.noticeProblem == nil)
+    }
+
+    /// Asked before the change and answered after it.
+    @Test func whatWasAskedFirstAndIsAnsweredLastChangesNothing() async {
+        instance.notice = AssistantNotice(id: "one", title: "Before you ask", points: ["An AI."], reminder: "Small.", accepted: true)
+        instance.answersLate = true
+        let late = Task { await chat.load(installed: true) }
+        await until { instance.answeringLate != nil }
+        instance.answersLate = false
+        instance.notice = AssistantNotice(id: "two", title: "Before you ask", points: ["An AI."], reminder: "Another's.", accepted: false)
+        await chat.load(installed: true)
+        instance.answeringLate?.resume()
+        await late.value
         #expect(chat.isDue && chat.notice?.id == "two")
     }
 

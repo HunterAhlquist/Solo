@@ -193,6 +193,11 @@ extension APIClient: AssistantServing {}
     /// The earlier one that was last chosen to be opened.
     @ObservationIgnored private var recalling: UUID?
     @ObservationIgnored private var asking: Task<Void, Never>?
+    /// How often the instance was asked what it has, and which of those the answer in hand is to.
+    @ObservationIgnored private var loads = 0
+    @ObservationIgnored private var loaded = 0
+    /// The notice that the problem is with, if it is with one. That it was changed is true of every later one too.
+    @ObservationIgnored private var unsaved: String?
 
     // Of the answer being given.
     @ObservationIgnored private var hearing: Task<(End, String?), Never>?
@@ -213,9 +218,14 @@ extension APIClient: AssistantServing {}
     }
 
     func load(installed: Bool) async {
+        loads += 1
+        let load = loads
         // One that can't be asked just now is as it was.
         if installed {
             if let status = try? await server.assistantStatus() {
+                // Asked before one that has been answered already.
+                guard load > loaded else { return }
+                loaded = load
                 available = status.available
                 // Asked just before it was accepted, it can be answered just after.
                 let accepted = latest?.accepted == true && latest?.id == status.notice?.id
@@ -224,6 +234,7 @@ extension APIClient: AssistantServing {}
                 if !busy { takeNotice() }
             }
         } else {
+            loaded = load
             available = false
         }
         if !available { putAway() }
@@ -231,6 +242,7 @@ extension APIClient: AssistantServing {}
 
     private func takeNotice() {
         notice = latest
+        if !isDue || (unsaved != nil && unsaved != notice?.id) { (noticeProblem, unsaved) = (nil, nil) }
         guard isDue else { return }
         // What is to be done about it is said by the notice. The greeting waits until it may be answered.
         (refusal, greeting) = (nil, nil)
@@ -241,9 +253,10 @@ extension APIClient: AssistantServing {}
     /// The notice is still to be accepted, and nothing can be asked until it is.
     var isDue: Bool { notice?.accepted == false }
 
-    func accept() async {
-        guard let shown = notice, isDue, !accepting else { return }
-        (accepting, noticeProblem) = (true, nil)
+    /// `shown` is the one that was read. Another may have taken its place since the button was pressed.
+    func accept(_ shown: AssistantNotice) async {
+        guard isDue, notice?.id == shown.id, !accepting else { return }
+        (accepting, noticeProblem, unsaved) = (true, nil, nil)
         defer { accepting = false }
         do {
             try await server.assistantAccept(shown.id)
@@ -255,7 +268,7 @@ extension APIClient: AssistantServing {}
             noticeProblem = error.localizedDescription
             await load(installed: true)
         } catch {
-            noticeProblem = "That couldn't be saved. Try again in a moment."
+            (noticeProblem, unsaved) = ("That couldn't be saved. Try again in a moment.", shown.id)
         }
         if let noticeProblem, isDue { AccessibilityNotification.Announcement(noticeProblem).post() }
         if !isDue, isOpen, !busy, !remembering, turns.isEmpty { await greet() }
@@ -538,7 +551,12 @@ extension APIClient: AssistantServing {}
                     (conversation, answering, taken) = (event.conversationId, event.messageId, true)
                     if let reminder = event.reminder {
                         // Another model of the same provider's may answer now, which nobody had to accept.
-                        if latest?.id == notice?.id { latest?.reminder = reminder }
+                        if latest?.id == notice?.id, latest?.reminder != reminder {
+                            // From the answer itself, so it is newer than whatever is still being asked.
+                            loads += 1
+                            loaded = loads
+                            latest?.reminder = reminder
+                        }
                         notice?.reminder = reminder
                     }
                     // What was added before there was anything to add it to.

@@ -131,6 +131,40 @@ public sealed class AssistantChatTests : ComponentTestBase
         Assert.Empty(chat.FindAll(".assistant__reminder"));
     }
 
+    [Fact]
+    public async Task What_went_wrong_with_one_notice_is_not_said_of_the_next()
+    {
+        _api.Notice = Due;
+        _api.Accepting = new TaskCompletionSource();
+        var chat = Render<AssistantEntry>();
+        await AcceptAsync(chat);
+        await chat.InvokeAsync(() => _api.Accepting.SetException(new HttpRequestException("Offline")));
+        await chat.WaitForAssertionAsync(() => Assert.Single(chat.FindAll(".assistant__notice [role=alert]")), Time);
+        _api.Notice = Due with { Id = "two" };
+        await _api.SaveSettingsAsync(chat);
+        await chat.WaitForAssertionAsync(() => Assert.Empty(chat.FindAll(".assistant__notice [role=alert]")), Time);
+        Assert.Single(chat.FindAll(".assistant__notice"));
+    }
+
+    /// <summary>Asked before the change and answered after it.</summary>
+    [Fact]
+    public async Task What_was_asked_first_and_is_answered_last_changes_nothing()
+    {
+        _api.Notice = Due with { Accepted = true };
+        var chat = Render<AssistantEntry>();
+        var late = _api.Late = new TaskCompletionSource();
+        await _api.SaveSettingsAsync(chat);
+        _api.Late = null;
+        _api.Notice = Due with { Id = "two", Points = ["Sent to OpenAI."] };
+        await _api.SaveSettingsAsync(chat);
+        await chat.WaitForAssertionAsync(() => Assert.Contains("OpenAI", chat.Find(".assistant__notice").TextContent), Time);
+
+        late.SetResult();
+        await chat.InvokeAsync(() => { });
+        await Task.Delay(100);
+        Assert.Contains("OpenAI", chat.Find(".assistant__notice").TextContent);
+    }
+
     /// <summary>It was accepted on another device, but this page still says that somebody else answers.</summary>
     [Fact]
     public async Task A_question_under_an_old_notice_comes_back_with_the_new_one()
@@ -480,6 +514,8 @@ public sealed class AssistantChatTests : ComponentTestBase
         public AssistantNoticeDto? Notice { get; set; }
         public List<string> Accepted { get; } = [];
         public TaskCompletionSource? Accepting { get; set; }
+        /// <summary>What the next status waits for. It is that of when it was asked.</summary>
+        public TaskCompletionSource? Late { get; set; }
         public List<string?> AskedUnder { get; } = [];
         public bool TooLate { get; set; }
         public SoloApiException? Refusal { get; set; }
@@ -530,7 +566,13 @@ public sealed class AssistantChatTests : ComponentTestBase
                 await Opening.Task;
             }
 
-            return (T)Answer(path);
+            var answer = (T)Answer(path);
+            if (answer is AssistantStatusDto && Late is not null)
+            {
+                await Late.Task;
+            }
+
+            return answer;
         }
 
         private object Answer(string path) =>
