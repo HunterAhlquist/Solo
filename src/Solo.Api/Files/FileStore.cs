@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Globalization;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Options;
-using Solo.Api.Controllers;
+using Solo.Api.Services;
 using Solo.Shared.Dtos;
 
 namespace Solo.Api.Files;
@@ -541,7 +541,7 @@ public sealed class FileStore(IOptions<FileStorageOptions> options, ILogger<File
     {
         foreach (var type in new[] { "image/png", "image/jpeg", "image/webp" })
         {
-            if (ImagesController.LooksLike(type, head))
+            if (ImageUploads.Matches(type, head))
             {
                 return type;
             }

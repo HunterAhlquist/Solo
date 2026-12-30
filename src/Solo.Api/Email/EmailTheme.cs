@@ -13,7 +13,7 @@ public sealed record EmailBrand(string Name, ThemeDto Theme);
 /// digits: a translucent theme color is blended over the surface it sits on,
 /// and anything else a theme may hold (a named color, <c>rgba()</c>) falls back.
 /// </remarks>
-public sealed record EmailPalette(
+public sealed partial record EmailPalette(
     string Page, string Surface, string Border, string Header, string HeaderText,
     string Text, string Muted, string Rule, string Accent, string AccentText, string Danger)
 {
@@ -56,7 +56,7 @@ public sealed record EmailPalette(
     /// <summary>#rgb, #rrggbb or #rrggbbaa as #rrggbb; alpha is blended over <paramref name="over"/>, or dropped without one.</summary>
     private static string? Hex(string? color, string? over)
     {
-        if (color is null || !Regex.IsMatch(color, "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"))
+        if (color is null || !HexColorPattern().IsMatch(color))
         {
             return null;
         }
@@ -82,10 +82,13 @@ public sealed record EmailPalette(
         var c = Channels(hex[1..]).Select(v => v / 255.0).Select(v => v <= 0.03928 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4)).ToArray();
         return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     }
+
+    [GeneratedRegex("^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex HexColorPattern();
 }
 
 /// <summary>The theme's fonts and corner radius, made safe to put in a style attribute.</summary>
-public sealed record EmailType(string Body, string Heading, int Radius)
+public sealed partial record EmailType(string Body, string Heading, int Radius)
 {
     // Theme fonts ship as files the mail app can't load, so the stacks end in
     // something every device has.
@@ -103,7 +106,7 @@ public sealed record EmailType(string Body, string Heading, int Radius)
     {
         var names = families?
             .Select(f => f.Trim())
-            .Where(f => Regex.IsMatch(f, "^[A-Za-z0-9 _.-]{1,60}$"))
+            .Where(f => FontNamePattern().IsMatch(f))
             .ToList();
         if (names is not { Count: > 0 })
         {
@@ -111,13 +114,16 @@ public sealed record EmailType(string Body, string Heading, int Radius)
         }
 
         var generic = names.Contains("monospace") ? MonoFallback : SansFallback;
-        return string.Join(",", names.Where(n => n is not ("monospace" or "sans-serif" or "serif")).Select(n => n.Contains(' ') ? $"'{n}'" : n)) +
-               "," + generic;
+        var custom = names
+            .Where(n => n is not ("monospace" or "sans-serif" or "serif"))
+            .Select(n => n.Contains(' ') ? $"'{n}'" : n)
+            .ToList();
+        return custom.Count == 0 ? generic : string.Join(",", custom) + "," + generic;
     }
 
     private static int RadiusOf(string? value)
     {
-        var match = value is null ? null : Regex.Match(value, @"^(\d+(?:\.\d+)?)(px|rem|em)$");
+        var match = value is null ? null : RadiusPattern().Match(value);
         if (match is not { Success: true })
         {
             return 8;
@@ -126,4 +132,10 @@ public sealed record EmailType(string Body, string Heading, int Radius)
         var size = double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
         return (int)Math.Round(Math.Min(match.Groups[2].Value == "px" ? size : size * 16, 16));
     }
+
+    [GeneratedRegex("^[A-Za-z0-9 _.-]{1,60}$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex FontNamePattern();
+
+    [GeneratedRegex(@"^(\d+(?:\.\d+)?)(px|rem|em)$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex RadiusPattern();
 }

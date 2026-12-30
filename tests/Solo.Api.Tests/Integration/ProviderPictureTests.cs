@@ -100,23 +100,31 @@ public sealed class ProviderPictureTests(PostgresFixture postgres) : IAsyncLifet
         Assert.Equal(HttpStatusCode.NotFound, (await anon.GetAsync($"/api/users/{_userId}/avatar")).StatusCode);
     }
 
-    /// <summary>
-    /// A picture on another host is a plain address, kept as the ID token's would be:
-    /// the token goes to the provider and nowhere else.
-    /// </summary>
-    [SkippableFact]
-    public async Task The_token_is_not_sent_to_a_picture_on_another_host()
+    [SkippableTheory]
+    [InlineData("https://pictures.example.net/admin.png")]
+    [InlineData("https://login.example.com:8443/admin.png")]
+    public async Task A_picture_on_another_origin_is_fetched_without_the_token(string picture)
     {
         postgres.SkipUnlessDockerAvailable();
-        _provider.Picture = "https://pictures.example.net/admin.png";
+        _provider.Picture = picture;
 
         Assert.Equal(HttpStatusCode.OK, (await Import()).StatusCode);
         Assert.Equal(_provider.Picture, (await _admin.GetJson<UserDto>("/api/users/me")).AvatarUrl);
 
         using var anon = _factory.CreateClient();
         Assert.Equal(HttpStatusCode.OK, (await anon.GetAsync($"/api/users/{_userId}/avatar")).StatusCode);
-        Assert.DoesNotContain(_provider.Requests, r => r.Host == "pictures.example.net" && r.Bearer is not null);
-        Assert.Contains(_provider.Requests, r => r.Host == "pictures.example.net");
+        Assert.Null(Assert.Single(_provider.Requests, r => r.Path == "/admin.png").Bearer);
+    }
+
+    [SkippableFact]
+    public async Task Oversized_userinfo_is_unavailable()
+    {
+        postgres.SkipUnlessDockerAvailable();
+        _provider.Subject = new string('a', 256 * 1024);
+
+        using var response = await Import();
+        var result = await response.Content.ReadFromJsonAsync<ProviderPictureResult>(TestClients.Json);
+        Assert.Equal("unavailable", result!.Outcome);
     }
 
     /// <summary>
@@ -149,7 +157,6 @@ public sealed class ProviderPictureTests(PostgresFixture postgres) : IAsyncLifet
         Assert.False(await db.ImageAssets.AnyAsync(a => a.Id == keptId));
     }
 
-    /// <summary>UserInfo for some other account is not this person's picture (OIDC Core 5.3.2).</summary>
     /// <summary>
     /// A picture the provider won't hand over is a 200 that says so — the provider's status
     /// and error code — which is what a person looking at the sign-in's network log needs.
@@ -191,7 +198,7 @@ public sealed class ProviderPictureTests(PostgresFixture postgres) : IAsyncLifet
         Assert.Null((await _admin.GetJson<UserDto>("/api/users/me")).AvatarUrl);
     }
 
-    private sealed record Seen(string Host, string Path, string? Bearer);
+    private sealed record Seen(string Path, string? Bearer);
 
     private sealed class Provider
     {
@@ -212,7 +219,7 @@ public sealed class ProviderPictureTests(PostgresFixture postgres) : IAsyncLifet
         {
             var uri = request.RequestUri!;
             var bearer = request.Headers.Authorization?.Scheme == "Bearer" ? request.Headers.Authorization.Parameter : null;
-            provider.Requests.Add(new Seen(uri.Host, uri.AbsolutePath, bearer));
+            provider.Requests.Add(new Seen(uri.AbsolutePath, bearer));
 
             if (uri.AbsoluteUri == UserInfo)
             {
@@ -230,7 +237,7 @@ public sealed class ProviderPictureTests(PostgresFixture postgres) : IAsyncLifet
                 });
             }
 
-            if (uri.Host == "login.example.com" && bearer != GoodToken)
+            if (uri.Authority == "login.example.com" && bearer != GoodToken)
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
             }

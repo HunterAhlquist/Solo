@@ -23,11 +23,11 @@ public sealed class ImagesController(SoloDbContext db, CurrentUserAccessor curre
     /// <summary>1 MB — these are icons, not photos.</summary>
     private const long MaxBytes = 1024 * 1024;
 
-    private static readonly Dictionary<string, string> AllowedContentTypes = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> AllowedContentTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["image/png"] = ".png",
-        ["image/jpeg"] = ".jpg",
-        ["image/svg+xml"] = ".svg",
+        "image/png",
+        "image/jpeg",
+        "image/svg+xml",
     };
 
     [HttpPost]
@@ -43,49 +43,25 @@ public sealed class ImagesController(SoloDbContext db, CurrentUserAccessor curre
                 detail: "Uploading an image needs write access to a project.");
         }
 
-        if (file is null || file.Length == 0)
+        var upload = await ImageUploads.ReadAsync(
+            file,
+            MaxBytes,
+            $"Images must be {MaxBytes / 1024} KB or smaller.",
+            AllowedContentTypes,
+            "Only PNG, JPG and SVG images are allowed.",
+            ct);
+        if (upload.Bytes is null)
         {
             return Problem(
                 statusCode: StatusCodes.Status400BadRequest,
-                title: "No file",
-                detail: "Attach an image file in the 'file' field.");
-        }
-
-        if (file.Length > MaxBytes)
-        {
-            return Problem(
-                statusCode: StatusCodes.Status400BadRequest,
-                title: "Too large",
-                detail: $"Images must be {MaxBytes / 1024} KB or smaller.");
-        }
-
-        if (!AllowedContentTypes.ContainsKey(file.ContentType))
-        {
-            return Problem(
-                statusCode: StatusCodes.Status400BadRequest,
-                title: "Unsupported type",
-                detail: "Only PNG, JPG and SVG images are allowed.");
-        }
-
-        using var buffer = new MemoryStream();
-        await file.CopyToAsync(buffer, ct);
-        var bytes = buffer.ToArray();
-
-        // The declared content type is the uploader's word for it, and it is
-        // what every later response echoes back. Check the bytes agree, so a
-        // file cannot be stored under a type it isn't.
-        if (!LooksLike(file.ContentType, bytes))
-        {
-            return Problem(
-                statusCode: StatusCodes.Status400BadRequest,
-                title: "Not an image",
-                detail: "The file contents don't match the declared image type.");
+                title: upload.ErrorTitle,
+                detail: upload.ErrorDetail);
         }
 
         var image = new ImageAsset
         {
-            ContentType = file.ContentType,
-            Data = bytes,
+            ContentType = upload.ContentType!,
+            Data = upload.Bytes,
         };
         db.ImageAssets.Add(image);
         await db.SaveChangesAsync(ct);
@@ -122,43 +98,5 @@ public sealed class ImagesController(SoloDbContext db, CurrentUserAccessor curre
         var user = currentUser.User!;
         return currentUser.IsSuperAdmin || await db.ProjectMembers.AsNoTracking()
             .AnyAsync(m => m.UserId == user.Id && (m.IsOwner || m.Role == ProjectRole.ReadWrite), ct);
-    }
-
-    /// <summary>
-    /// Cheap sniff that the bytes are the type they claim. PNG and JPEG have
-    /// fixed signatures; SVG is XML, so require it to open like one.
-    /// </summary>
-    internal static bool LooksLike(string contentType, ReadOnlySpan<byte> bytes) =>
-        contentType.ToLowerInvariant() switch
-        {
-            "image/png" => bytes.StartsWith(PngSignature),
-            "image/jpeg" => bytes.StartsWith(JpegSignature),
-            // A RIFF container whose form is WEBP. Not an icon type; the backgrounds take it.
-            "image/webp" => bytes.Length >= 12 && bytes.StartsWith("RIFF"u8) && bytes[8..12].SequenceEqual("WEBP"u8),
-            "image/svg+xml" => IsXml(bytes),
-            _ => false,
-        };
-
-    private static ReadOnlySpan<byte> PngSignature => [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A];
-
-    private static ReadOnlySpan<byte> JpegSignature => [0xFF, 0xD8, 0xFF];
-
-    private static ReadOnlySpan<byte> Utf8Bom => [0xEF, 0xBB, 0xBF];
-
-    private static bool IsXml(ReadOnlySpan<byte> bytes)
-    {
-        // Skip a UTF-8 BOM and any leading whitespace before the first tag.
-        if (bytes.StartsWith(Utf8Bom))
-        {
-            bytes = bytes[3..];
-        }
-
-        var start = 0;
-        while (start < bytes.Length && char.IsWhiteSpace((char)bytes[start]))
-        {
-            start++;
-        }
-
-        return start < bytes.Length && bytes[start] == (byte)'<';
     }
 }

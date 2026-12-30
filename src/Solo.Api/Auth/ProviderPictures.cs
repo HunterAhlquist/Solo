@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Solo.Api.Controllers;
+using Solo.Api.Services;
 using Solo.Data;
 using Solo.Data.Entities;
 
@@ -49,6 +50,8 @@ public sealed class ProviderPictures(
     /// image's id behind this prefix. Every client reads the column only as
     /// "has a picture" and loads <c>api/users/{id}/avatar</c>, which serves it.
     /// </summary>
+    private const int MaxUserInfoBytes = 256 * 1024;
+
     public const string StoredPrefix = "image:";
 
     public enum Outcome { Updated, Unchanged, Refused, Unavailable }
@@ -102,13 +105,23 @@ public sealed class ProviderPictures(
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, userInfo);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-            using var response = await client.SendAsync(request, ct);
+            // ResponseHeadersRead ends HttpClient's timeout before the first body byte.
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(client.Timeout);
+            ct = timeout.Token;
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!response.IsSuccessStatusCode)
             {
                 return new(Outcome.Refused, $"userinfo answered {(int)response.StatusCode}{await AvatarBytes.ErrorCodeAsync(response, ct)}");
             }
 
-            using var claims = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+            var bytes = await BoundedHttpContent.ReadBytesAsync(response.Content, MaxUserInfoBytes, ct);
+            if (bytes is null)
+            {
+                return new(Outcome.Unavailable, "userinfo response was too large");
+            }
+
+            using var claims = JsonDocument.Parse(bytes);
             var root = claims.RootElement;
             if (root.ValueKind != JsonValueKind.Object ||
                 !root.TryGetProperty("sub", out var sub) || sub.ValueKind != JsonValueKind.String ||
@@ -152,7 +165,8 @@ public sealed class ProviderPictures(
             return new(Outcome.Updated, "userinfo has no picture now: the kept one was removed");
         }
 
-        if (!string.Equals(pictureUri.Host, userInfo.Host, StringComparison.OrdinalIgnoreCase))
+        if (pictureUri.Port != userInfo.Port ||
+            !string.Equals(pictureUri.IdnHost, userInfo.IdnHost, StringComparison.OrdinalIgnoreCase))
         {
             // A public address, which the avatar proxy fetches as it does the ID token's.
             if (user.AvatarUrl == picture)
@@ -233,12 +247,13 @@ public static class AvatarBytes
     {
         try
         {
-            if (response.Content.Headers.ContentLength > 16 * 1024)
+            var bytes = await BoundedHttpContent.ReadBytesAsync(response.Content, 16 * 1024, ct);
+            if (bytes is null || bytes.Length == 0)
             {
                 return "";
             }
 
-            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            using var body = JsonDocument.Parse(bytes);
             var error = body.RootElement.ValueKind == JsonValueKind.Object && body.RootElement.TryGetProperty("error", out var e) ? e : default;
             var code = error.ValueKind switch
             {
@@ -248,7 +263,7 @@ public static class AvatarBytes
             };
             return code is { Length: > 0 and <= 100 } ? $" {code}" : "";
         }
-        catch (Exception e) when (e is JsonException or HttpRequestException or IOException or TaskCanceledException)
+        catch (Exception e) when (e is JsonException or HttpRequestException or IOException or OperationCanceledException)
         {
             return "";
         }
@@ -266,6 +281,10 @@ public static class AvatarBytes
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
             }
 
+            // ResponseHeadersRead ends HttpClient's timeout before the first body byte.
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(client.Timeout);
+            ct = timeout.Token;
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!response.IsSuccessStatusCode)
             {
@@ -278,30 +297,25 @@ public static class AvatarBytes
                 return (null, $"not a raster picture ({contentType ?? "no type"})");
             }
 
-            if (response.Content.Headers.ContentLength > MaxBytes)
+            var bytes = await BoundedHttpContent.ReadBytesAsync(response.Content, MaxBytes, ct);
+            if (bytes is null)
             {
                 return (null, "larger than 2 MB");
             }
 
-            // Read through a bounded buffer rather than ReadAsByteArrayAsync: an
-            // oversized (or endless) body would otherwise be held in memory.
-            await using var stream = await response.Content.ReadAsStreamAsync(ct);
-            using var buffer = new MemoryStream();
-            var chunk = new byte[16 * 1024];
-            int read;
-            while ((read = await stream.ReadAsync(chunk, ct)) > 0)
+            if (bytes.Length == 0)
             {
-                if (buffer.Length + read > MaxBytes)
-                {
-                    return (null, "larger than 2 MB");
-                }
-
-                buffer.Write(chunk, 0, read);
+                return (null, "empty");
             }
 
-            return buffer.Length == 0 ? (null, "empty") : (new Picture(buffer.ToArray(), contentType), null);
+            if (!ImageUploads.Matches(contentType, bytes))
+            {
+                return (null, $"bytes don't match {contentType}");
+            }
+
+            return (new Picture(bytes, contentType), null);
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException)
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException)
         {
             return (null, $"couldn't be fetched: {e.GetType().Name}");
         }
