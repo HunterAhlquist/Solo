@@ -28,8 +28,7 @@ public sealed partial class ApiClient(HttpClient http, InstanceConnection instan
     // cannot end up on a path that authenticates differently from the app it is
     // running inside.
 
-    Uri ISoloClientApi.Resolve(string relativePath) =>
-        new(http.BaseAddress!, relativePath.TrimStart('/'));
+    Uri ISoloClientApi.Resolve(string relativePath) => instance.Resolve(relativePath);
 
     Uri ISoloClientApi.ResolveExternal(string relativePath) => instance.ResolveExternal(relativePath);
 

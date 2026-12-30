@@ -9,6 +9,28 @@ namespace Solo.Client.Tests;
 
 public sealed class OfflineCacheTests:ComponentTestBase
 {
+    [Fact]
+    public async Task Signing_out_during_the_offline_check_discards_the_previous_accounts_response()
+    {
+        var locked = false;
+        JSInterop.Setup<OfflineCache.CachedResponse?>("solo.offline.get", _ => true)
+            .SetResult(new(Convert.ToBase64String("private"u8), "text/plain"));
+        JSInterop.Setup<long>("solo.offline.epoch", _ => locked).SetResult(1);
+        JSInterop.Setup<bool>("solo.offline.isOffline", _ =>
+        {
+            locked = true;
+            return true;
+        }).SetResult(true);
+        using var http = new HttpClient(new OfflineCacheHandler(new(JSInterop.JSRuntime))
+        {
+            InnerHandler = new Handler(_ => throw new HttpRequestException()),
+        }) { BaseAddress = new("https://solo.test") };
+
+        using var response = await http.GetAsync("api/projects");
+        Assert.True(locked);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+    }
+
     [Theory][InlineData(401)][InlineData(403)]
     public async Task Explicit_access_denial_never_uses_cached_private_content(int code)
     {
