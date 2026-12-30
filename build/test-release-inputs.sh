@@ -127,6 +127,23 @@ refuses "a folder that is no extension" "extensions/NotOne/"
 rm extensions/AI/Solo.AI/extension.json
 refuses "a manifest deleted in the working tree" "extensions/AI/"
 
+# What a file inside an extension is called does not matter. git writes a name
+# with other than ASCII in it, or a quote, a backslash or a tab, in quotes
+# with escapes, and the extension still has to be read from that line. Only
+# the odd files are tracked in Odd, so every line of it is such a line.
+touch_file "extensions/AI/Solo.AI/wwwroot/café ☕.png"
+touch_file 'extensions/AI/Solo.AI/wwwroot/a "quoted" name.txt'
+touch_file "extensions/Odd/Solo.Odd/tab"$'\t'"and\\backslash.txt"
+touch_file "extensions/Odd/Solo.Odd/日本語.md"
+git add -A
+touch_file extensions/Odd/Solo.Odd/extension.json
+git commit -qm "files with unusual names"
+two='"AI","Roadmap"'
+three='"AI","Odd","Roadmap"'
+test "$(bash "$script" --all v1.0.0 2>/dev/null)" = "${everything//$two/$three}"
+git reset -q --hard v1.0.0
+git clean -qfdx
+
 # What git does not track is not a folder of the repository: build output an
 # extension left behind when it was removed changes nothing.
 mkdir -p extensions/Gone/Solo.Gone/bin
@@ -138,7 +155,7 @@ rm -rf extensions/Gone
 # extensions in it.
 real_git=$(command -v git)
 stubs=$(mktemp -d)
-printf '#!/bin/sh\nif [ "$1" = ls-files ]; then echo AI; exit 1; fi\nexec "%s" "$@"\n' "$real_git" > "$stubs/git"
+printf '#!/bin/sh\nfor word; do if [ "$word" = ls-files ]; then echo extensions/AI/x; exit 1; fi; done\nexec "%s" "$@"\n' "$real_git" > "$stubs/git"
 chmod +x "$stubs/git"
 if PATH="$stubs:$PATH" bash "$script" --all v1.0.0 >/dev/null 2>&1; then
     echo "Went on although git could not list the files." >&2
