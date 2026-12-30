@@ -18,18 +18,24 @@ const { presentAuthSheet } = require('./main/auth-sheet');
 const { openAboutWindow, registerAboutIpc } = require('./main/about');
 const { FileEdits } = require('./main/edit-files');
 const { registerUpdater, checkForUpdates } = require('./main/updater');
+const { createBackdropController } = require('./main/backdrop');
 
 let settings = null;
 let fileEdits = null;
 let settingsWindow = null;
-// undefined until a window first wants it, null once it is known not to work.
-let liquidGlass;
 
-// Every open instance window and what it is showing, least recently focused
-// first: focusing a window moves it to the end, so the last entry is the
-// "current" window an instance can be opened into.
-//   BrowserWindow → { instance, pageTitle, themeSource, reconnectPending }
+// Least recently focused first; the last entry is the current window.
 const windows = new Map();
+
+const {
+    createWindowBackdrop,
+    attachWindowBackdrop,
+    sendBackgroundAlpha,
+} = createBackdropController({
+    isMac: process.platform === 'darwin',
+    getSettings: () => settings,
+    getWindows: () => windows.keys(),
+});
 
 // Long enough that the first window is up and painted before the update check
 // touches the network: a dialog over a half-drawn app reads as a fault.
@@ -470,49 +476,7 @@ async function clearLocalStorage(instance) {
 
 const isMac = process.platform === 'darwin';
 
-function nativeEffectsEnabled() {
-    return isMac && settings?.nativeEffects !== false &&
-        process.env.SOLO_DISABLE_LIQUID_GLASS !== '1';
-}
-
-// The native package is darwin-only while Solo also installs and packages on
-// Windows and Linux, so it is an optional dependency and never loaded there.
-// macOS uses it when possible and falls back to Electron's AppKit vibrancy
-// when this optional native layer is unavailable.
-function glassModule() {
-    if (liquidGlass === undefined) {
-        liquidGlass = loadLiquidGlass();
-    }
-    return liquidGlass;
-}
-
-function loadLiquidGlass() {
-    if (!isMac) {
-        return null;
-    }
-
-    try {
-        const imported = require('electron-liquid-glass');
-        const candidate = imported.default ?? imported;
-        if (typeof candidate.addView !== 'function' ||
-            (typeof candidate.isGlassSupported === 'function' && !candidate.isGlassSupported())) {
-            console.warn('Solo Liquid Glass is unavailable on this version of macOS; using Electron vibrancy.');
-            return null;
-        }
-
-        return candidate;
-    } catch (err) {
-        // A missing, mismatched, or unsigned optional native binary should not
-        // cost the app its translucent desktop treatment.
-        console.error('Solo Liquid Glass could not be loaded; using Electron vibrancy.', err);
-        return null;
-    }
-}
-
-// Electron's current defaults already, spelled out so a future default change
-// — or a stray webPreferences edit — can't quietly hand a renderer Node.
-// The renderer runs a Blazor app that renders other people's markdown; it has
-// no business reaching past the context bridge in preload/.
+// Explicit defaults prevent future Electron changes from silently granting Node access.
 const HARDENED_WEB_PREFERENCES = {
     contextIsolation: true,
     nodeIntegration: false,
@@ -523,73 +487,8 @@ const HARDENED_WEB_PREFERENCES = {
     webviewTag: false,
 };
 
-// The client's own app bar height (MudBlazor's --mud-appbar-height, 5em against
-// the theme's 0.875rem base). The window controls are drawn inside it, so both
-// sides have to agree on the number: see the "Desktop shell chrome" block in
-// Solo.Client/wwwroot/css/app.css.
+// Matches --mud-appbar-height (5em at 0.875rem base) in Solo.Client/wwwroot/css/app.css.
 const TITLE_BAR_HEIGHT = 70;
-
-function createWindowBackdrop(opaqueBackgroundColor, extraGlassArgs = []) {
-    const useGlassBackdrop = nativeEffectsEnabled();
-    const windowGlass = useGlassBackdrop ? glassModule() : null;
-    const useLiquidGlass = windowGlass !== null;
-    const useVibrancyFallback = useGlassBackdrop && !useLiquidGlass;
-    return {
-        useGlassBackdrop,
-        windowGlass,
-        useLiquidGlass,
-        useVibrancyFallback,
-        windowOptions: {
-            backgroundColor: useGlassBackdrop ? '#00000000' : opaqueBackgroundColor,
-            transparent: useGlassBackdrop,
-            ...(useVibrancyFallback ? { vibrancy: 'under-window', visualEffectState: 'active' } : {}),
-        },
-        additionalArguments: useGlassBackdrop
-            ? ['--solo-glass-backdrop', ...extraGlassArgs]
-            : undefined,
-    };
-}
-
-function attachWindowBackdrop(win, backdrop, { label = '', clearLiquidGlassOnFailure = false } = {}) {
-    const prefix = label ? `Solo ${label}` : 'Solo';
-    if (backdrop.useGlassBackdrop) {
-        win.setWindowButtonVisibility(true);
-    }
-
-    if (backdrop.useLiquidGlass) {
-        // The package adds one native NSGlassEffectView beneath Chromium. The
-        // renderer class makes only the intended CSS surfaces translucent;
-        // Blazor never needs access to the native module.
-        win.webContents.once('did-finish-load', () => {
-            if (win.isDestroyed()) {
-                return;
-            }
-            try {
-                const viewId = backdrop.windowGlass.addView(win.getNativeWindowHandle());
-                if (viewId < 0) {
-                    throw new Error('the native add-on returned no view');
-                }
-                win.webContents.send('window:glass-backdrop', true);
-                console.log(`${prefix} Liquid Glass enabled (view ${viewId}).`);
-            } catch (err) {
-                if (clearLiquidGlassOnFailure) {
-                    liquidGlass = null;
-                }
-                console.error(`${prefix} Liquid Glass could not be applied; using Electron vibrancy.`, err);
-                try {
-                    win.setVibrancy('under-window');
-                    win.webContents.send('window:glass-backdrop', true);
-                    console.log(`${prefix} glass fallback enabled (Electron vibrancy).`);
-                } catch (fallbackError) {
-                    win.webContents.send('window:glass-backdrop', false);
-                    console.error(`${prefix} could not apply its glass fallback; using opaque renderer surfaces.`, fallbackError);
-                }
-            }
-        });
-    } else if (backdrop.useVibrancyFallback) {
-        console.log(`${prefix} glass fallback enabled (Electron vibrancy).`);
-    }
-}
 
 function createInstanceWindow(instance) {
     // Both glass arguments are passed at boot so the first paint is already
@@ -942,23 +841,7 @@ function openSettingsWindow() {
     settingsWindow.loadFile(path.join(__dirname, 'settings', 'settings.html'));
 }
 
-// How much of the theme's page background the instance windows paint over
-// their glass — every one of them, since the setting is the app's and not an
-// instance's. The renderer only uses it while it has the glass backdrop, so
-// there is nothing to guard here when native effects are off.
-function sendBackgroundAlpha(alpha) {
-    for (const win of windows.keys()) {
-        if (!win.webContents.isDestroyed()) {
-            win.webContents.send('window:glass-background-alpha', alpha);
-        }
-    }
-}
-
-// Asks an address for its anonymous bootstrap config, which is both the test
-// of whether it is a Solo instance and where its display name comes from.
-// This runs in the main process: the settings page is a file:// renderer, so a
-// cross-origin fetch from there would need the very CORS headers this shell
-// exists to avoid.
+// Runs in main because settings is a file:// renderer without CORS headers.
 async function fetchInstanceConfig(url) {
     try {
         const response = await net.fetch(`${url}/api/config/auth`, {
