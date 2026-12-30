@@ -13,6 +13,7 @@
                   Class="mb-3" />
     <MudTextField T="string" @bind-Value="_alias" Label="Alias" Variant="Variant.Outlined" Margin="Margin.Dense"
                   Immediate="false" MaxLength="Aliases.MaxLength" OnBlur="@SaveAsync" OnKeyDown="@OnKeyDown"
+                  spellcheck="false"
                   HelperText="Stands in for the id in links and serial numbers — capital letters and digits, max 8."
                   Class="mb-3" />
     <IconImagePicker Icon="@_icon" IconChanged="@OnIconChanged" ImageId="@_imageId" ImageIdChanged="@OnImageChanged" />

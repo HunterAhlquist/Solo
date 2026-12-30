@@ -8,7 +8,7 @@
                       Immediate="true" AutoFocus="true" MaxLength="FieldLimits.EntityName" Class="mb-3"
                       OnKeyUp="@OnKeyUp" />
         <MudTextField @bind-Value="_alias" Label="Alias" Variant="Variant.Outlined" Margin="Margin.Dense"
-                      Immediate="true" MaxLength="Aliases.MaxLength" Class="mb-3"
+                      Immediate="true" MaxLength="Aliases.MaxLength" Class="mb-3" spellcheck="false"
                       HelperText="Stands in for the id in links and serial numbers — capital letters and digits, max 8."
                       Error="@(!AliasEmpty && !AliasValid)"
                       ErrorText="@Aliases.PatternError"
