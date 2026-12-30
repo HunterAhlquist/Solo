@@ -20,6 +20,11 @@
 # It fails when a rebuilt extension's package is missing or carries another
 # version than its manifest's, and when a package is there that no rebuilt
 # extension accounts for.
+#
+# It also fails whenever it cannot tell. The list is taken apart by the shell
+# itself and every name in it has to be one, because a list read through a
+# pipeline that broke reads as an empty list, and an empty list is the one
+# answer that passes with no package at all.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,10 +33,43 @@ root=${SOLO_ROOT:-$root}
 packages=${1:?Usage: expect-extension-packages.sh <packages directory> <changed extensions>}
 changed=${2:?Usage: expect-extension-packages.sh <packages directory> <changed extensions>}
 
+refuse() { echo "::error::$*" >&2; exit 2; }
+
 case "$changed" in
     \[*\]) ;;
-    *) echo "::error::Expected a JSON list of extensions, got '${changed}'." >&2; exit 2 ;;
+    *) refuse "Expected a JSON list of extensions, got '${changed}'." ;;
 esac
+
+# ["AI","Roadmap"] to AI Roadmap, with parameter expansion and word splitting
+# alone: no command whose failure could be mistaken for an empty list.
+list=${changed#[}
+list=${list%]}
+list=${list//[[:space:]]/}
+names=()
+if [ -n "$list" ]; then
+    old_ifs=$IFS
+    IFS=,
+    set -f
+    # shellcheck disable=SC2206 # split on the commas, on purpose
+    quoted=($list)
+    set +f
+    IFS=$old_ifs
+    for item in ${quoted[@]+"${quoted[@]}"}; do
+        case "$item" in
+            \"*\") ;;
+            *) refuse "Expected a quoted extension name in '${changed}', got '${item}'." ;;
+        esac
+        name=${item#\"}
+        name=${name%\"}
+        case "$name" in
+            ''|*[!A-Za-z0-9._-]*) refuse "Not an extension's folder name in '${changed}': '${name}'." ;;
+        esac
+        names+=("$name")
+    done
+    # A list with something in it names at least one extension; `[,]` and its
+    # like split into nothing.
+    [ "${#names[@]}" -gt 0 ] || refuse "Could not read an extension out of '${changed}'."
+fi
 
 field_of() {
     sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$1" | head -1
@@ -39,21 +77,27 @@ field_of() {
 
 expected=()
 failed=0
-while IFS= read -r name; do
-    [ -n "$name" ] || continue
+for name in ${names[@]+"${names[@]}"}; do
     manifest="$root/extensions/$name/Solo.$name/extension.json"
     if [ ! -f "$manifest" ]; then
         echo "::error::No manifest for the rebuilt extension ${name} at extensions/${name}/Solo.${name}/extension.json." >&2
         failed=1
         continue
     fi
-    package="solo-$(field_of "$manifest" id)-$(field_of "$manifest" version).zip"
+    id=$(field_of "$manifest" id)
+    version=$(field_of "$manifest" version)
+    if [ -z "$id" ] || [ -z "$version" ]; then
+        echo "::error::Could not read an id and a version from extensions/${name}/Solo.${name}/extension.json." >&2
+        failed=1
+        continue
+    fi
+    package="solo-${id}-${version}.zip"
     expected+=("$package")
     if [ ! -f "$packages/$package" ]; then
         echo "::error::${name} was rebuilt for this release but ${package} did not reach the release job. Publishing now would leave the manifest offering the version before it." >&2
         failed=1
     fi
-done < <(tr -d '[]" ' <<< "$changed" | tr ',' '\n')
+done
 
 for found in "$packages"/solo-*.zip; do
     [ -e "$found" ] || continue
@@ -69,4 +113,9 @@ for found in "$packages"/solo-*.zip; do
 done
 
 [ "$failed" -eq 0 ] || exit 1
+# Counted once more against the list itself, so that no path through the loop
+# above can end here having looked for fewer packages than were rebuilt.
+if [ "${#expected[@]}" -ne "${#names[@]}" ]; then
+    refuse "Looked for ${#expected[@]} packages, and '${changed}' names ${#names[@]} extensions."
+fi
 echo "All ${#expected[@]} rebuilt extension packages are here: ${expected[*]-none}"
