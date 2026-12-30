@@ -221,7 +221,7 @@ final class HostedPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         if action.targetFrame?.isMainFrame == false { return .allow }
         if isInstance(url) { return .allow }
         // A link that leaves the instance opens in the browser; nothing else may take the page elsewhere.
-        if action.navigationType == .linkActivated, ["http", "https", "mailto"].contains(url.scheme ?? "") {
+        if action.navigationType == .linkActivated, Platform.opensOutside(url) {
             Platform.open(url)
         }
         return .cancel
@@ -233,7 +233,7 @@ final class HostedPage: NSObject, WKScriptMessageHandler, WKNavigationDelegate, 
         guard let url = action.request.url else { return nil }
         if isInstance(url) {
             webView.load(URLRequest(url: url))
-        } else if ["http", "https", "mailto"].contains(url.scheme ?? "") {
+        } else if Platform.opensOutside(url) {
             Platform.open(url)
         }
         return nil

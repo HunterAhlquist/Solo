@@ -523,7 +523,7 @@ extension Session {
         if let url = URL(string: path), let scheme = url.scheme?.lowercased() {
             guard ["http", "https"].contains(scheme), HostedWeb.address(of: url) == HostedWeb.address(of: api.baseURL) else {
                 // Somewhere off the instance is the browser's, as a link in a page of the web's would be.
-                if ["http", "https", "mailto"].contains(scheme) { Platform.open(url) }
+                if Platform.opensOutside(url) { Platform.open(url) }
                 return
             }
             // The instance's own address written out in full: the same place as the path alone.

@@ -1574,6 +1574,29 @@ private func symbolExists(_ name: String) -> Bool {
     }
 }
 
+/// A link in someone's writing can name anything. The system is handed a web page or an
+/// email and nothing else: not a file on the device, nor another app's own scheme.
+@Suite struct OutsideLinkTests {
+    private func opens(_ link: String) -> Bool {
+        URL(string: link).map(Platform.opensOutside) ?? false
+    }
+
+    @Test func onlyAWebPageOrAnEmailIsHandedToTheSystem() {
+        #expect(opens("https://example.com/a?b=c#d"))
+        #expect(opens("http://10.0.0.4:5155/"))
+        #expect(opens("HTTPS://EXAMPLE.COM"))
+        #expect(opens("mailto:someone@example.com"))
+
+        #expect(!opens("file:///etc/passwd"))
+        #expect(!opens("javascript:alert(1)"))
+        #expect(!opens("data:text/html,<script>alert(1)</script>"))
+        #expect(!opens("tel:+15555550100"))
+        #expect(!opens("shortcuts://run-shortcut?name=a"))
+        #expect(!opens("solo://open"))
+        #expect(!opens("/projects/demo"))
+    }
+}
+
 /// What a page the app hosts signs in with is the instance's to issue; when to ask for
 /// the next, and what to do with an instance that has none to give, is the app's.
 @Suite struct HostedCredentialTests {

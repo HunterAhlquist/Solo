@@ -364,7 +364,7 @@ struct NoteView: View {
         if ExtensionLinks.open(url, session: session) { return }
         if let route = SoloLinks.route(for: url, instance: session.api.baseURL) {
             session.navigator.open(route)
-        } else if let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) {
+        } else if Platform.opensOutside(url) {
             openURL(url)
         }
     }

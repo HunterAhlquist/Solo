@@ -25,7 +25,6 @@ struct SoloMarkdown: View {
     var pictures = true
 
     private static let taskScheme = "solo-task"
-    private static let allowedSchemes: Set<String> = ["http", "https", "mailto"]
 
     var body: some View {
         Markdown(rendered, baseURL: session.api.baseURL)
@@ -44,10 +43,7 @@ struct SoloMarkdown: View {
                     navigator.open(route)
                     return .handled
                 }
-                guard let scheme = url.scheme?.lowercased(), Self.allowedSchemes.contains(scheme) else {
-                    return .discarded
-                }
-                return .systemAction
+                return Platform.opensOutside(url) ? .systemAction : .discarded
             })
             .selectable(selectable)
     }

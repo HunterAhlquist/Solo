@@ -41,6 +41,13 @@ enum Platform {
         #endif
     }
 
+    /// Whether a link someone wrote may be handed to the system: a web page or an email, and
+    /// nothing that would open a file or drive another app.
+    static func opensOutside(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        return ["http", "https", "mailto"].contains(scheme)
+    }
+
     /// Hands an address to whatever the system opens it with: the browser, Mail.
     static func open(_ url: URL) {
         #if os(macOS)
