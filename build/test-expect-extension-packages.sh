@@ -56,6 +56,41 @@ if expect "$packages" 'AI' > /dev/null 2>&1; then
     fail "accepted something other than a JSON list"
 fi
 
+# The same with no packages folder at all, which is what the release job has
+# when the download found nothing.
+if expect "$work/no-such-folder" '["AI"]' > /dev/null 2>&1; then
+    fail "accepted a rebuilt extension with no packages folder"
+fi
+expect "$work/no-such-folder" '[]' > /dev/null || fail "refused nothing rebuilt and no packages folder"
+
+# Whatever the list is, it is either read whole or refused: one that cannot be
+# read must never come out as "nothing rebuilt".
+for list in '[,]' '["AI",]x' '[AI]' '["AI" "Roadmap"]' '["../AI"]' '[""]' '["AI","DesignDocs"' ; do
+    # Against no packages at all, so that only the list can be what is refused.
+    if expect "$work/no-such-folder" "$list" > /dev/null 2>&1; then
+        fail "accepted the unreadable list $list"
+    fi
+done
+expect "$packages" '[ "AI", "DesignDocs" ]' > /dev/null || fail "refused a list with spaces in it"
+
+# A tool that fails must not turn into a pass. With `tr` and `sed` broken, an
+# earlier version read the list as empty and reported success with no package
+# checked; nothing may be reported as here unless it was looked for.
+broken="$work/broken-tools"
+mkdir -p "$broken"
+for tool in tr sed head; do
+    printf '#!/bin/sh\nexit 1\n' > "$broken/$tool"
+    chmod +x "$broken/$tool"
+done
+if PATH="$broken:$PATH" SOLO_ROOT="$work" bash "$root/build/expect-extension-packages.sh" \
+        "$work/no-such-folder" '["AI"]' > /dev/null 2>&1; then
+    fail "passed with its tools failing and no package present"
+fi
+if PATH="$broken:$PATH" SOLO_ROOT="$work" bash "$root/build/expect-extension-packages.sh" \
+        "$packages" '["AI","DesignDocs"]' > /dev/null 2>&1; then
+    fail "passed without being able to read a manifest"
+fi
+
 # The real checkout: every extension's manifest gives a package name.
 real="$work/real"
 mkdir -p "$real"
