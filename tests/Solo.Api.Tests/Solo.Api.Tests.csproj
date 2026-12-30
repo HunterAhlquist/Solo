@@ -34,6 +34,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Solo.Api\Solo.Api.csproj" />
     <ProjectReference Include="..\Solo.Api.Testing\Solo.Api.Testing.csproj" />
+    <!-- For ExtensionPackageCheckTests: the check CI runs on every packed extension. -->
+    <ProjectReference Include="..\Solo.Extension.PackageCheck\Solo.Extension.PackageCheck.csproj" />
     <!-- Built, but deliberately NOT referenced: the fixture extension has to
          arrive the way a real package does — discovered on disk and loaded into
          its own AssemblyLoadContext. Referencing it would load it into the

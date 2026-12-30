@@ -50,12 +50,13 @@ const maxManifestBytes = 1024 * 1024;
 export const SCHEMA = 1;
 
 // What ExtensionPackageLoader.Validate accepts for the two fields a package is
-// named by and an entry is keyed by. A package that fails these would be
-// refused by every server it was offered to, so it is refused here, before it
-// is described as an update. The loader asks more of a manifest than this
-// (its schema, hooks, routes and version ranges); an extension's own tests are
-// where that is proved, by loading the package. The test for this file holds
-// the two patterns to the loader's.
+// named by and an entry is keyed by, checked again here because they are about
+// to become a download URL and a key in the manifest. This is not what decides
+// that a package can be installed. build/pack-extension.sh decides that, when
+// it makes the package, by putting it to the host's own loader and version
+// parser (tests/Solo.Extension.PackageCheck); a package that reaches this file
+// has been through it. The test for this file holds the two patterns to the
+// loader's.
 export const idShape = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const versionShape = /^[A-Za-z0-9][A-Za-z0-9.+-]{0,31}$/;
 const loadableId = id => typeof id === 'string' && idShape.test(id);
