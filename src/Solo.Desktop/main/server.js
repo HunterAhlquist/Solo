@@ -79,15 +79,29 @@ function shouldProxy(url) {
 }
 
 // Only the app itself may talk to this server. A remote page can reach
-// 127.0.0.1 via DNS rebinding, but then the Host header carries the
-// attacker's domain. Checked on the request path and the upgrade path
-// alike: a WebSocket to the proxy is as much a way in as a fetch.
-function isLocalHost(headers) {
+// 127.0.0.1 via DNS rebinding (Host carries the attacker's domain) or via a
+// cross-origin WebSocket/fetch to http://localhost:<port> (Origin carries the
+// attacker's origin). Checked on both HTTP requests and WebSocket upgrades.
+function isLocalOrigin(headers, port) {
+    if (!Number.isInteger(port)) {
+        return false;
+    }
     const host = (headers.host ?? '').toLowerCase();
-    return host.startsWith('localhost:') || host.startsWith('127.0.0.1:');
+    if (host !== `localhost:${port}` && host !== `127.0.0.1:${port}`) {
+        return false;
+    }
+    const origin = headers.origin;
+    if (origin !== undefined) {
+        const normalized = origin.toLowerCase();
+        if (normalized !== `http://localhost:${port}` && normalized !== `http://127.0.0.1:${port}`) {
+            return false;
+        }
+    }
+    return true;
 }
 
 function createSoloServer({ clientDir, getTarget }) {
+    const resolvedClientDir = path.resolve(clientDir);
     const proxy = httpProxy.createProxyServer({
         changeOrigin: true, // host-based routing (reverse proxies) needs the real Host
         ws: true,
@@ -117,7 +131,7 @@ function createSoloServer({ clientDir, getTarget }) {
     });
 
     const server = http.createServer((req, res) => {
-        if (!isLocalHost(req.headers)) {
+        if (!isLocalOrigin(req.headers, server.address()?.port)) {
             res.writeHead(403).end();
             return;
         }
@@ -133,7 +147,7 @@ function createSoloServer({ clientDir, getTarget }) {
             return;
         }
 
-        serveStatic(req, res, clientDir);
+        serveStatic(req, res, resolvedClientDir);
     });
 
     // SignalR WebSocket upgrade for /hubs/board.
@@ -145,7 +159,7 @@ function createSoloServer({ clientDir, getTarget }) {
         socket.once('error', () => socket.destroy());
 
         const target = getTarget();
-        if (!target || !shouldProxy(req.url) || !isLocalHost(req.headers)) {
+        if (!target || !shouldProxy(req.url) || !isLocalOrigin(req.headers, server.address()?.port)) {
             socket.destroy();
             return;
         }

@@ -36,8 +36,8 @@ class FileEdits {
         this.checks = new Map();
         const saved = this.read('edits.json');
         for (const edit of Array.isArray(saved) ? saved : []) {
-            if (typeof edit?.id === 'string' && /^[0-9a-f-]{36}$/.test(edit.id) && typeof edit.name === 'string'
-                && edit.name !== '' && edit.name === path.basename(edit.name) && typeof edit.instanceId === 'string') {
+            if (typeof edit?.id === 'string' && /^[0-9a-f-]{36}$/.test(edit.id) && isPlainFileName(edit.name)
+                && typeof edit.instanceId === 'string') {
                 this.edits.set(edit.id, { ...edit, ignored: Array.isArray(edit.ignored) ? edit.ignored : [] });
             }
         }
@@ -229,7 +229,7 @@ class FileEdits {
     // The answer about a file the app saved beside the one it was given.
     async beside(instanceId, id, name, use) {
         const edit = this.of(instanceId, id);
-        if (typeof name !== 'string' || name !== path.basename(name) || !LAYERED.includes(typeOf(name))
+        if (!isPlainFileName(name) || !LAYERED.includes(typeOf(name))
             || !fs.existsSync(path.join(this.folder(edit), name))) {
             throw new Error('That file is no longer there.');
         }
@@ -515,6 +515,8 @@ const stat = file => fs.promises.stat(file).then(found => found.isFile() ? found
 // The change time as well: a program can put a file's own time back after writing it, and not that one.
 const same = (first, second) => first.size === second.size && first.mtimeMs === second.mtimeMs && first.ctimeMs === second.ctimeMs && first.ino === second.ino;
 const typeOf = name => path.extname(name).slice(1).toLowerCase();
+const isPlainFileName = name => typeof name === 'string' && name !== '' && name !== '.' && name !== '..'
+    && !name.includes('/') && !name.includes('\\') && name === path.basename(name);
 
 // What is in a folder, or null when there is no such folder. That it can't be read is neither.
 function entries(folder) {
@@ -595,7 +597,7 @@ async function launchApp(app, file) {
         return;
     }
     // Never through a shell: the file's name is somebody else's text.
-    const [command, args] = process.platform === 'darwin' ? ['/usr/bin/open', ['-a', app, file]] : [app, [file]];
+    const [command, args] = process.platform === 'darwin' ? ['/usr/bin/open', ['-a', app, '--', file]] : [app, [file]];
     await new Promise((resolve, reject) => {
         const child = spawn(command, args, { detached: true, stdio: 'ignore' });
         child.once('error', reject);

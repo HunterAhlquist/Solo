@@ -1088,19 +1088,24 @@ function registerIpc() {
     registerAboutIpc();
 
     // The settings page's handlers change what the app is connected to and
-    // signed in to, so they answer the settings window and nothing else — an
-    // instance window renders other people's markdown.
+    // signed in to, so they answer the settings window's main frame and nothing
+    // else — an instance window renders other people's markdown.
+    const isSettingsMainFrame = event =>
+        Boolean(settingsWindow)
+        && event.sender === settingsWindow.webContents
+        && event.senderFrame === settingsWindow.webContents.mainFrame;
+
     const handleSettings = (channel, handler) => ipcMain.handle(channel, (event, ...args) => {
-        if (!settingsWindow || event.sender !== settingsWindow.webContents) {
+        if (!isSettingsMainFrame(event)) {
             throw new Error(`${channel} is only available to the settings window.`);
         }
         return handler(...args);
     });
 
-    // The window an instance page's message came from, if it is one.
+    // The window an instance page's main-frame message came from, if it is one.
     const instanceWindowOf = event => {
         const win = BrowserWindow.fromWebContents(event.sender);
-        return win && windows.has(win) ? win : null;
+        return win && windows.has(win) && event.senderFrame === win.webContents.mainFrame ? win : null;
     };
     const instanceOf = event => windows.get(instanceWindowOf(event))?.instance ?? null;
 
@@ -1122,7 +1127,7 @@ function registerIpc() {
     // Nothing is stored until it is let go (below); closing the window puts
     // the saved value back (see openSettingsWindow).
     ipcMain.on('settings:preview-background-alpha', (event, alpha) => {
-        if (settingsWindow && event.sender === settingsWindow.webContents) {
+        if (isSettingsMainFrame(event)) {
             sendBackgroundAlpha(settingsStore.normalizeBackgroundAlpha(alpha));
         }
     });
