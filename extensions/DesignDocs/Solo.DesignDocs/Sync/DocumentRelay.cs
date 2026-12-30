@@ -26,7 +26,7 @@ public sealed class DocumentRelay(DesignDocsDbContext db,RelayState memory,ISolo
             return;
         }
         await using var tx=await db.Database.BeginTransactionAsync(ct);
-        var vault=(await db.Vaults.FromSqlInterpolated($"SELECT *, xmin FROM ext_design_docs.\"Vaults\" WHERE \"Id\"={vaultId.Value} AND \"ProjectId\"={m.ProjectId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault();
+        var vault=await db.LockVaultAsync(m.ProjectId,vaultId.Value,ct);
         if(vault is null)return;
         var note=await db.Notes.SingleOrDefaultAsync(n=>n.Id==id&&n.VaultId==vault.Id,ct);
         var sketch=note is null?await db.Sketches.SingleOrDefaultAsync(s=>s.Id==id&&s.VaultId==vault.Id,ct):null;

@@ -15,4 +15,53 @@ public sealed class VaultPathTests
         Assert.Null(VaultPaths.ResolveImage(paths, "https://outside.test/pixel.png", "design/notes/Movement.md"));
         Assert.Null(VaultPaths.ResolveImage(paths, "//outside.test/pixel.png", "Movement.md"));
     }
+
+    [Theory]
+    [InlineData("pixel.png")]
+    [InlineData("design/assets/a b.png")]
+    public void A_file_is_kept_at_a_path_inside_the_vault(string path) => Assert.True(VaultPaths.IsStorable(path));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    [InlineData("/etc/pixel.png")]
+    [InlineData("../pixel.png")]
+    [InlineData("design/../../pixel.png")]
+    [InlineData("design/./pixel.png")]
+    [InlineData("design//pixel.png")]
+    [InlineData("design\\pixel.png")]
+    [InlineData("design/pi\nxel.png")]
+    public void A_file_is_not_kept_at_a_path_that_leads_out_of_it(string? path) => Assert.False(VaultPaths.IsStorable(path));
+
+    [Fact]
+    public void A_path_can_only_be_so_long() =>
+        Assert.False(VaultPaths.IsStorable(new string('a', 1025)));
+
+    [Fact]
+    public void A_folder_is_found_with_everything_beneath_it()
+    {
+        Guid root = Guid.NewGuid(), child = Guid.NewGuid(), grandchild = Guid.NewGuid(), sibling = Guid.NewGuid();
+        (Guid, Guid?)[] folders = [(root, null), (child, root), (grandchild, child), (sibling, null)];
+
+        Assert.Equal(new HashSet<Guid> { root, child, grandchild }, FolderTree.WithDescendants(root, folders));
+        Assert.Equal(new HashSet<Guid> { sibling }, FolderTree.WithDescendants(sibling, folders));
+    }
+
+    [Fact]
+    public void A_cycle_of_folders_is_walked_once()
+    {
+        Guid first = Guid.NewGuid(), second = Guid.NewGuid();
+        (Guid, Guid?)[] folders = [(first, second), (second, first)];
+
+        Assert.Equal(new HashSet<Guid> { first, second }, FolderTree.WithDescendants(first, folders));
+    }
+
+    [Fact]
+    public void A_sketch_is_drawn_only_on_a_page_the_dialog_offers()
+    {
+        Assert.True(SketchFormat.IsValid("A4", "portrait", "dots"));
+        Assert.False(SketchFormat.IsValid("A2", "portrait", "dots"));
+        Assert.False(SketchFormat.IsValid("A4", "sideways", "dots"));
+        Assert.False(SketchFormat.IsValid("A4", "portrait", null));
+    }
 }

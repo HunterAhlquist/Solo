@@ -38,7 +38,7 @@ public sealed class VaultsController(DesignDocsDbContext db, ISoloQuery query, I
     private async Task<Vault?> Lock(Guid projectId, Guid vaultId, CancellationToken ct)
     {
         await db.Database.BeginTransactionAsync(ct);
-        return (await db.Vaults.FromSqlInterpolated($"SELECT *, xmin FROM ext_design_docs.\"Vaults\" WHERE \"Id\"={vaultId} AND \"ProjectId\"={projectId} FOR UPDATE").ToListAsync(ct)).SingleOrDefault();
+        return await db.LockVaultAsync(projectId,vaultId,ct);
     }
     private async Task Changed(Guid projectId, Guid vaultId, string kind, CancellationToken ct)
     {
@@ -138,8 +138,7 @@ public sealed class VaultsController(DesignDocsDbContext db, ISoloQuery query, I
         if(kind=="folders") {
             var folders=await db.Folders.Where(f=>f.VaultId==vaultId).ToListAsync(ct);
             var f=folders.SingleOrDefault(f=>f.Id==id); if(f is null) return NotFound();
-            var removed=new HashSet<Guid>{id}; bool grew;
-            do { grew=false; foreach(var child in folders.Where(x=>x.ParentId.HasValue&&removed.Contains(x.ParentId.Value))) grew|=removed.Add(child.Id); } while(grew);
+            var removed=FolderTree.WithDescendants(id,folders.Select(x=>(x.Id,x.ParentId)));
             noteIds=await db.Notes.Where(n=>n.VaultId==vaultId&&n.FolderId.HasValue&&removed.Contains(n.FolderId.Value)).Select(n=>n.Id).ToListAsync(ct);
             db.Entry(f).Property(x=>x.Version).OriginalValue=version;db.Remove(f);
         } else {
