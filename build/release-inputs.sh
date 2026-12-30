@@ -10,7 +10,7 @@
 # its manifest is Solo.<Name>/extension.json, and its inputs follow from its
 # name. A new extension needs no change here or in the workflow. A folder
 # without that manifest is refused, not passed over, and so are two folders
-# whose manifests give the same id.
+# whose manifests would make one package name.
 #
 # Usage: build/release-inputs.sh [--all] [<previous-tag>]
 #
@@ -137,39 +137,58 @@ if [ "${#without_manifest[@]}" -gt 0 ]; then
     exit 1
 fi
 
-# A package is named for its manifest's id, solo-<id>-<version>.zip, and the
-# release's manifest keeps one entry for an id. Two folders with one id would
-# each build a package, and one would take the other's place in the release
-# with nothing to show for it. So an id belongs to one folder, and the run
-# stops here, on the pull request, when it does not.
+# A package is named for its manifest, solo-<id>-<version>.zip, and the
+# release's manifest keeps one entry for an id. Two folders with one id, or
+# with one package name between them, would each build a package, and one
+# would take the other's place in the release with nothing to show for it. So
+# an id and a package name each belong to one folder, and the run stops here,
+# on the pull request, when they do not.
 #
-# The id is read line by line in the shell, with no command whose failure
-# could be taken for a manifest without one. The pattern is the loader's own
-# (ExtensionPackageLoader.IdPattern): an id it would refuse is refused here.
-id_field='"id"[[:space:]]*:[[:space:]]*"([^"]*)"'
+# The names are compared without regard to case, since a disk that does not
+# tell Solo-A from solo-a keeps only one of the two. The id and the version are
+# read the way build/pack-extension.sh reads them to name the package (see
+# build/extension-manifest.sh), and their shapes are the loader's own
+# (ExtensionPackageLoader.IdPattern and VersionPattern): what it would refuse
+# is refused here. An id may hold a hyphen and so may a version, which is how
+# two different ids can still make one name: `tool` at `kit-1.0` and
+# `tool-kit` at `1.0`.
+. "$(dirname "${BASH_SOURCE[0]}")/extension-manifest.sh"
 id_shape='^[a-z0-9][a-z0-9-]{0,63}$'
+version_shape='^[A-Za-z0-9][A-Za-z0-9.+-]{0,31}$'
+same_package() {
+    local same=1
+    shopt -s nocasematch
+    if [[ "$1" == "$2" ]]; then same=0; fi
+    shopt -u nocasematch
+    return "$same"
+}
 ids=()
+packages=()
 clash=false
 for name in ${extensions[@]+"${extensions[@]}"}; do
     manifest="extensions/$name/Solo.$name/extension.json"
-    id=""
-    while IFS= read -r line || [ -n "$line" ]; do
-        if [[ "$line" =~ $id_field ]]; then
-            id="${BASH_REMATCH[1]}"
-            break
-        fi
-    done < "$manifest"
+    id=$(manifest_field "$manifest" id)
+    version=$(manifest_field "$manifest" version)
     if ! [[ "$id" =~ $id_shape ]]; then
         echo "::error::${manifest} needs an \"id\" of lower-case letters, digits and hyphens; it gives \"${id}\"." >&2
         exit 1
     fi
+    if ! [[ "$version" =~ $version_shape ]]; then
+        echo "::error::${manifest} needs a \"version\" the loader accepts; it gives \"${version}\"." >&2
+        exit 1
+    fi
+    package="solo-$id-$version.zip"
     for (( at = 0; at < ${#ids[@]}; at++ )); do
         if [ "${ids[$at]}" = "$id" ]; then
             echo "::error::extensions/${extensions[$at]}/ and extensions/${name}/ both have the id \"${id}\". Their packages would have one name, and one would replace the other in a release." >&2
             clash=true
+        elif same_package "${packages[$at]}" "$package"; then
+            echo "::error::extensions/${extensions[$at]}/ and extensions/${name}/ would both be packaged as ${package}, and one would replace the other in a release. Change one's id or version." >&2
+            clash=true
         fi
     done
     ids+=("$id")
+    packages+=("$package")
 done
 if [ "$clash" = true ]; then
     exit 1
