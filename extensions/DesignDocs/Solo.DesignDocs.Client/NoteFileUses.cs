@@ -74,7 +74,7 @@ public static class NoteFileUses
     public static IReadOnlyList<NoteFileUse?> Settled(
         IReadOnlyList<(IReadOnlyList<NoteFileUse> Offered, NoteFileUse? Chosen)> files)
     {
-        var wanted = files.Select(f => f.Chosen ?? f.Offered.FirstOrDefault()).ToList();
+        var wanted = files.Select(f => f.Chosen ?? FirstOrNull(f.Offered)).ToList();
         return files.Select((file, index) =>
         {
             if (file.Chosen is { } chosen)
