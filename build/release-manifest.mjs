@@ -30,8 +30,9 @@
 //
 // `--packages` describes every `solo-*.zip` in a directory as an extension
 // entry, which is what the release job holds: only the extensions that changed
-// were downloaded into it. `--fragment` adds a prepared entry — the server's,
-// or the desktop's from build/updater-feed.mjs.
+// were downloaded into it. `--package-label` is the word the workflow added to
+// their names, when it added one. `--fragment` adds a prepared entry — the
+// server's, or the desktop's from build/updater-feed.mjs.
 //
 // `--sources extensions --names '["AI","Roadmap"]'` names the extensions the
 // repository holds now, as build/release-inputs.sh found them. An entry carried
@@ -123,14 +124,35 @@ export function retire(manifest, ids, tag) {
 // manifest entry is read out of the package itself rather than restated in the
 // workflow. Keeping the compatibility ranges here lets an updater refuse an
 // extension version the running server could not load.
-export async function describeExtensions({ dir, tag, base, names }) {
+//
+// The file's name is checked against what is inside it. build/pack-extension.sh
+// names a package solo-<id>-<version>.zip from the same manifest, and
+// build/release-inputs.sh has refused two extensions that would share that
+// name; this is the last place where the packages themselves are in hand. A
+// name that is not its manifest's, or two packages with one id, means one
+// package stands where another should, and the entries below would be merged
+// by id with the later simply taking the earlier's place. `label` is what the
+// workflow added to each name for an agent's preview (solo-<id>-<version>-<label>.zip).
+export async function describeExtensions({ dir, tag, base, names, label }) {
     const baseUrl = releaseDirectory(base);
     const entries = [];
+    const packages = new Map();
     for (const name of names) {
         const { file, size, url } = await releaseAsset(dir, name, baseUrl);
         if (size > maxPackageBytes) throw new Error(`${name} exceeds the extension package limit.`);
         const manifest = await readZipEntry(file, 'extension.json');
         const { id, version, soloApiVersion, soloClientVersion } = JSON.parse(manifest);
+        if (typeof id !== 'string' || id === '' || typeof version !== 'string' || version === '') {
+            throw new Error(`The extension.json in ${name} has to give an id and a version.`);
+        }
+        const expected = `solo-${id}-${version}${label ? `-${label}` : ''}.zip`;
+        if (name !== expected) {
+            throw new Error(`${name} holds ${id} ${version}, whose package is ${expected}.`);
+        }
+        if (packages.has(id)) {
+            throw new Error(`${packages.get(id)} and ${name} are both ${id}; a release holds one package of an extension.`);
+        }
+        packages.set(id, name);
         entries.push({
             id,
             version,
@@ -210,7 +232,9 @@ async function main(argv) {
         const names = files.filter(name => name.startsWith('solo-') && name.endsWith('.zip')).sort();
         if (names.length > 0) {
             manifest = merge(manifest, {
-                extensions: await describeExtensions({ dir: args.packages, tag: args.tag, base: args.base, names }),
+                extensions: await describeExtensions({
+                    dir: args.packages, tag: args.tag, base: args.base, names, label: args['package-label'],
+                }),
             });
         }
     }

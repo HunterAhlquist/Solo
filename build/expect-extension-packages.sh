@@ -71,9 +71,9 @@ if [ -n "$list" ]; then
     [ "${#names[@]}" -gt 0 ] || refuse "Could not read an extension out of '${changed}'."
 fi
 
-field_of() {
-    sed -n "s/.*\"$2\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$1" | head -1
-}
+# The id and the version are read by the lines that named the package
+# (build/pack-extension.sh), so the name looked for is the name it was given.
+. "$(dirname "${BASH_SOURCE[0]}")/extension-manifest.sh"
 
 expected=()
 failed=0
@@ -84,14 +84,21 @@ for name in ${names[@]+"${names[@]}"}; do
         failed=1
         continue
     fi
-    id=$(field_of "$manifest" id)
-    version=$(field_of "$manifest" version)
-    if [ -z "$id" ] || [ -z "$version" ]; then
+    if ! id=$(manifest_field "$manifest" id) || ! version=$(manifest_field "$manifest" version) \
+        || [ -z "$id" ] || [ -z "$version" ]; then
         echo "::error::Could not read an id and a version from extensions/${name}/Solo.${name}/extension.json." >&2
         failed=1
         continue
     fi
     package="solo-${id}-${version}.zip"
+    # One file cannot be two extensions' package. build/release-inputs.sh
+    # refuses this before anything is built; here it would pass as both found.
+    for other in ${expected[@]+"${expected[@]}"}; do
+        if [ "$other" = "$package" ]; then
+            echo "::error::${name} and another rebuilt extension both expect ${package}; one package cannot be both." >&2
+            failed=1
+        fi
+    done
     expected+=("$package")
     if [ ! -f "$packages/$package" ]; then
         echo "::error::${name} was rebuilt for this release but ${package} did not reach the release job. Publishing now would leave the manifest offering the version before it." >&2

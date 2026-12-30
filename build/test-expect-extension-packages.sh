@@ -86,10 +86,34 @@ if PATH="$broken:$PATH" SOLO_ROOT="$work" bash "$root/build/expect-extension-pac
         "$work/no-such-folder" '["AI"]' > /dev/null 2>&1; then
     fail "passed with its tools failing and no package present"
 fi
-if PATH="$broken:$PATH" SOLO_ROOT="$work" bash "$root/build/expect-extension-packages.sh" \
-        "$packages" '["AI","DesignDocs"]' > /dev/null 2>&1; then
-    fail "passed without being able to read a manifest"
+# The list and the manifests are read by the shell alone now, so those tools
+# failing changes nothing about a set that is complete.
+PATH="$broken:$PATH" SOLO_ROOT="$work" bash "$root/build/expect-extension-packages.sh" \
+        "$packages" '["AI","DesignDocs"]' > /dev/null || fail "needed a tool it should not need"
+
+# A manifest that cannot be read for certain is not read at all: with two ids
+# in it, the package looked for could be another than the one that was built.
+printf '{ "id": "mcp", "version": "1.10.0", "nav": { "id": "design-docs" } }\n' \
+    > "$work/extensions/AI/Solo.AI/extension.json"
+if expect "$packages" '["AI","DesignDocs"]' > /dev/null 2>&1; then
+    fail "read a package name out of a manifest with two ids"
 fi
+printf '{ "id": "mcp" }\n' > "$work/extensions/AI/Solo.AI/extension.json"
+if expect "$packages" '["AI","DesignDocs"]' > /dev/null 2>&1; then
+    fail "accepted a manifest with no version"
+fi
+extension AI mcp 1.10.0
+
+# Two rebuilt extensions, one package name: the one file is not both of them.
+extension Copy mcp 1.10.0
+if output=$(expect "$packages" '["AI","Copy","DesignDocs"]' 2>&1); then
+    fail "accepted one package for two extensions"
+fi
+case "$output" in
+    *"both expect solo-mcp-1.10.0.zip"*) ;;
+    *) fail "did not say which package two extensions share: $output" ;;
+esac
+rm -rf "$work/extensions/Copy"
 
 # The real checkout: every extension's manifest gives a package name.
 real="$work/real"
