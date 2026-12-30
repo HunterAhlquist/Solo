@@ -46,7 +46,7 @@
     // sweep. So whatever looks passing is tried again: the network, a proxy
     // whose app is restarting, and the rate limit, which pieces count against.
     async function send(path, { method = 'GET', body, json, extra, signal } = {}) {
-        for (let attempt = 1; ; attempt++) {
+        for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
             signal?.throwIfAborted();
             let response = null, wait = Math.min(1000 * 2 ** (attempt - 1), 15000);
             try {
@@ -138,7 +138,8 @@
         options.signal?.addEventListener('abort', abandon, { once: true });
         if (options.signal?.aborted) abandon();
         const worker = async () => {
-            for (let piece = left.shift(); piece !== undefined; piece = left.shift()) {
+            while (left.length > 0) {
+                const piece = left.shift();
                 const from = piece * upload.pieceSize;
                 const arrived = await send(`api/files/uploads/${upload.id}/pieces/${piece}`, {
                     method: 'PUT',

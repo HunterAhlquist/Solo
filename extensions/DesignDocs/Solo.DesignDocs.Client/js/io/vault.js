@@ -58,12 +58,20 @@ export function exportSketch(markdown,sketch,notePath=''){
     return {path,markdown};
 }
 // Hands out names in the ZIP that no other file there has, on disks that ignore case as well.
-export function zipNames(taken){
-    const used=new Set([...taken].map(path=>path.toLowerCase()));
-    return (folder,title,extension)=>{
+export function zipNames(taken) {
+    const used = new Set([...taken].map(path => path.toLowerCase()));
+    return (folder, title, extension) => {
         // What Windows refuses in a name; a title already holds nothing that an embed can't.
-        const name=title.replace(/[*?"<>]/g,'-');
-        for(let n=1;;n++){const path=`${folder}${name}${n>1?' '+n:''}${extension}`;if(!used.has(path.toLowerCase())){used.add(path.toLowerCase());return path;}}
+        const name = title.replace(/[*?"<>]/g, '-');
+        let n = 1;
+        while (true) {
+            const path = `${folder}${name}${n > 1 ? ' ' + n : ''}${extension}`;
+            if (!used.has(path.toLowerCase())) {
+                used.add(path.toLowerCase());
+                return path;
+            }
+            n++;
+        }
     };
 }
 // Points every embed of concept art at the file that stands for it in the ZIP. `files` maps the one to the other.

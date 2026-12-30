@@ -47,7 +47,14 @@ export class ArtEdits {
                 const response=await this.open(art.current.fileId,{signal:stop.signal}),reader=response.body.getReader();
                 let chunks=[],held=0,sent=0;
                 const pass=async()=>{if(!held)return;const bytes=new Uint8Array(await new Blob(chunks).arrayBuffer());chunks=[];sent+=held;held=0;await this.native.add(made,bytes);ui.bar.value=sent/size;ui.state.textContent=`${fileSize(sent)} of ${fileSize(size)}`;};
-                for(;;){const {done,value}=await reader.read();stop.signal.throwIfAborted();if(done)break;chunks.push(value);held+=value.length;if(held>=CHUNK/2)await pass();}
+                while (true) {
+                    const { done, value } = await reader.read();
+                    stop.signal.throwIfAborted();
+                    if (done) break;
+                    chunks.push(value);
+                    held += value.length;
+                    if (held >= CHUNK / 2) await pass();
+                }
                 await pass();ui.row.remove();
             }
             if(await this.native.open(edit?.id??made,choose))made=null;
@@ -94,9 +101,9 @@ export class ArtEdits {
             const stored=await files.upload(blob,{projectId:tag.projectId,extensionId:'design-docs',name,signal,resume:started.get(blob),onStarted:id=>{started.set(blob,id);pending.add(id);},onProgress:progress});
             pending.delete(started.get(blob));if(blob===file)kept=!!stored.local;return stored.id;
         };
-        try{
-            for(;;){
-                try{
+        try {
+            while (true) {
+                try {
                     say('Reading the file…');
                     if(!file){
                         const parts=[];for(let at=0;at<size;at+=CHUNK){parts.push(new Blob([await this.native.read(edit.id,hash,at,CHUNK)]));signal.throwIfAborted();}

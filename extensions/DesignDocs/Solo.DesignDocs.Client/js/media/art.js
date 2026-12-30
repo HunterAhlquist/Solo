@@ -87,32 +87,55 @@ export class ArtUploads {
                 onStarted:id=>{started.set(blob,id);upload.ids.add(id);},onProgress:progress});
             upload.ids.delete(started.get(blob));return stored.id;
         };
-        try{
-            for(;;){
-                try{
-                    if(preview===undefined){say('Reading the file…');preview=given===undefined?await this.preview(file):given;stop.signal.throwIfAborted();
-                        if(!preview){preview=await this.ask(file,replacing);if(preview===undefined)return;}
+        try {
+            while (true) {
+                try {
+                    if (preview === undefined) {
+                        say('Reading the file…');
+                        preview = given === undefined ? await this.preview(file) : given;
+                        stop.signal.throwIfAborted();
+                        if (!preview) {
+                            preview = await this.ask(file, replacing);
+                            if (preview === undefined) return;
+                        }
                     }
                     // Progress comes a whole piece at a time, so until the first has arrived there is nothing to measure.
-                    if(!sourceId){sourceId=await send(file,file.name,(sent,total)=>sent?say(`${fileSize(sent)} of ${fileSize(total)}`,sent/total):undefined);}
-                    if(preview==='keep')previewId=replacing.current.previewFileId;
-                    else if(preview&&!previewId){previewId=await send(preview,'preview.'+(preview.type.split('/')[1]??'png'),undefined);}
-                    say('Finishing…');stop.signal.throwIfAborted();
-                    const result=replacing?await this.bridge.invokeMethodAsync('ReplaceArt',replacing.id,sourceId,previewId,replacing.current.id):await this.bridge.invokeMethodAsync('AddArt',sourceId,previewId);
-                    if(result.error)throw new Error(result.error);
-                    if(this.disposed)return;
-                    if(replacing)await this.changed(result.path);
-                    else if(!insert(`![[${result.path}]]`))await this.bridge.invokeMethodAsync('Status','The concept art was added. Insert it from Attachments.');
+                    if (!sourceId) {
+                        sourceId = await send(file, file.name, (sent, total) => sent ? say(`${fileSize(sent)} of ${fileSize(total)}`, sent / total) : undefined);
+                    }
+                    if (preview === 'keep') {
+                        previewId = replacing.current.previewFileId;
+                    } else if (preview && !previewId) {
+                        previewId = await send(preview, 'preview.' + (preview.type.split('/')[1] ?? 'png'), undefined);
+                    }
+                    say('Finishing…');
+                    stop.signal.throwIfAborted();
+                    const result = replacing
+                        ? await this.bridge.invokeMethodAsync('ReplaceArt', replacing.id, sourceId, previewId, replacing.current.id)
+                        : await this.bridge.invokeMethodAsync('AddArt', sourceId, previewId);
+                    if (result.error) throw new Error(result.error);
+                    if (this.disposed) return;
+                    if (replacing) {
+                        await this.changed(result.path);
+                    } else if (!insert(`![[${result.path}]]`)) {
+                        await this.bridge.invokeMethodAsync('Status', 'The concept art was added. Insert it from Attachments.');
+                    }
                     return;
-                }catch(error){
-                    if(stop.signal.aborted||this.disposed)return;
-                    say(error.message);ui.row.dataset.failed='';ui.retry.hidden=false;
-                    await new Promise(resolve=>{ui.retry.onclick=resolve;stop.signal.addEventListener('abort',resolve,{once:true});});
-                    if(stop.signal.aborted)return;
-                    delete ui.row.dataset.failed;ui.retry.hidden=true;
+                } catch (error) {
+                    if (stop.signal.aborted || this.disposed) return;
+                    say(error.message);
+                    ui.row.dataset.failed = '';
+                    ui.retry.hidden = false;
+                    await new Promise(resolve => {
+                        ui.retry.onclick = resolve;
+                        stop.signal.addEventListener('abort', resolve, { once: true });
+                    });
+                    if (stop.signal.aborted) return;
+                    delete ui.row.dataset.failed;
+                    ui.retry.hidden = true;
                 }
             }
-        }finally{
+        } finally {
             ui.row.remove();this.active.delete(upload);
             // What was sent for nothing goes now rather than with the weekly sweep.
             for(const id of upload.ids)Promise.resolve(files?.cancel(id)).catch(()=>{});
@@ -120,13 +143,22 @@ export class ArtUploads {
     }
     // The file holds no picture that can be read. A PNG from the artist does as well, and art without
     // a preview still opens in its app. Resolves to a Blob, 'keep', null for none, or undefined to stop.
-    async ask(file,replacing) {
-        for(let problem=null;;){
-            const answer=await this.modal(()=>this.bridge.invokeMethodAsync('AskForPreview',file.name,!!replacing?.current.previewFileId,problem));
-            if(answer==='keep')return 'keep';if(answer==='none')return null;if(answer!=='choose')return undefined;
-            const image=await new Promise(resolve=>this.pick('image/*',resolve,()=>resolve(null)));
-            if(!image)continue;
-            try{const prepared=await prepareImage(image);return new Blob([prepared.bytes],{type:prepared.type});}catch{problem=image.name;}
+    async ask(file, replacing) {
+        let problem = null;
+        while (true) {
+            const answer = await this.modal(() =>
+                this.bridge.invokeMethodAsync('AskForPreview', file.name, !!replacing?.current.previewFileId, problem));
+            if (answer === 'keep') return 'keep';
+            if (answer === 'none') return null;
+            if (answer !== 'choose') return undefined;
+            const image = await new Promise(resolve => this.pick('image/*', resolve, () => resolve(null)));
+            if (!image) continue;
+            try {
+                const prepared = await prepareImage(image);
+                return new Blob([prepared.bytes], { type: prepared.type });
+            } catch {
+                problem = image.name;
+            }
         }
     }
     dispose() {

@@ -58,20 +58,26 @@ internal sealed class VaultTransferSession(ISoloClientApi api, IJSRuntime js, Gu
     private static string NotePath(NoteDto note, IReadOnlyList<FolderDto> folders)
     {
         var parts = new List<string> { note.Name + ".md" };
-        for (var id = note.FolderId; id.HasValue;)
+        var id = note.FolderId;
+        while (id.HasValue)
         {
             var folder = folders.Single(f => f.Id == id);
-            parts.Insert(0, folder.Name); id = folder.ParentId;
+            parts.Insert(0, folder.Name);
+            id = folder.ParentId;
         }
         return string.Join('/', parts);
     }
 
     private async Task Retry(Func<Task> action)
     {
-        for (var attempt = 0; ; attempt++)
+        for (var attempt = 0; attempt <= 6; attempt++)
         {
             _cancel.Token.ThrowIfCancellationRequested();
-            try { await action(); return; }
+            try
+            {
+                await action();
+                return;
+            }
             catch (SoloApiException e) when (e.StatusCode == HttpStatusCode.TooManyRequests && attempt < 6)
             {
                 var wait = e.RetryAfter ?? TimeSpan.FromSeconds(Math.Min(30, Math.Pow(2, attempt)));

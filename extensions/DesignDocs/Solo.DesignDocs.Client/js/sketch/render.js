@@ -85,10 +85,17 @@ export function paint(context,ops,texts,meta,{frame=0,themeInk='#111',font,expor
 export function paintPixels(context,raster,width,height,themeInk='#111',{left=0,top=0,right=width,bottom=height}={}){
     const palette=['',themeInk,'#b52c32','#2164b4','#23763e','#8043ad'];left=Math.max(0,left);top=Math.max(0,top);right=Math.min(width,right);bottom=Math.min(height,bottom);
     // Batch adjacent pixels into row spans instead of issuing a call per pixel.
-    for(let y=top;y<bottom;y++)for(let x=left;x<right;){
-        const ink=raster.pixels[y*width+x],start=x++;
-        while(x<right&&raster.pixels[y*width+x]===ink)x++;
-        if(ink){context.fillStyle=palette[ink];context.fillRect(start,y,x-start,1);}
+    for (let y = top; y < bottom; y++) {
+        let x = left;
+        while (x < right) {
+            const ink = raster.pixels[y * width + x];
+            const start = x++;
+            while (x < right && raster.pixels[y * width + x] === ink) x++;
+            if (ink) {
+                context.fillStyle = palette[ink];
+                context.fillRect(start, y, x - start, 1);
+            }
+        }
     }
 }
 // Paper and its ruling. The dot pattern alone is one call per dot, so the editor draws
