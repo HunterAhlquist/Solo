@@ -328,7 +328,7 @@ From 1.4:
 From 1.5, `ISoloTaskPicker` for choosing the task to add. From 1.6,
 `ISoloContextMenu` for the bar and day menus. Both are client-only, hence
 `>=1.4 <2.0` for `soloApiVersion` and `>=1.6 <2.0` for `soloClientVersion`.
-See [writing-extensions.md](../../docs/writing-extensions.md#contract-16).
+See [Show a menu](../../../site/extensions/client.md#show-a-menu).
 
 ## Building the package
 

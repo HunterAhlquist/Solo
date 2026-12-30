@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# build/testflight-gate.sh decides whether a TestFlight job uploads. Skipping
+# build/apple/testflight-gate.sh decides whether a TestFlight job uploads. Skipping
 # wrongly leaves testers on a stale app with nothing to say so, so every branch
 # is driven here against a scratch repository and a stub `gh`.
 set -euo pipefail
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-gate="$root/build/testflight-gate.sh"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+gate="$root/build/apple/testflight-gate.sh"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -110,7 +110,7 @@ expect "a desktop shell change skips iOS" ios false
 expect "a desktop shell change skips Mac" mac false
 
 # The Mac's packaging script is the Mac's alone.
-commit build/package-mac-store.sh > /dev/null
+commit build/apple/package-mac-store.sh > /dev/null
 expect "a Mac packaging change skips iOS" ios false
 expect "a Mac packaging change uploads Mac" mac true
 

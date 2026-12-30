@@ -66,7 +66,7 @@ case "$app" in
             ":(exclude)src/Solo.iOS/README.md"
             Icons
             build/release-channel.sh
-            build/package-mac-store.sh
+            build/apple/package-mac-store.sh
             .github/workflows/release-mac-store.yml
         )
         ;;

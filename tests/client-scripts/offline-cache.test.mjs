@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
 
-const hostSource=fs.readFileSync(new URL('../src/Solo.Client/wwwroot/js/offline.js',import.meta.url),'utf8');
+const hostSource=fs.readFileSync(new URL('../../src/Solo.Client/wwwroot/js/offline.js',import.meta.url),'utf8');
 function host(fetch){
     const window={solo:{},addEventListener(){}},navigator={onLine:true};
     vm.runInNewContext(hostSource,{window,navigator,indexedDB:{open:()=>({})},fetch,AbortController,setTimeout,clearTimeout});
@@ -161,7 +161,7 @@ test('failed connectivity probes keep offline caches available',async()=>{
     assert.equal(await page.offline.reconnect(),false);assert.equal(page.offline.isOffline(),true);
 });
 
-const workerSource=fs.readFileSync(new URL('../src/Solo.Client/wwwroot/service-worker.js',import.meta.url),'utf8');
+const workerSource=fs.readFileSync(new URL('../../src/Solo.Client/wwwroot/service-worker.js',import.meta.url),'utf8');
 function worker(){
     const origin='https://solo.test',listeners=new Map(),entries=new Map(),writes=[];let online=true,version='new';
     const href=request=>new URL(typeof request==='string'?request:request.url,origin+'/').href;

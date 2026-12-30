@@ -45,7 +45,7 @@ Use a matching desktop client when the preview changes the client contract.
 The browser client comes with the server image.
 
 See the [Design Docs guide](../site/guide/design-docs.md) for extension features.
-The [design record](design-docs-plan.md#validation) lists pending device checks.
+The [design record](plans/design-docs-plan.md#validation) lists pending device checks.
 
 ## Separate parallel previews
 

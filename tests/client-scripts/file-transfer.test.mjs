@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { createHash, webcrypto } from 'node:crypto';
 
-const source = fs.readFileSync(new URL('../src/Solo.Client/wwwroot/js/files.js', import.meta.url), 'utf8');
+const source = fs.readFileSync(new URL('../../src/Solo.Client/wwwroot/js/files.js', import.meta.url), 'utf8');
 const PIECE = 4;
 const sha256 = text => createHash('sha256').update(text).digest('hex');
 

@@ -1,5 +1,5 @@
 // Prints the bundle id of an App Store Connect app, given its Apple ID:
-// `swift build/asc-app-bundle-id.swift <key.p8> <app id>`, with ASC_KEY_ID and
+// `swift build/apple/asc-app-bundle-id.swift <key.p8> <app id>`, with ASC_KEY_ID and
 // ASC_ISSUER_ID set. The TestFlight jobs build a version tag under whatever
 // this prints.
 //

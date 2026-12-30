@@ -46,4 +46,5 @@ core's own tests use (`tests/Solo.Api.Testing`, `tests/Solo.Client.Testing`).
 
 CI packs the contract, runs every solution's tests and builds every package on
 every pull request; see `.github/workflows/ci.yml`. Writing a new one:
-[docs/writing-extensions.md](../docs/writing-extensions.md).
+[docs/writing-extensions.md](../docs/writing-extensions.md) is the recipe, and
+[site/extensions/](../site/extensions/) the reference for each seam.

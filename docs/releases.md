@@ -269,7 +269,7 @@ absolute URLs.
 Windows and Linux, and a Mac is left to the native app (`src/Solo.iOS`), which
 the `mac` job builds, signs with the Developer ID certificate, has notarized,
 and attaches as `Solo-<version>-mac.dmg`
-([build/package-mac-direct.sh](../build/package-mac-direct.sh)). That image is
+([build/apple/package-mac-direct.sh](../build/apple/package-mac-direct.sh)). That image is
 in none of the feeds and not in the manifest: nothing updates from it. It is
 handed to the release job under its own artifact name and kept out of the
 folder the feeds are written from, where `updater-feed.mjs` would take any

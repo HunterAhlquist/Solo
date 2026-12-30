@@ -12,7 +12,7 @@
 >
 > Verified: 509 tests green (`Solo.Data.Tests` 51, `Solo.Client.Tests` 255, `Solo.Api.Tests` 203), including a fixture extension loaded from a real package directory into its own `AssemblyLoadContext` against Testcontainers Postgres.
 
-> **Update (2026-08-18):** the plan's worked example — a hypothetical `roadmap` extension — has been replaced in practice by **`solo-mcp`** ([extensions/AI/Solo.AI](../extensions/AI/Solo.AI) + [extensions/AI/Solo.AI.Client](../extensions/AI/Solo.AI.Client)), which exercises every capability here against a feature people actually want: its own schema and migrations (§6), namespaced endpoints (§5), a client assembly with its own page and static content (§9), and a package built and released by CI.
+> **Update (2026-08-18):** the plan's worked example — a hypothetical `roadmap` extension — has been replaced in practice by **`solo-mcp`** ([extensions/AI/Solo.AI](../../extensions/AI/Solo.AI) + [extensions/AI/Solo.AI.Client](../../extensions/AI/Solo.AI.Client)), which exercises every capability here against a feature people actually want: its own schema and migrations (§6), namespaced endpoints (§5), a client assembly with its own page and static content (§9), and a package built and released by CI.
 >
 > Building it closed two gaps this plan left open, both now part of the contract:
 >
@@ -25,7 +25,7 @@
 >
 > `content/` stays anonymous, and for a structural reason rather than a historical one: a page links it as a browser subresource (`<link rel="stylesheet">`, an `<img>`), which carries no `Authorization` header, and Solo authenticates with a bearer token and no cookie. Same constraint, and the same answer, as a theme's assets. What it exposes is bounded — static files shipped in the package, and the inventory that would name them is not public.
 
-> **Update (2026-10-08): contract 1.8.** Working through a dozen extension ideas beyond Roadmap and MCP turned up the seams they all ran out of, and 1.8 adds them; [writing-extensions.md](writing-extensions.md#contract-18) has the recipe. The decisions worth recording:
+> **Update (2026-10-08): contract 1.8.** Working through a dozen extension ideas beyond Roadmap and MCP turned up the seams they all ran out of, and 1.8 adds them; [writing-extensions.md](../writing-extensions.md#every-seam-by-contract-version) says where each is documented. The decisions worth recording:
 >
 > - **Background work acts as a user, by grant, and grants live in core.** Outside a request there was no caller, so `ISoloQuery` saw nothing and there was no credential to write with. `ISoloBackground.RunAsAsync` provides both. The rejected alternative was letting an extension act as any user and asking it to store and revoke its own permission, the way `ISoloCredentialIssuer` asks it to revoke tokens. That puts the guarantee that **Sign out everywhere** means everywhere on every extension's diligence. With grants in core (`ExtensionGrants`), core revokes them itself. Grants are made only in the granting user's own request, never from background work, and purging an extension deletes its grants.
 > - **Background writes re-enter the pipeline over loopback**, as MCP's do, for the same reason: authorization, other extensions' hooks, audit and broadcast come by construction. Each request carries a credential minted per request, signed with a per-process key and naming the grant, which the handler re-reads every time. Revocation therefore takes effect on the next call, and there is no secret to configure. Background requests never carry super admin (`CurrentUserAccessor.IsSuperAdmin`). Its identity type keeps it outside `CredentialKind`'s allowlists, so it can't mint a session or a hub ticket that would outlive the grant.
@@ -33,9 +33,9 @@
 > - **Task menu items come from classes the host instantiates, not from components.** A client half can't register services, so the host creates contributors with `ActivatorUtilities` from its own provider. Ids are prefixed per contributor, and a slow or failing contributor costs only its own items. A board takes over the right click on cards only while something contributes, and `drag.js` swallows the `contextmenu` Android fires on the same long press that lifts a card.
 > - **Card contributions get the board's own state, not a data-loading hook.** A per-board prefetch seam was considered and left out: a static cache keyed by board id, refreshed from a live topic, does the same job inside the extension without widening the contract.
 
-> **Building an extension? Read [writing-extensions.md](writing-extensions.md) instead.** That is the authoring recipe. This document is the design record — the trust model, the decisions and the alternatives rejected — and explains *why* the system is shaped the way it is.
+> **Building an extension? Read [writing-extensions.md](../writing-extensions.md) instead.** That is the authoring recipe. This document is the design record — the trust model, the decisions and the alternatives rejected — and explains *why* the system is shaped the way it is.
 
-Companion to [backend-plan.md](backend-plan.md) and [frontend-plan.md](frontend-plan.md). Solo already has one working extension subsystem — **themes** ([themes.md](themes.md)) — and this plan deliberately reuses its shape: a zip package, a manifest, a mounted volume, a validating loader, and load failures surfaced in Admin settings instead of taken out on the instance. An operator who can install a theme can install an extension.
+Companion to [backend-plan.md](backend-plan.md) and [frontend-plan.md](frontend-plan.md). Solo already has one working extension subsystem — **themes** ([themes.md](../themes.md)) — and this plan deliberately reuses its shape: a zip package, a manifest, a mounted volume, a validating loader, and load failures surfaced in Admin settings instead of taken out on the instance. An operator who can install a theme can install an extension.
 
 Four capabilities are in scope: **new API endpoints**, **new data**, **hooks that intercept existing API calls**, and **new client pages**.
 
@@ -372,7 +372,7 @@ Works unchanged, no shell code required:
 | Host client — `Solo.Client`, MudBlazor, `Solo.Shared`, the contract's client half | the shell's own bundle | whenever the user last updated the app |
 | The extension's client assembly | the instance, over the proxy | the extension package on the server |
 
-On web these are always one build. In the shell they are not, and an RCL compiled against a newer contract than the installed shell bundles fails at `Assembly.Load` or first render — on desktop only, only for users who haven't updated. This is the [stale-build gotcha](../src/Solo.Desktop/README.md) generalised, and it is why the client check below is not optional.
+On web these are always one build. In the shell they are not, and an RCL compiled against a newer contract than the installed shell bundles fails at `Assembly.Load` or first render — on desktop only, only for users who haven't updated. This is the [stale-build gotcha](../../src/Solo.Desktop/README.md) generalised, and it is why the client check below is not optional.
 
 - The manifest carries a **separate `soloClientVersion` range** alongside `soloApiVersion`. On web the two are always satisfied together; the shell is the entire reason they are separate fields.
 - The client checks that range against its own build version **before** `Assembly.Load`, and on mismatch does not load the assembly, does not register the route, and marks the nav entry unavailable with the reason.

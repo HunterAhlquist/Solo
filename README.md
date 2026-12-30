@@ -161,7 +161,7 @@ compose file.
 From there, invite your team and hand out the URL. Optional extras: put it
 behind a reverse proxy or the Cloudflare tunnel the compose file has commented
 out, install the [app for iPhone, iPad and Mac](#app-for-iphone-ipad-and-mac) or
-the [desktop app](#desktop-app) for Windows and Linux, add [themes](docs/themes.md), or
+the [desktop app](#desktop-app) for Windows and Linux, add [themes](https://hunterahlquist.github.io/Solo/themes/), or
 drop in [extensions](#extensions) such as the bundled MCP server.
 
 >[!IMPORTANT]
@@ -200,7 +200,7 @@ and who renamed it back.
 Three themes ship in the image: Ahlquist Interactive (the default, above),
 Arcade and Blueprint. The super admin picks one for the whole instance, and
 each person picks light or dark for themselves. To add your own, see
-[docs/themes.md](docs/themes.md).
+[Theme development](https://hunterahlquist.github.io/Solo/themes/).
 
 <table>
   <tr>
@@ -223,7 +223,7 @@ The web client at phone width. iPhone and iPad also have [an app of their own](#
 
 Solo can be extended with packages that add API endpoints, database tables of
 their own, hooks that intercept core write operations, and pages in the client.
-How to write one: [docs/writing-extensions.md](docs/writing-extensions.md). To start one, `dotnet new install HunterAhlquist.Solo.Templates` adds a **Solo Extension** project template to `dotnet new`, Visual Studio and Rider. Design and rationale: [docs/extension-plan.md](docs/extension-plan.md).
+How to write one: the [extension documentation](https://hunterahlquist.github.io/Solo/extensions/), or [docs/writing-extensions.md](docs/writing-extensions.md) for the steps as one page. To start one, `dotnet new install HunterAhlquist.Solo.Templates` adds a **Solo Extension** project template to `dotnet new`, Visual Studio and Rider. Design and rationale: [docs/plans/extension-plan.md](docs/plans/extension-plan.md).
 
 An extension package is a `.zip` — `extension.json` at the root, plus `server/`,
 `client/` and `content/` — dropped into the extensions directory
@@ -406,6 +406,7 @@ Requires the .NET 10 SDK. Docker is needed for the integration tests (Testcontai
 ```sh
 dotnet build Solo.slnx
 dotnet test Solo.slnx
+build/test.sh          # the release scripts and the client's own scripts; needs Node, not Docker
 ```
 
 Solution layout:
@@ -419,7 +420,10 @@ src/Solo.Extensibility the public contract extensions compile against (see Exten
 src/Solo.Extensions    the extension host: package loading, hook dispatch, registry
 src/Solo.Desktop       the Electron shell for Windows and Linux (see Desktop app)
 src/Solo.iOS           the native app for iPhone, iPad and Mac, with its own Xcode project (not in Solo.slnx)
-tests/                 unit (Solo.Data.Tests) + integration (Solo.Api.Tests) + bUnit (Solo.Client.Tests)
+tests/                 unit (Solo.Data.Tests) + integration (Solo.Api.Tests) + bUnit (Solo.Client.Tests),
+                       and the client's scripts under Node (client-scripts)
+build/                 packaging and release scripts, each with its test beside it; Apple's in build/apple
+docs/                  how releases, prereleases and updates work, the extension recipe, and the design plans (docs/plans)
 extensions/            the bundled extensions, each its own solution (not in Solo.slnx)
 samples/               an extension built from the NuGet contract packages alone (not in Solo.slnx)
 templates/             the `dotnet new` template for a new extension (not in Solo.slnx)
@@ -453,7 +457,7 @@ dotnet ef migrations add <Name> --project src/Solo.Data --startup-project src/So
 
 ## CI & image publishing
 
-[.github/workflows/ci.yml](.github/workflows/ci.yml) builds and tests every pull request, as three sets of jobs side by side: core (`Solo.slnx`, and the `build/` scripts' own tests), the SDK (the contract and template packages), and one job per extension. Two more workflows run only when their part of the tree changes: [desktop.yml](.github/workflows/desktop.yml) runs the desktop shell's checks (`npm test`) on Windows and Linux, and [apple.yml](.github/workflows/apple.yml) runs the native app's tests on a Mac.
+[.github/workflows/ci.yml](.github/workflows/ci.yml) builds and tests every pull request, as three sets of jobs side by side: core (`Solo.slnx`, and `build/test.sh`), the SDK (the contract and template packages), and one job per extension. Two more workflows run only when their part of the tree changes: [desktop.yml](.github/workflows/desktop.yml) runs the desktop shell's checks (`npm test`) on Windows and Linux, and [apple.yml](.github/workflows/apple.yml) runs the native app's tests on a Mac.
 
 Pushing a **`v<version>`** tag releases the whole train: this workflow publishes the container image and the extension packages, [release-desktop.yml](.github/workflows/release-desktop.yml) publishes the installers, and both attach to **one** GitHub release for that tag, using the workflow's `GITHUB_TOKEN` — no extra secrets needed. One release per train means marking it latest is unambiguous. A changed container image goes to **`ghcr.io/hunterahlquist/solo`**; the tag is stripped to produce the image tags, so `v1.18.0` publishes `1.18.0`, `1.18`, `latest`, and `sha-…`, while a prerelease like `v1.18.0-rc.1` skips the floating `1.18`.
 

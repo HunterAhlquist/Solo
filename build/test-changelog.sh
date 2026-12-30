@@ -66,20 +66,20 @@ run sync > /dev/null
 [ "$(grep -c '^## ' CHANGELOG.md)" = 3 ] || fail "sync took v1.9.0 for newer than v1.20.0"
 
 # A missing Latest header is the cue to start tracking again.
-sed -i '/^## Latest$/,+1d' CHANGELOG.md
+perl -0pi -e 's/^## Latest\n[^\n]*\n//m' CHANGELOG.md
 run sync > /dev/null
 [ "$(grep '^## ' CHANGELOG.md | head -1)" = '## Latest' ] || fail "sync did not restore a missing Latest header"
 ! run notes 2>/dev/null || fail "notes accepted a changelog with an empty Latest section"
 
 # A release that shipped with no Latest section still gets its header, so the
 # next sync doesn't date the new section as that release.
-sed -i '/^## Latest$/,+1d' CHANGELOG.md
+perl -0pi -e 's/^## Latest\n[^\n]*\n//m' CHANGELOG.md
 tag v1.21.0 2026-11-07
 run sync > /dev/null
 [ "$(grep '^## ' CHANGELOG.md | head -2)" = $'## Latest\n## v1.21.0 (2026-11-07)' ] ||
     fail "sync after an untracked release produced:
 $(grep '^## ' CHANGELOG.md)"
-sed -i 's/^## Latest$/## Latest\n\n- New./' CHANGELOG.md
+perl -pi -e 's/^## Latest$/## Latest\n\n- New./' CHANGELOG.md
 run sync > /dev/null
 [ "$(run notes)" = '- New.' ] || fail "a second sync after an untracked release moved the new entries"
 

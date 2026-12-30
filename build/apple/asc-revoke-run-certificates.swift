@@ -1,5 +1,5 @@
 // Revokes the Apple Development certificate a TestFlight run created, and no
-// other: `swift build/asc-revoke-run-certificates.swift <key.p8>`, with
+// other: `swift build/apple/asc-revoke-run-certificates.swift <key.p8>`, with
 // ASC_KEY_ID and ASC_ISSUER_ID set, as the last step of release-ios.yml.
 //
 // Why: `xcodebuild archive` with automatic signing signs with a development

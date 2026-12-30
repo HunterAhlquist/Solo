@@ -2,7 +2,7 @@
 
 > **Status:** A1–A5 and B0–B9 are implemented. Physical device checks remain pending under the approved gate exception.
 >
-> This document preserves the original build plan. The [implementation summary](#implementation-summary) records later decisions. See the [user guide](../site/guide/design-docs.md) for current behavior.
+> This document preserves the original build plan. The [implementation summary](#implementation-summary) records later decisions. See the [user guide](../../site/guide/design-docs.md) for current behavior.
 >
 > **Where the decisions come from:** the feasibility review, [Design Docs extension: feasibility review](https://claude.ai/artifact/RxZ5kdcCkJZN7LZunHY1CL), and Hunter's answers in its comment threads (2026-10-22). Treat the decisions in §1 as settled. Anything this plan had to decide on its own is listed in §5, so Hunter can overrule it before or during the build.
 
@@ -10,7 +10,7 @@ Design Docs is an **extension**: Obsidian-style markdown vaults per project, liv
 
 ## How to use this plan
 
-1. Read `CLAUDE.md`, then [writing-extensions.md](writing-extensions.md). Read `extensions/Roadmap` alongside it. It is the closest existing extension: own schema, project nav and home sections, live topics, a JS module in `content/`, a CI-built package.
+1. Read `CLAUDE.md`, then [writing-extensions.md](../writing-extensions.md). Read `extensions/Roadmap` alongside it. It is the closest existing extension: own schema, project nav and home sections, live topics, a JS module in `content/`, a CI-built package.
 2. Build **Part A (core, contract 1.10)** first, as one PR. Part B can't compile against a contract that doesn't exist yet.
 3. Build **Part B (the extension)** in the PR order in §3. Start with the prototype in B0. It proves the risky parts before the rest is built on them.
 4. Each step ends with **Done when**. Don't move on until it holds. Where this plan says *verify*, it is a claim not yet checked against the running code or the library. Check it, and if it's wrong, change the design here rather than working around it in silence.
@@ -671,8 +671,8 @@ These weren't decided by Hunter. Each is the most likely reading, and each is ch
 ## 6. Sources
 
 Solo repository at `d6357e1`:
-[CLAUDE.md](../CLAUDE.md),
-[writing-extensions.md](writing-extensions.md),
+[CLAUDE.md](../../CLAUDE.md),
+[writing-extensions.md](../writing-extensions.md),
 [extension-plan.md](extension-plan.md),
 `src/Solo.Api/Realtime/BoardHub.cs`, `LiveAccess.cs`, `TopicRegistry.cs`, `LiveUpdates.cs`,
 `src/Solo.Shared/Hubs/BoardHubContract.cs`,
@@ -702,8 +702,8 @@ Bug reports and forums, for browser behavior with no official page: [Apple Devel
 
 ## Implementation summary
 
-The [extension README](../extensions/DesignDocs/README.md) contains build instructions.
-The [user guide](../site/guide/design-docs.md) describes the current UI.
+The [extension README](../../extensions/DesignDocs/README.md) contains build instructions.
+The [user guide](../../site/guide/design-docs.md) describes the current UI.
 This section records constraints that differ from the original plan.
 
 - `LiveSender.ConnectionId` identifies a connection for multipart buffers and seed leases. It is not a credential.

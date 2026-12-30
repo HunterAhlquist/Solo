@@ -19,7 +19,8 @@ The package version is the extension contract version. Compiling against a newer
 
 ## Getting started
 
-- [Writing a Solo extension](https://github.com/HunterAhlquist/Solo/blob/main/docs/writing-extensions.md) — the authoring guide.
+- [Extension development](https://hunterahlquist.github.io/Solo/extensions/) — the documentation: a first extension, the manifest, both halves, and every seam.
+- [Writing a Solo extension](https://github.com/HunterAhlquist/Solo/blob/main/docs/writing-extensions.md) — the same steps as one page, with the mistakes that silently don't work.
 - `dotnet new install HunterAhlquist.Solo.Templates` — a **Solo Extension** project template for `dotnet new`, Visual Studio and Rider.
 - [samples/HelloExtension](https://github.com/HunterAhlquist/Solo/tree/main/samples/HelloExtension) — a minimal extension built from these packages alone.
 - [extensions/AI](https://github.com/HunterAhlquist/Solo/tree/main/extensions/AI) — a complete one, with its own schema, migrations, authentication scheme and client page.

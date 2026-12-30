@@ -4,10 +4,10 @@
 >
 > - **Serial-number aliases** (`Solo.Shared/Aliases.cs`): every project and board carries a short `A-Z0-9` handle that stands in for its GUID in routes and composes user-facing task serials like `ABC-MAIN-7`.
 > - **Image assets** (`/api/images`): small custom project/board/label icons stored inline in Postgres; anonymous reads keyed on the GUID.
-> - **Session tokens & desktop sign-in** (`/api/auth/sessions`, `/api/auth/desktop/*`): long-lived sliding-expiry `solo_` tokens minted from a fresh OIDC credential, plus a browser-hand-off flow for the Electron shell (`src/Solo.Desktop`) — see [../src/Solo.Desktop/README.md](../src/Solo.Desktop/README.md).
+> - **Session tokens & desktop sign-in** (`/api/auth/sessions`, `/api/auth/desktop/*`): long-lived sliding-expiry `solo_` tokens minted from a fresh OIDC credential, plus a browser-hand-off flow for the Electron shell (`src/Solo.Desktop`) — see [../src/Solo.Desktop/README.md](../../src/Solo.Desktop/README.md).
 > - **Rate limiting**: a global per-user/IP token bucket plus strict windows on credential-checking and desktop sign-in endpoints (`Solo.Api/RateLimiting.cs`, configured in `Program.cs`).
 >
-> The solution file is `Solo.slnx` (not `Solo.sln`), and the client planned as out of scope here now exists as `src/Solo.Client` — see [frontend-plan.md](frontend-plan.md). Deployment and configuration docs live in the root [README](../README.md).
+> The solution file is `Solo.slnx` (not `Solo.sln`), and the client planned as out of scope here now exists as `src/Solo.Client` — see [frontend-plan.md](frontend-plan.md). Deployment and configuration docs live in the root [README](../../README.md).
 
 Derived from `Core Concept.md` (Obsidian: Solo Project Management vault). Solo is a low-configuration project management tool for small, trusted game-dev teams: Kanban boards with epics/tasks/sub-tasks, single-provider OIDC SSO (Google by default), live editing over SignalR, and full audit logging.
 
@@ -20,7 +20,7 @@ Derived from `Core Concept.md` (Obsidian: Solo Project Management vault). Solo i
 Three projects were planned here — `Solo.Api` (host, hub, auth), `Solo.Data` (DbContext,
 entities, migrations, audit interceptor) and `Solo.Shared` (DTOs, enums, hub contracts) —
 with `Solo.Api.Tests` and `Solo.Data.Tests` over them. For the layout as it stands today,
-including the client and extension projects added since, see [CLAUDE.md](../CLAUDE.md).
+including the client and extension projects added since, see [CLAUDE.md](../../CLAUDE.md).
 
 One deployable unit: the API host also serves the published Blazor WASM app, so deployment is a single container + Postgres.
 
