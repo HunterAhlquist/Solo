@@ -25,9 +25,10 @@ export async function prepareImage(file) {
 // rotated preview keeps its size and transform while it loads. An SVG used as an image cannot
 // read the page's CSS, so the theme colour is baked in; reduced motion gets a still arc.
 export function loadingPreview(color='#594ae2',still=false){
+    const safeColor=typeof color==='string'&&/^[#\w(),.%\s-]+$/.test(color.trim())?color.trim():'#594ae2';
     const motion=still?'':'<style>svg>g{animation:r 1.4s linear infinite;transform-origin:64px 64px}circle{animation:d 1.4s ease-in-out infinite}@keyframes r{to{transform:rotate(360deg)}}@keyframes d{0%{stroke-dasharray:1px 200px;stroke-dashoffset:0}50%{stroke-dasharray:100px 200px;stroke-dashoffset:-15px}100%{stroke-dasharray:100px 200px;stroke-dashoffset:-125px}}</style>';
     const dash=still?' stroke-dasharray="80 200"':'';
-    return 'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">${motion}<g><circle cx="64" cy="64" r="20" fill="none" stroke="${color}" stroke-width="3.6" stroke-linecap="round"${dash}/></g></svg>`);
+    return 'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">${motion}<g><circle cx="64" cy="64" r="20" fill="none" stroke="${safeColor}" stroke-width="3.6" stroke-linecap="round"${dash}/></g></svg>`);
 }
 export function imageAngle(path) {let seed=0;for(const c of path)seed=(seed*31+c.charCodeAt(0))|0;return (Math.abs(seed)%701)/100-3.5;}
 export class Images {
