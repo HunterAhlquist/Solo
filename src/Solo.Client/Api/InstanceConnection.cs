@@ -4,11 +4,7 @@ using Solo.Shared.Hubs;
 namespace Solo.Client.Api;
 
 /// <summary>
-/// The single place that knows where the Solo instance lives. The hosted web
-/// build points this at the page origin; a future Electron shell points it at a
-/// self-hosted address instead — exactly one instance at a time. Nothing else
-/// in the client may assume same-origin: REST calls, the SignalR hub, and the
-/// anonymous auth-config fetch all resolve their URLs here.
+/// Resolves API calls against the page origin and shareable links against the instance.
 /// </summary>
 public sealed class InstanceConnection
 {
@@ -24,18 +20,9 @@ public sealed class InstanceConnection
     public Uri BaseAddress { get; }
 
     /// <summary>
-    /// Where something <em>outside</em> this browser must go to reach the
-    /// instance. Equal to <see cref="BaseAddress"/> on the web, where the page
-    /// origin is the instance.
+    /// The server address to share outside the app. On desktop, <see cref="BaseAddress"/>
+    /// points to a local proxy instead.
     /// </summary>
-    /// <remarks>
-    /// The desktop shell is the reason this is a separate address at all: it
-    /// serves the client from <c>http://localhost:41321</c> and proxies the API
-    /// onward, so <see cref="BaseAddress"/> is a local server that exists only
-    /// while the app is running. Printing it in an MCP client's config, or
-    /// anywhere else a user pastes an address into another tool, produces
-    /// something that cannot work.
-    /// </remarks>
     public Uri ExternalAddress { get; private set; }
 
     public Uri Resolve(string relativePath) => new(BaseAddress, relativePath.TrimStart('/'));
